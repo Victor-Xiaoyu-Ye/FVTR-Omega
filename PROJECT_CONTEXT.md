@@ -8,6 +8,20 @@
 - SP 未来必须核对 reference 所属卡、每场景分组、scene/frame ID、全局尺度/分母和通信梯度。首帧参考信息不能在数据接口里丢失。
 - 训练与推理初期硬件是 Ascend 910B，端侧硬件未定。
 
+## 独立研究分支，2026-09-11
+
+用户进一步授权：先核对原 Spatial4R 的处理思想，把重建相关后续组件实现到独立分支，先不启用、之后再合并。分支为 `feature/spatial4r-research-modules`，基于 main `23f2855`。原 baseline 配置保持原样；`configs/experiments/dormant.yaml` 所有研究开关为 false，Scene Token 数为 0；工厂在 master 关闭时直接返回原 baseline。
+
+已实现 S2/S3 Query Memory、Fourier 坐标、训练专用 hard/easy 深度 Query Decoder、门控 pixel-shuffle 精修、额外 Scene Token、Ω 全部权重复用的 FVTR 路由、推理前段缓存、动态 SP2/4/8 与训练/恢复接入。语义混训、多模态输入和 LLM 对齐仍不在范围。
+
+对齐思想而非逐层复制 ADS 九层模型：保留 Ω 24 组 blocks 与预训练 Heads；精修作为旁路零初始化残差。缓存只复用不受新增时间帧影响的前段，双向后段重算。研究 wrapper 固定官方 encoder 中 BN 的运行统计，即使 encoder 解冻也不改变此约定。
+
+SP 每组独立采样一个完整场景窗口，OBS 读取前按时间轴分片。多相机轴有通用布局与通信接口，DL3DV adapter 只产生时间轴布局。一个 SP8 场景 reference 在全局 rank0，两个 SP4 场景分别在 rank0/4；尺度和损失分母按场景归约。SP 反向先汇总完整 gather 梯度再切本地片，共享参数梯度最后单独平均，不与 DDP reducer 重叠。
+
+CPU 检查覆盖新增模块、8 进程 Gloo 的 SP2/4/8×时间/相机轴数值与梯度对照（包含整个分片无有效深度）、小模型实际 trainer 双目标保存与进程退出后续训、完整官方模型扩展前反向及缓存对照。真实大模型 NPU/HCCL/BF16 与收敛/速度尚未验证。没有合并 main，也没有启动集群作业。
+
+详见 [源代码对照](doc/SPATIAL4R_ALIGNMENT.md) 与 [分支使用说明](doc/RESEARCH_BRANCH.md)。
+
 ## Data evidence
 
 OBS 实读发现 RGB/camera 和 depth/masks 分属两个目录；原始 HF snapshot 不是可直接用统一 WAI 类读取的 processed scene。

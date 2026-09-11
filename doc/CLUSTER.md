@@ -22,6 +22,8 @@
 5. 使用新 RUN_NAME、`NPROC_PER_NODE=8` 验证 DDP；每个 rank 仍有完整场景，reference 是本样本第一个输入视图。
 6. 确认以上步骤后再正式训练、扩大 manifest、增加帧数。SP 和高分辨率是之后的独立改动。
 
+研究分支已提供这些独立模块，但所有默认开关关闭。未来用单独 CONFIG、RUN_NAME 和 `--set` 明确启用，见 [RESEARCH_BRANCH.md](RESEARCH_BRANCH.md)。旧依赖包中的代码 ZIP 固定为主分支 `23f2855`；不要误以为切换本地分支会更新已上传的代码。研究试验需另取对应分支 commit 的代码，权重与 manifest 可复用原依赖包。
+
 `NNODES/NODE_RANK/MASTER_ADDR/MASTER_PORT` 可显式配置；默认读取 ModelArts `VC_WORKER_NUM/VC_TASK_INDEX/VC_WORKER_HOSTS`。不能把 torchrun world size 当 SP size，也不能默认每个 node 都是 rank 0。
 
 ## 写入与读取
@@ -35,6 +37,8 @@
 checkpoint 含全模型、optimizer、scheduler、每 rank RNG、已消费微批次和指标历史；BF16 无 GradScaler，当前无 EMA。resume 恢复历史后继续记账，旧本地日志另存，避免把超出恢复 step 的记录混入当前曲线。
 
 每 rank 状态/预览放独立目录；节点 launcher 日志和 NPU 日志独立发布，避免 rank 间覆盖。验证样本按全局 rank 分配；当前验证量为每 rank 两个固定样本。
+
+显式启用 SP 后验证改为每组独立样本，每 rank 仅写自己的分片预览；`scene_placement.json` 记录分组、reference owner 与局部索引。两个 SP4 组的 reference 分别在全局 rank0/4；物理 NPU 设备由 LOCAL_RANK 与设备可见性映射决定。模型各 rank 初始同步，SP 反向后再平均参数梯度；不同时挂载 DDP reducer。任一 rank 的数据读取失败会在进入 attention 前传递给所有 rank，整个微批失败，不替换样本。
 
 ## 指标解释
 

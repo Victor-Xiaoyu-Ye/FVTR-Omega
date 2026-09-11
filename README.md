@@ -6,6 +6,8 @@ DL3DV 上的低分辨率重建 baseline：官方 FastViTHD S4 → 可训练适�
 
 训练从两帧开始，让首个 baseline 就覆盖 Ω 的跨帧 attention 和第一帧参考坐标；单帧用于 encoder/输出接口检查。之后增加帧数，保持数据、分辨率与损失协议可比较。
 
+当前独立分支 `feature/spatial4r-research-modules` 已实现后续重建组件，所有默认开关保持关闭，尚未合并 main。包括 High-Res Memory、Query Decoder/精修、FVTR/Scene Tokens、前段缓存、动态 Scene Parallel 与训练/恢复接入。参见 [与原 Spatial4R 的对照](doc/SPATIAL4R_ALIGNMENT.md) 和 [逐项启用说明与验证边界](doc/RESEARCH_BRANCH.md)。默认启动命令仍运行上述 baseline。
+
 ## 已核对的数据
 
 OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1/DL3DV-ALL-480P-NEW/processed_dl3dv_ours`，depth/sky/outlier 在 `DL3DV_v1/processed_dl3dv_ours`，按同一个 `group/scene/dense/frame` 对齐。

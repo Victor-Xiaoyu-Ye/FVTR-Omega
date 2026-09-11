@@ -14,6 +14,12 @@ Omega modifications are limited to two optional interfaces:
 
 `src/fvtr/models/backend.py` preserves original frame/inter-frame ordering and original camera/register semantics. Numerical interface tests cover native/external-grid DenseHead equality and native/external-token aggregator equality. These are operator tests; they do not establish real NPU equivalence.
 
+The opt-in research branch implements alternative attention routing and auxiliary
+modules under `src/fvtr/models/extensions`, without further modifying vendored
+Omega or Apple source. It reuses Omega parameters but does not claim pretrained
+accuracy equivalence after changing routing. Spatial4R design references and
+intentional implementation differences are recorded in `doc/SPATIAL4R_ALIGNMENT.md`.
+
 DL3DV mask semantics and the camera interpretation were checked against https://github.com/CUT3R/CUT3R/blob/main/src/dust3r/datasets/dl3dv.py and its preprocessing script. The online loader here is implemented independently.
 
 Pretrained model origins:

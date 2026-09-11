@@ -59,6 +59,13 @@ def preview(publisher, step, batch, prediction, target, max_views=2):
                 scene_id=batch["scene_id"][0],
                 frame_ids=[x[0] for x in batch["frame_ids"]],
                 reference_index=0,
+                reference_scope="global scene sequence",
+                reference_owner=int(batch["reference_owner"][0])
+                if "reference_owner" in batch
+                else None,
+                local_sequence_indices=batch["sequence_indices"][0].tolist()
+                if "sequence_indices" in batch
+                else list(range(batch["images"].shape[1])),
                 depth_color_range=[float(near), float(far)],
                 supervision="DL3DV pseudo geometry; shared color scale; invalid pixels black",
             ),

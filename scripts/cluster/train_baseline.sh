@@ -57,4 +57,4 @@ if [[ -n "${DEPS_MIRROR_URL:-}" ]]; then STAGE_ARGS+=(--root "${DEPS_MIRROR_URL}
   --nnodes "${NNODES}" --nproc_per_node "${NPROC_PER_NODE}" --node_rank "${NODE_RANK}" \
   --master_addr "${MASTER_ADDR}" --master_port "${MASTER_PORT}" \
   "${PROJECT}/scripts/train.py" --config "${CONFIG:-${PROJECT}/configs/dl3dv_baseline.yaml}" \
-  --stop-after "${STOP_AFTER:-0}"
+  --stop-after "${STOP_AFTER:-0}" "$@"

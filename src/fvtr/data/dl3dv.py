@@ -152,6 +152,9 @@ class DL3DVOnline(Dataset):
         return 2**31 - 1
 
     def __getitem__(self, index):
+        return self.get_sample(index)
+
+    def get_sample(self, index, sequence_indices=None):
         rng = np.random.default_rng(np.random.SeedSequence([self.seed, int(index)]))
         scene = self.scenes[int(rng.integers(len(self.scenes)))]
         frames = scene["frames"]
@@ -161,6 +164,14 @@ class DL3DVOnline(Dataset):
         stride = int(rng.integers(1, limit + 1))
         start = int(rng.integers(len(frames) - (self.views - 1) * stride))
         ids = [start + j * stride for j in range(self.views)]
+        if sequence_indices is not None:
+            if not sequence_indices or len(set(sequence_indices)) != len(
+                sequence_indices
+            ):
+                raise ValueError("Empty or duplicated dataset shard")
+            if min(sequence_indices) < 0 or max(sequence_indices) >= self.views:
+                raise ValueError("Shard index outside sampled scene")
+            ids = [ids[i] for i in sequence_indices]
         chosen = [frames[i] for i in ids]
         loaded = [
             resize_frame(

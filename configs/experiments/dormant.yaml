@@ -1,0 +1,35 @@
+# Reviewable defaults only. No research feature is enabled by this file.
+extends: ../dl3dv_baseline.yaml
+
+model:
+  extensions:
+    enabled: false
+    encoder_norm: frozen_stats
+    scene_tokens: 0
+    fvtr:
+      enabled: false
+      front_layers: 4
+      tail_attention: temporal
+    highres_memory:
+      enabled: false
+      dim: 256
+      tokens_per_stage: [32, 64]
+      layers: 2
+    refinement:
+      enabled: false
+    memory_aux:
+      enabled: false
+      queries: 128
+      hard_ratio: 0.7
+      weight: 0.1
+      chunk_size: 1024
+    cache:
+      enabled: false
+      max_entries: 16
+      max_bytes: 536870912
+
+runtime:
+  scene_parallel:
+    enabled: false
+    allowed_sizes: [1, 2, 4, 8]
+    mode: max

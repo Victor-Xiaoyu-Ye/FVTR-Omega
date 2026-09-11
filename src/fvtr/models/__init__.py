@@ -4,6 +4,10 @@
 def build_model(config):
     name = config.get("name", "fastvithd_omega")
     if name == "fastvithd_omega":
+        if config.get("extensions", {}).get("enabled", False):
+            from .research import ResearchFastViTHDOmega
+
+            return ResearchFastViTHDOmega(config)
         from .hybrid import FastViTHDOmega
 
         return FastViTHDOmega(config)

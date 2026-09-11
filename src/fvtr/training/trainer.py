@@ -22,10 +22,10 @@ from fvtr.io.artifacts import (
     sha256,
 )
 from fvtr.io.storage import Storage
-from fvtr.losses import reconstruction_loss
 from fvtr.models import build_model
 from .runtime import Runtime
 from .observability import append_metrics, preview, dashboard
+from .extensions import ExtensionTask
 
 
 class IndexedBatches:
@@ -57,14 +57,15 @@ def move(batch, device):
 def train(config, stop_after=0):
     cfg = copy.deepcopy(config)
     rt = Runtime(cfg["runtime"]["device"])
+    task = ExtensionTask(cfg, rt)
     rt.seed(cfg["train"]["seed"])
     output = Path(cfg["runtime"]["output_dir"])
     storage = Storage(cfg["data"].get("backend", "auto"))
     roots = cfg["runtime"]["destinations"]
     if cfg["runtime"].get("require_dual_write", True) and len(set(roots)) != 2:
         raise ValueError("Exactly two distinct output destinations are required")
-    trainset = DL3DVOnline(split="train", **cfg["data"])
-    evalset = DL3DVOnline(split="val", **cfg["data"])
+    trainset = task.wrap_dataset(DL3DVOnline(split="train", **cfg["data"]))
+    evalset = task.wrap_dataset(DL3DVOnline(split="val", **cfg["data"]))
     contract = {
         "schema": "fvtr-training-v1",
         "model": {
@@ -80,6 +81,9 @@ def train(config, stop_after=0):
         "encoder_sha256": sha256(cfg["model"]["encoder_checkpoint"]),
         "omega_sha256": sha256(cfg["model"]["omega_checkpoint"]),
     }
+    if task.enabled or task.sp_enabled:
+        contract["schema"] = "fvtr-training-extensions-v1"
+        contract["scene_parallel"] = task.sp_config
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     resume = cfg["runtime"].get("resume", False)
     if not resume:
@@ -154,6 +158,7 @@ def train(config, stop_after=0):
             ),
         )
         model = build_model(cfg["model"]).to(rt.device)
+        task.synchronize_initial_model(model)
         params = [p for p in model.parameters() if p.requires_grad]
         if not params:
             raise ValueError("No trainable parameters")
@@ -193,7 +198,7 @@ def train(config, stop_after=0):
                 dict(source=source, step=step, contract_sha256=digest),
             )
             del state
-        if rt.world > 1:
+        if rt.world > 1 and not task.sp_enabled:
             wrapped = DistributedDataParallel(
                 model,
                 device_ids=None if rt.device.type == "cpu" else [rt.local_rank],
@@ -207,8 +212,12 @@ def train(config, stop_after=0):
             tb = SummaryWriter(str(output / "tb"), purge_step=step if resume else None)
         accum = cfg["train"]["accumulation_steps"]
         batch_size = cfg["train"]["scenes_per_rank"]
-        sampler = IndexedBatches(
-            step * accum, total * accum, batch_size, rt.rank, rt.world
+        sampler = (
+            task.sampler(step * accum, total * accum, batch_size)
+            if task.sp_enabled
+            else IndexedBatches(
+                step * accum, total * accum, batch_size, rt.rank, rt.world
+            )
         )
         workers = cfg["train"]["workers"]
         loader = DataLoader(
@@ -264,14 +273,28 @@ def train(config, stop_after=0):
             records = []
             data_seconds = 0
             read_bytes = 0
+            local_images = 0
             for micro in range(accum):
                 tick = time.perf_counter()
-                batch = move(next(batches), rt.device)
+                batch = move(task.read(lambda: next(batches)), rt.device)
+                scene_context = task.context(batch)
+                if scene_context is not None:
+                    atomic_json(
+                        local_root / "scene_placement.json",
+                        dict(
+                            scene_context.describe(),
+                            step=step,
+                            sample_indices=batch["sample_index"].tolist(),
+                            scene_ids=batch["scene_id"],
+                            local_device=str(rt.device),
+                        ),
+                    )
                 data_seconds += time.perf_counter() - tick
                 read_bytes += int(batch["bytes_read"].sum())
+                local_images += batch["images"].shape[0] * batch["images"].shape[1]
                 sync = (
                     contextlib.nullcontext()
-                    if micro == accum - 1 or rt.world == 1
+                    if micro == accum - 1 or rt.world == 1 or task.sp_enabled
                     else wrapped.no_sync()
                 )
                 with sync:
@@ -280,12 +303,13 @@ def train(config, stop_after=0):
                         dtype=torch.bfloat16,
                         enabled=cfg["train"]["bf16"],
                     ):
-                        prediction = wrapped(batch["images"])
-                    loss, metrics, target = reconstruction_loss(
-                        prediction, batch, cfg["train"]["loss_weights"]
+                        prediction = task.forward(wrapped, batch, scene_context)
+                    loss, metrics, target = task.loss(
+                        model, prediction, batch, scene_context, step
                     )
                     (loss / accum).backward()
                     records.append(metrics)
+            task.synchronize_gradients(params)
             norm = torch.nn.utils.clip_grad_norm_(
                 params, cfg["train"]["gradient_clip"], error_if_nonfinite=True
             )
@@ -305,16 +329,21 @@ def train(config, stop_after=0):
                 phase="train",
                 seconds=seconds,
                 data_seconds=float(rt.reduce(data_seconds, maximum=True)),
-                global_images_per_second=rt.world
-                * batch_size
-                * accum
-                * cfg["data"]["views"]
+                global_images_per_second=float(rt.reduce(local_images, average=False))
                 / seconds,
                 obs_bytes_per_step=int(rt.reduce(read_bytes, average=False)),
                 gradient_norm=float(rt.reduce(norm)),
                 learning_rate=scheduler.get_last_lr()[0],
                 patch_tokens_per_view=prediction["patch_tokens_per_view"],
             )
+            if task.sp_enabled:
+                record.update(
+                    scene_parallel_size=scene_context.plan.size,
+                    independent_scenes_per_microbatch=rt.world
+                    // scene_context.plan.size
+                    * batch_size,
+                    global_frames_per_scene=cfg["data"]["views"],
+                )
             if rt.device.type != "cpu":
                 record["peak_memory_bytes"] = int(
                     rt.reduce(
@@ -347,7 +376,7 @@ def train(config, stop_after=0):
                     for j in range(cfg["train"]["eval_samples_per_rank"]):
                         eb = move(
                             torch.utils.data.default_collate(
-                                [evalset[j * rt.world + rt.rank]]
+                                [task.read(lambda: task.eval_item(evalset, j))]
                             ),
                             rt.device,
                         )
@@ -356,10 +385,9 @@ def train(config, stop_after=0):
                             dtype=torch.bfloat16,
                             enabled=cfg["train"]["bf16"],
                         ):
-                            ep = model(eb["images"])
-                        _, em, et = reconstruction_loss(
-                            ep, eb, cfg["train"]["loss_weights"]
-                        )
+                            eval_context = task.context(eb)
+                            ep = task.forward(model, eb, eval_context)
+                        _, em, et = task.loss(model, ep, eb, eval_context, step)
                         values.append(em)
                         if j == 0:
                             preview(pub, step, eb, ep, et)

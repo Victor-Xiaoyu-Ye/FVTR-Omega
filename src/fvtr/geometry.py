@@ -33,26 +33,35 @@ def matrix_to_quaternion(rotation):
     return mat_to_quat(rotation)
 
 
-def normalize_targets(batch):
+def normalize_targets(batch, parallel=None):
     """Use mean valid world-point distance in the first camera, as Omega does."""
     c2w = batch["camera_to_world"].float()
     depth = batch["depth"].float()
     valid = batch["valid"]
-    relative = invert_se3(c2w[:, :1]) @ c2w
+    reference = (
+        c2w[:, :1] if parallel is None else parallel.reference_camera(c2w).unsqueeze(1)
+    )
+    relative = invert_se3(reference) @ c2w
     points = unproject(depth, batch["intrinsics"].float())
     points = (
         torch.einsum("bvij,bvhwj->bvhwi", relative[..., :3, :3], points)
         + relative[..., :3, 3][:, :, None, None, :]
     )
     counts = valid.sum(dim=(1, 2, 3))
+    if parallel is not None:
+        counts = parallel.sum(counts)
     if torch.any(counts < 100):
         raise ValueError("Less than 100 valid points in a scene")
-    scale = (points.norm(dim=-1) * valid).sum(dim=(1, 2, 3)) / counts
+    total = (points.norm(dim=-1) * valid).sum(dim=(1, 2, 3))
+    if parallel is not None:
+        total = parallel.sum(total)
+    scale = total / counts
     if not torch.isfinite(scale).all() or torch.any(scale < 1e-6):
         raise ValueError("Invalid scene scale")
     relative = relative.clone()
     relative[..., :3, 3] /= scale[:, None, None]
-    relative[:, 0] = torch.eye(4, device=relative.device)
+    if parallel is None or 0 in parallel.plan.indices:
+        relative[:, 0] = torch.eye(4, device=relative.device)
     return dict(
         depth=depth / scale[:, None, None, None],
         valid=valid,

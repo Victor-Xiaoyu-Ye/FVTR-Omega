@@ -9,6 +9,9 @@ src/fvtr/io/                     OBS/MoXing/local I/O，发布与恢复
 src/fvtr/models/encoders/        独立 FastViTHD encoder
 src/fvtr/models/backend.py       预训练 Ω 的 token 接口
 src/fvtr/models/hybrid.py        组装与标准几何输出
+src/fvtr/models/research.py      显式启用的研究 wrapper
+src/fvtr/models/extensions/      memory、精修、Query Decoder、attention 路由、缓存
+src/fvtr/parallel/               场景布局、reference、SP 通信与梯度归约
 src/fvtr/geometry.py             坐标、反投影、场景尺度
 src/fvtr/losses.py               明确的首版监督目标
 src/fvtr/training/               DDP、恢复、指标、预览
@@ -35,12 +38,22 @@ LayerNorm → Linear(1536,1024) → LayerNorm 适配到 Ω。保留完整 24 组
 - 每帧保留 `scene_id`、原始 frame ID、场景中 frame index，以及 `reference_index=0`。
 - 内部模型输出字典；`as_views` 转为 `List[dict]`，包括 pts3d、pts3d_cam、ray_directions、depth_along_ray、depth_z、cam_trans、cam_quats、conf。四元数沿用 Ω 的 xyzw 顺序。
 
-## 后续实验边界
+## 独立研究分支契约
+
+`feature/spatial4r-research-modules` 实现后续重建组件但不启用。原 baseline 配置不变；master `model.extensions.enabled=false` 时工厂不创建研究参数。具体源代码映射与有意保留的差异见 [SPATIAL4R_ALIGNMENT.md](SPATIAL4R_ALIGNMENT.md)。
+
+研究 prefix 顺序为原 camera(1)、register(16)、可选 Scene Tokens、可选 memory、S4 image tokens。RoPE 只用于 image grid；DPT 显式跳过全部 prefix，Camera Head 仍只读取原 17 个 camera/register 特征。Ω 全部 24 组权重保留；改变 inter-frame 路由是需要微调的研究配置。
+
+Memory 与 Query Decoder 独立于 encoder；精修不改预训练 Dense Head 的参数形状。GT 边缘采样只用于训练辅助监督，推理输出不依赖 GT。缓存仅在 eval/no-grad、batch=1 与显式 scene/reference/content 身份下使用；时间前段可复用，后段双向 attention 随窗口重算。encoder BN 统计在研究 wrapper 中固定，affine 参数可训练。
+
+`SceneLayout/ShardPlan` 明确 time/camera 网格和 group/global rank。分片在数据读取前完成，保留全局 sequence/time/camera IDs，不复制帧补足卡数。每组一个 reference，组内共享场景尺度与 loss 分母；attention 仅局部 Q 与汇聚 K/V，DPT 保持本地。SP autograd 完成后才平均共享参数梯度。运行保存 `scene_placement.json`，恢复契约升级为 `fvtr-training-extensions-v1` 并纳入研究模型及 SP 配置。
+
+## 实验推进边界
 
 1. 先验证低分辨率、SP=1 的预训练接口与训练。
 2. 相同协议下联合微调、增加帧数。
 3. 高分辨率与 High-Res Memory 作为独立配置和消融。
-4. Scene Parallel 单独接入；当前配置 SP>1 明确报错。
+4. 研究分支的 Scene Parallel 单独验证；主分支及旧 `model.scene_parallel_size>1` 仍明确报错。新入口是 `runtime.scene_parallel`，须同时显式启用 master。
 
 SP 必须核对每个 scene 的 reference owner、group-local/global rank 映射、1 scene×8 卡与2 scenes×4 卡的分组、全局 frame IDs、全场景尺度和损失分母、通信反向梯度、无重复无遗漏的 gather 顺序。用户指定的 reference 放置规则必须先与原实现对照，不可仅按张量均分实现。
 
