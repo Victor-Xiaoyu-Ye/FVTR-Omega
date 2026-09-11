@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fvtr-omega"
+version = "0.1.0"
+description = "FastViTHD and pretrained VGGT-Omega for efficient reconstruction"
+requires-python = ">=3.10"
+dependencies = ["numpy", "Pillow", "PyYAML", "safetensors", "timm", "tensorboard"]
+
+[project.optional-dependencies]
+obs = ["esdk-obs-python"]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

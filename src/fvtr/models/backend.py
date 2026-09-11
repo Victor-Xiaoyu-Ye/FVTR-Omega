@@ -1,0 +1,73 @@
+"""Reuse Omega weights and attention order with externally supplied patch tokens."""
+
+import torch
+from torch import nn
+
+from . import vendor  # noqa: F401 - registers pinned Omega import path
+from vggt_omega.models.aggregator import Aggregator, slice_expand_and_flatten
+from vggt_omega.models.heads import CameraHead, DenseHead
+
+
+class TokenAggregator(Aggregator):
+    def __init__(self, use_checkpoint=True):
+        super().__init__(patch_embed=nn.Identity(), use_checkpoint=use_checkpoint)
+
+    def forward(self, patch_tokens, grid_hw):
+        b, v, n, c = patch_tokens.shape
+        if n != grid_hw[0] * grid_hw[1] or c != 1024:
+            raise ValueError("Patch token/grid mismatch")
+        cameras = slice_expand_and_flatten(self.camera_token, b, v)
+        registers = slice_expand_and_flatten(self.register_token, b, v)
+        tokens = torch.cat(
+            [cameras, registers, patch_tokens.reshape(b * v, n, c)], dim=1
+        )
+        count = tokens.shape[1]
+        with torch.no_grad():
+            sin, cos = self.rope_embed(H=grid_hw[0], W=grid_hw[1])
+            rope = (
+                sin.to(tokens.device, dtype=torch.float32),
+                cos.to(tokens.device, dtype=torch.float32),
+            )
+        outputs = []
+        for i in range(self.depth):
+            tokens, frame = self._run_frame_block(tokens, b, v, count, c, i, rope)
+            tokens = self._run_inter_frame_attention_block(
+                tokens, b, v, count, c, i, self.inter_frame_attention_types[i]
+            )
+            outputs.append(
+                torch.cat([frame, tokens], dim=-1)
+                if i in self.cached_layer_indices
+                else None
+            )
+        return outputs, self.patch_token_start
+
+
+class GeometryBackend(nn.Module):
+    def __init__(self, checkpoint, use_checkpoint=True):
+        super().__init__()
+        self.aggregator = TokenAggregator(use_checkpoint)
+        self.camera_head = CameraHead(dim_in=2048)
+        self.dense_head = DenseHead(dim_in=2048, patch_size=16)
+        state = torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True)
+        if "model" in state:
+            state = state["model"]
+        if "state_dict" in state:
+            state = state["state_dict"]
+        state = {k.removeprefix("module."): v for k, v in state.items()}
+        allowed = ("aggregator.patch_embed.", "text_alignment_head.")
+        retained = {k: v for k, v in state.items() if not k.startswith(allowed)}
+        self.load_state_dict(retained, strict=True)
+        self.load_report = dict(
+            loaded_tensors=len(retained),
+            omitted_frontend_tensors=len(state) - len(retained),
+        )
+
+    def forward(self, tokens, grid_hw, images):
+        features, start = self.aggregator(tokens, grid_hw)
+        # Preserve pretrained FP32 heads; only the external grid is new.
+        with torch.autocast(device_type=images.device.type, enabled=False):
+            pose = self.camera_head(features, patch_token_start=start)
+            depth, conf = self.dense_head(
+                features, images=images, patch_token_start=start, grid_hw=grid_hw
+            )
+        return dict(pose_enc=pose, depth_coarse=depth[..., 0], confidence_coarse=conf)

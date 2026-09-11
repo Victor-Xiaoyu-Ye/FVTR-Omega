@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+PROJECT=$(cd "${SCRIPT_DIR}/../.." && pwd)
+export PYTHONPATH="${PROJECT}/src:${PYTHONPATH:-}"
+PYTHON_BIN="${PYTHON_BIN:-python}"
+RUN_NAME="${RUN_NAME:-dl3dv_lowres_adapter_v1}"
+[[ "${RUN_NAME}" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo 'Invalid RUN_NAME' >&2; exit 2; }
+export FVTR_DEPS="${FVTR_DEPS:-/cache/yexiaoyu/fvtr_omega/dependencies/v1}"
+export FVTR_RUN_DIR="${FVTR_RUN_DIR:-/cache/yexiaoyu/fvtr_omega/runs/${RUN_NAME}}"
+OWNER_ROOT="${OWNER_ROOT:-obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448}"
+DEPS_URL="${DEPS_URL:-${OWNER_ROOT}/fvtr_omega/dependencies/v1}"
+: "${OUTPUT_URL:?ModelArts OUTPUT_URL is required for the first output destination}"
+export FVTR_CURRENT_OUTPUT="${OUTPUT_URL%/}/fvtr_omega/${RUN_NAME}"
+export FVTR_MIRROR_OUTPUT="${OWNER_ROOT}/fvtr_omega/runs/${RUN_NAME}"
+export RESUME="${RESUME:-0}"
+[[ "${RESUME}" == 0 || "${RESUME}" == 1 ]] || exit 2
+
+# SP=1 is independent of DDP size. Each rank receives a complete scene.
+NNODES="${NNODES:-${VC_WORKER_NUM:-1}}"
+NPROC_PER_NODE="${NPROC_PER_NODE:-${NUM_NPUS:-8}}"
+NODE_RANK="${NODE_RANK:-${VC_TASK_INDEX:-0}}"
+MASTER_PORT="${MASTER_PORT:-29860}"
+if [[ -z "${MASTER_ADDR:-}" && -n "${VC_WORKER_HOSTS:-}" ]]; then MASTER_ADDR="${VC_WORKER_HOSTS%%,*}"; fi
+if [[ "${NNODES}" == 1 ]]; then MASTER_ADDR="${MASTER_ADDR:-127.0.0.1}"; fi
+: "${MASTER_ADDR:?Set MASTER_ADDR for multi-node DDP}"
+export ASCEND_PROCESS_LOG_PATH="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/npu"
+mkdir -p "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}"
+SYNC_PID=""
+finish() {
+  code=$?
+  trap - EXIT
+  if [[ -n "${SYNC_PID}" ]]; then kill "${SYNC_PID}" 2>/dev/null || true; wait "${SYNC_PID}" 2>/dev/null || true; fi
+  "${PYTHON_BIN}" - "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}" "${code}" <<'PY'
+import sys,time
+from pathlib import Path
+from fvtr.io.artifacts import atomic_json
+atomic_json(Path(sys.argv[1])/'exit.json',dict(exit_code=int(sys.argv[2]),unix_time=time.time()))
+PY
+  "${PYTHON_BIN}" "${PROJECT}/scripts/publish_run.py" \
+    --source "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}" \
+    --root "${FVTR_CURRENT_OUTPUT}/launcher/node${NODE_RANK}" \
+    --root "${FVTR_MIRROR_OUTPUT}/launcher/node${NODE_RANK}" || code=74
+  exit "${code}"
+}
+trap finish EXIT
+exec > >(tee -a "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/stdout.log") 2>&1
+"${PYTHON_BIN}" "${PROJECT}/scripts/publish_run.py" \
+  --source "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}" \
+  --root "${FVTR_CURRENT_OUTPUT}/launcher/node${NODE_RANK}" \
+  --root "${FVTR_MIRROR_OUTPUT}/launcher/node${NODE_RANK}" --watch --interval 60 &
+SYNC_PID=$!
+STAGE_ARGS=(--root "${DEPS_URL}")
+if [[ -n "${DEPS_MIRROR_URL:-}" ]]; then STAGE_ARGS+=(--root "${DEPS_MIRROR_URL}"); fi
+"${PYTHON_BIN}" "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --local "${FVTR_DEPS}"
+"${PYTHON_BIN}" -m torch.distributed.run \
+  --nnodes "${NNODES}" --nproc_per_node "${NPROC_PER_NODE}" --node_rank "${NODE_RANK}" \
+  --master_addr "${MASTER_ADDR}" --master_port "${MASTER_PORT}" \
+  "${PROJECT}/scripts/train.py" --config "${CONFIG:-${PROJECT}/configs/dl3dv_baseline.yaml}" \
+  --stop-after "${STOP_AFTER:-0}"

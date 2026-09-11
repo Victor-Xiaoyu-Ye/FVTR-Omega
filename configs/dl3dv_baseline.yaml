@@ -1,0 +1,42 @@
+model:
+  name: fastvithd_omega
+  encoder_checkpoint: ${FVTR_DEPS}/checkpoints/fastvithd_apple.safetensors
+  omega_checkpoint: ${FVTR_DEPS}/checkpoints/vggt_omega_1b_416_reproduce.pt
+  scene_parallel_size: 1
+  high_res_memory: false
+  activation_checkpointing: true
+  freeze_encoder: true
+  freeze_backend: true
+
+data:
+  manifest: ${FVTR_DEPS}/manifests/dl3dv_pilot32.json
+  views: 2
+  resolution: [256, 448]
+  seed: 3407
+  max_stride: 8
+  backend: auto
+  min_valid_fraction: 0.01
+
+train:
+  seed: 3407
+  steps: 200
+  warmup_steps: 20
+  learning_rate: 0.0001
+  weight_decay: 0.01
+  accumulation_steps: 1
+  scenes_per_rank: 1
+  workers: 2
+  bf16: true
+  gradient_clip: 1.0
+  save_every: 50
+  eval_every: 50
+  eval_samples_per_rank: 2
+  loss_weights: {depth: 1.0, camera: 1.0, gradient: 0.1}
+
+runtime:
+  device: npu
+  output_dir: ${FVTR_RUN_DIR}
+  destinations: ["${FVTR_CURRENT_OUTPUT}", "${FVTR_MIRROR_OUTPUT}"]
+  require_dual_write: true
+  sync_seconds: 60
+  resume: false

@@ -1,0 +1,180 @@
+"""Read each requested object online; never mirror a dataset tree implicitly."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import threading
+import time
+from urllib.parse import urlsplit
+
+
+def join(root: str, *parts: str) -> str:
+    return root.rstrip("/") + "/" + "/".join(str(p).strip("/") for p in parts)
+
+
+def obs_parts(uri: str) -> tuple[str, str]:
+    p = urlsplit(uri)
+    if p.scheme != "obs" or not p.netloc or ".." in p.path.split("/"):
+        raise ValueError("Expected an absolute OBS object URI without parent traversal")
+    return p.netloc, p.path.lstrip("/")
+
+
+class Storage:
+    """Process/thread-local clients; credentials only enter via runtime environment."""
+
+    def __init__(self, backend: str = "auto", retries: int = 3):
+        if backend not in ("auto", "mox", "obs", "local"):
+            raise ValueError(backend)
+        self.backend, self.retries = backend, retries
+        self._state = threading.local()
+
+    def __getstate__(self):
+        return {"backend": self.backend, "retries": self.retries}
+
+    def __setstate__(self, state):
+        self.__init__(**state)
+
+    def _client(self):
+        if getattr(self._state, "pid", None) == os.getpid():
+            return self._state.kind, self._state.client
+        kind = self.backend
+        if kind == "auto":
+            try:
+                import moxing
+
+                kind = "mox"
+            except ImportError:
+                kind = "obs"
+        if kind == "mox":
+            import moxing
+
+            client = moxing.file
+        elif kind == "obs":
+            from obs import ObsClient
+
+            client = ObsClient(
+                access_key_id=os.environ["OBS_ACCESS_KEY_ID"],
+                secret_access_key=os.environ["OBS_SECRET_ACCESS_KEY"],
+                security_token=os.environ.get("OBS_SECURITY_TOKEN"),
+                server=os.environ["OBS_ENDPOINT"],
+                path_style=True,
+                timeout=30,
+            )
+        else:
+            raise ValueError("OBS URI used with local-only backend")
+        self._state.kind, self._state.client, self._state.pid = (
+            kind,
+            client,
+            os.getpid(),
+        )
+        return kind, client
+
+    @staticmethod
+    def _checked(response):
+        if response.status >= 300:
+            raise IOError(f"OBS status={response.status}, code={response.errorCode}")
+        return response.body
+
+    def read_bytes(self, uri: str, max_bytes: int = 128 * 1024**2) -> bytes:
+        for attempt in range(self.retries):
+            try:
+                if not uri.startswith("obs://"):
+                    with open(uri, "rb") as f:
+                        body = f.read(max_bytes + 1)
+                else:
+                    kind, client = self._client()
+                    if kind == "mox":
+                        with client.File(uri, "rb") as f:
+                            body = f.read(max_bytes + 1)
+                    else:
+                        b, key = obs_parts(uri)
+                        response = self._checked(client.getObject(b, key))
+                        stream = response.response
+                        try:
+                            body = stream.read(max_bytes + 1)
+                        finally:
+                            stream.close()
+                if len(body) > max_bytes:
+                    raise ValueError(f"Object exceeds read limit: {uri}")
+                if not body:
+                    raise ValueError(f"Empty object: {uri}")
+                return body
+            except Exception:
+                if attempt + 1 == self.retries:
+                    raise
+                time.sleep(0.25 * 2**attempt)
+        raise AssertionError("Unreachable")
+
+    def copy(self, source: str, destination: str) -> None:
+        sr, dr = source.startswith("obs://"), destination.startswith("obs://")
+        if not dr:
+            Path(destination).parent.mkdir(parents=True, exist_ok=True)
+        if not sr and not dr:
+            shutil.copyfile(source, destination)
+            return
+        kind, client = self._client()
+        if kind == "mox":
+            client.copy(source, destination)
+        elif sr and not dr:
+            self._checked(
+                client.getObject(*obs_parts(source), downloadPath=destination)
+            )
+        elif dr and not sr:
+            self._checked(client.putFile(*obs_parts(destination), file_path=source))
+        else:
+            raise ValueError("Remote-to-remote copies are not part of this interface")
+
+    def list(self, prefix: str, delimiter: str = "/") -> list[dict]:
+        if not prefix.startswith("obs://"):
+            p = Path(prefix)
+            paths = p.iterdir() if delimiter else p.rglob("*")
+            return [
+                {
+                    "uri": str(x),
+                    "directory": x.is_dir(),
+                    "size": 0 if x.is_dir() else x.stat().st_size,
+                }
+                for x in sorted(paths)
+            ]
+        kind, client = self._client()
+        if kind == "mox":
+            if not client.exists(prefix):
+                return []
+            names = client.list_directory(prefix, recursive=not bool(delimiter))
+            return [
+                {
+                    "uri": join(prefix, n),
+                    "directory": client.is_directory(join(prefix, n)),
+                    "size": None,
+                }
+                for n in names
+            ]
+        bucket, key = obs_parts(prefix)
+        key = key.rstrip("/") + "/"
+        marker, rows = "", []
+        while True:
+            b = self._checked(
+                client.listObjects(
+                    bucket,
+                    prefix=key,
+                    marker=marker,
+                    delimiter=delimiter,
+                    max_keys=1000,
+                )
+            )
+            rows += [
+                {"uri": f"obs://{bucket}/{p.prefix}", "directory": True, "size": 0}
+                for p in b.commonPrefixs or []
+            ]
+            rows += [
+                {"uri": f"obs://{bucket}/{p.key}", "directory": False, "size": p.size}
+                for p in b.contents or []
+                if p.key != key
+            ]
+            if not b.is_truncated:
+                return rows
+            if not b.next_marker or marker == b.next_marker:
+                raise RuntimeError("OBS pagination stalled")
+            marker = b.next_marker

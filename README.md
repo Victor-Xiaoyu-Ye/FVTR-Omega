@@ -1,0 +1,67 @@
+# FVTR-Omega
+
+DL3DV 上的低分辨率重建 baseline：官方 FastViTHD S4 → 可训练适配器 → 预训练 VGGT-Ω Transformer → 相机与深度。
+
+第一版关闭 High-Res Memory 和 Scene Parallel，配置明确限定 `SP=1`。DDP 可以使用多卡，每个 rank 处理完整场景。默认先冻结两个预训练模块，训练接口适配器 200 步；这是接口实验，不代表最终精度配置或已经完成的 910B 实验。
+
+训练从两帧开始，让首个 baseline 就覆盖 Ω 的跨帧 attention 和第一帧参考坐标；单帧用于 encoder/输出接口检查。之后增加帧数，保持数据、分辨率与损失协议可比较。
+
+## 已核对的数据
+
+OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1/DL3DV-ALL-480P-NEW/processed_dl3dv_ours`，depth/sky/outlier 在 `DL3DV_v1/processed_dl3dv_ours`，按同一个 `group/scene/dense/frame` 对齐。
+
+第一批 manifest 含 32 个场景、10,699 个完整帧，按场景哈希划分 28 train / 4 val。实际解码抽查 96 帧；额外检查 3 对相邻帧的几何重投影。详见 [数据协议](doc/DATA.md)。这不是完整数据集审计，也不是官方泛化测试划分。
+
+图像和数组按 batch 从 OBS 读取到内存；manifest 与预训练权重放集群本地。不会在启动时复制整套数据，也不会把失败样本悄悄替换成其他场景。
+
+## 在集群启动
+
+本机准备好的依赖目录为 `D:\workspace\FVTR-Omega-assets\dependencies\v1`（约 4.83 GB）。权重与大型缓存均放 D 盘；代码不包含这些大文件。
+
+先将准备好的 `fvtr-omega-deps-v1` 文件夹内容上传到：
+
+```text
+obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448/fvtr_omega/dependencies/v1/
+```
+
+使用平台匹配的 torch / torch_npu / torchvision / CANN / MoXing 环境，在任意工作目录运行：
+
+```bash
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/install.sh
+RUN_NAME=dl3dv_lowres_adapter_v1 NPROC_PER_NODE=1 \
+  bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_baseline.sh
+```
+
+首次先单卡完成真实 OBS / NPU smoke，再将 `NPROC_PER_NODE=8` 用于 DDP。两者均为 SP=1。ModelArts 必须提供 `OUTPUT_URL`；多节点兼容 `VC_WORKER_NUM`、`VC_TASK_INDEX`、`VC_WORKER_HOSTS`，也可显式设置标准分布式环境变量。
+
+依赖下载至 `/cache/yexiaoyu/fvtr_omega/dependencies/v1`，逐文件校验 SHA256；有效文件直接复用。通过 `DEPS_MIRROR_URL` 增加依赖读取的备用根目录。访问 OBS 使用平台 MoXing 身份，或进程环境变量 `OBS_ENDPOINT` / `OBS_ACCESS_KEY_ID` / `OBS_SECRET_ACCESS_KEY`。凭据从不写入配置、日志或仓库。
+
+```bash
+# 显式续训；缺失/损坏 checkpoint 时失败，不会从零启动。
+RESUME=1 RUN_NAME=dl3dv_lowres_adapter_v1 NPROC_PER_NODE=1 \
+  bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_baseline.sh
+```
+
+## 输出与恢复
+
+输出同时写入当前任务 `$OUTPUT_URL/fvtr_omega/$RUN_NAME` 和个人持久 OBS `fvtr_omega/runs/$RUN_NAME`。每 60 秒增量同步，结束再次同步；任何目标最终失败会非零退出。恢复从当前输出读取，失败后尝试个人镜像；验证 SHA256、步数和训练契约。
+
+- `metrics.jsonl`、TensorBoard `tb/`、`dashboard.html`：损失、几何指标、有效比例、读取耗时、吞吐、梯度和显存。
+- `samples/step_*/`：固定验证样本的 RGB/目标深度/预测深度及数值 NPZ。
+- `checkpoints/step_*_<id>.pt`：不可变的完整训练状态；`latest.json`、`best.json`、`final.json` 指向已保存的对象。
+- `publication_status.json`、各 rank 状态和 launcher 日志：传输失败与中断可见。
+
+断点包含模型、optimizer、scheduler、每 rank RNG、已消费的微批次数、配置和数据指纹、指标历史。默认 BF16 不使用 GradScaler，也不使用 EMA。数据按全局样本编号确定性采样，恢复无需重读此前全部数据。`best` 仅按 DL3DV 伪深度 AbsRel 选择。
+
+## 本地检查
+
+```bash
+PYTHONPATH=src python -m unittest discover -s tests -v
+python scripts/smoke_model.py --deps /path/to/dependencies/v1 --device cpu --output smoke.json
+```
+
+单元测试涵盖双读双写、损坏副本恢复、相机/深度坐标、数据顺序、随机状态和优化器精确续训，以及 Ω 两个接口扩展的数值一致性。真实 NPU/HCCL/MoXing 行为仍需集群验证。
+
+本机已通过 12 项测试、两套真实预训练权重的 FP32 前反向，以及在线读取 DL3DV 后的两次真实参数更新。两步检查只证明接口与优化能执行；适配层尚未完成训练，不代表有效重建精度。
+
+参见 [架构](doc/ARCHITECTURE.md)、[集群 protocol](doc/CLUSTER.md)、[当前状态](PROJECT_CONTEXT.md)、[上游来源与修改](THIRD_PARTY.md)。
