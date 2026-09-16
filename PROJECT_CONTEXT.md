@@ -22,7 +22,7 @@ FastViTHD S4 pre-conv_exp: stride64/C1536；adapter 到 C1024；保留 Ω 全部
 
 ## Workflow
 
-新仓库 FVTR-Omega；GitHub 使用用户现有个人账号，私有仓库。训练数据在线读取；权重/manifest 打包后由用户上传个人 OBS，再由启动器拉取到 `/cache/yexiaoyu/fvtr_omega/dependencies/v1`。
+新仓库 FVTR-Omega；GitHub 使用用户现有个人账号，私有仓库。训练数据在线读取；权重/manifest 打包后由用户上传个人 OBS，再由启动器拉取到 `/cache/yexiaoyu/fvtr-omega/dependencies/v1`。2026-09-16 按用户实际上传位置，将默认 OBS 依赖根目录对齐为 `.../y50046448/fvtr-omega/dependencies/v1`（连字符）；结果目录保留原下划线命名。
 结果双写 OUTPUT_URL 与个人持久目录。完整断点、指标、TensorBoard、PNG/NPZ 预览、静态 dashboard、每 rank 状态和节点日志均纳入发布。
 AK/SK 和 Hugging Face token 只存在于本机任务外部加密凭据与临时进程环境，不在仓库。
 
@@ -30,11 +30,15 @@ AK/SK 和 Hugging Face token 只存在于本机任务外部加密凭据与临时
 
 ## Validation status
 
+2026-09-16 集群反馈：训练已进入 reconstruction_loss，但有效点数检查失败。本地读取默认 train sample 0，两帧有效点为 55,215 / 55,625；发现原 PIL bool 缩放输出包含 255 真值字节。修复为标准 0/1 bool，并在几何、loss 和 δ1 中显式 INT32 计数；不放宽阈值、不跳过样本、不改变损失数学定义。新增无需模型的 `scripts/check_data_geometry.py` 对比 CPU/device bool、INT32、FP32 计数与场景尺度。此时尚无集群设备计数证据，不能宣称已确认唯一根因或通过 910B 验证。
+
+此次本地验证：14 项测试通过，涵盖 PIL 非标准 bool 字节、0/2 worker collation、229,376 点计数、失败样本定位和原有精确恢复。CPU 双 worker 在线读取 sample 0/1 后，场景有效点总数为 110,840 / 114,531，均为标准 0/1 字节，显式 INT32/FP32 计数与 CPU 参考一致。Python compile、shell 语法及 diff 检查通过；研究功能分支未合并。
+
 2026-09-16 main 依赖整理：新增 `requirements.txt` 作为唯一运行时 Python 包清单，pyproject 与集群安装脚本读取同一来源；包含 OBS SDK，核心 torch/torch_npu/torchvision/CANN 继续由集群镜像配套提供。当前模型只需已有 FastViTHD 与 Ω 本地 checkpoint，代码不包含额外预训练模型下载入口；安装 Python 包及 OBS 数据/结果访问仍需相应网络。研究功能分支未合并。
 
 本次确认：pip 在禁止访问包索引的 dry-run 中成功解析 editable 元数据与全部依赖；原有 12 项测试通过。空 HF/Torch 缓存且 Python socket/DNS 被拒绝时，完整预训练模型在 CPU FP32、两帧 256×448 下前反向成功，网络尝试数为 0。此检查只证明当前模型路径不依赖在线下载，不替代 910B 算子与集群安装验证。
 
-已验证：12 项单元/故障/数值测试通过；小型真实 trainer 暂停恢复达到逐张量相同；Ω 外部 token/grid 接口与原算子数值一致；两套真实预训练权重 strict load、FP32 前反向；真实在线 DL3DV 两次 optimizer 更新，loss/梯度有限、adapter 参数改变，PNG/NPZ 与指标生成成功；依赖包逐项 SHA256 检验。异步上传不会占用训练写锁。
+已验证：14 项单元/故障/数值测试通过；小型真实 trainer 暂停恢复达到逐张量相同；Ω 外部 token/grid 接口与原算子数值一致；两套真实预训练权重 strict load、FP32 前反向；真实在线 DL3DV 两次 optimizer 更新，loss/梯度有限、adapter 参数改变，PNG/NPZ 与指标生成成功；依赖包逐项 SHA256 检验。异步上传不会占用训练写锁。
 待完成：910B 单卡 BF16、DDP/HCCL、MoXing 与双 OBS 写入集群实测。没有启动集群训练，也未获得新模型的收敛精度/速度结果。CPU BF16 探针因过慢终止，不能算作 BF16 验证通过。
 
 ## Known limits

@@ -98,9 +98,14 @@ def resize_frame(frame, resolution):
     depth = np.array(
         Image.fromarray(depth).resize((tw, th), Image.Resampling.NEAREST, box=box)
     )
+    # PIL mode "1" exports True with byte value 255. Keep the resize in mode
+    # "L" (0/1) and explicitly convert back to canonical bool bytes before
+    # torch.from_numpy / worker collation / accelerator transfer.
     valid = np.array(
-        Image.fromarray(valid).resize((tw, th), Image.Resampling.NEAREST, box=box)
-    )
+        Image.fromarray(valid.astype(np.uint8)).resize(
+            (tw, th), Image.Resampling.NEAREST, box=box
+        )
+    ).astype(np.bool_)
     k[0] *= tw / cw
     k[1] *= th / ch
     k[0, 2] = tw / 2
@@ -176,7 +181,12 @@ class DL3DVOnline(Dataset):
             for f in chosen
         ]
         if any(f["valid"].mean() < self.min_valid_fraction for f in loaded):
-            raise ValueError(f"Insufficient valid geometry: {scene['id']}, {chosen}")
+            valid_counts = [int(f["valid"].sum()) for f in loaded]
+            raise ValueError(
+                f"Insufficient valid geometry: scene={scene['id']}, "
+                f"frames={chosen}, sample_index={index}, "
+                f"valid_per_frame={valid_counts}, resolution={self.resolution}"
+            )
         return dict(
             images=torch.from_numpy(np.stack([f["rgb"] for f in loaded]))
             .permute(0, 3, 1, 2)

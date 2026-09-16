@@ -2,7 +2,7 @@
 
 import torch
 from torch.nn import functional as F
-from .geometry import normalize_targets
+from .geometry import count_valid, normalize_targets
 from .models import vendor  # noqa: F401 - registers pinned Omega import path
 from vggt_omega.utils.pose_enc import extri_intri_to_pose_encoding
 
@@ -15,7 +15,7 @@ def reconstruction_loss(prediction, batch, weights=None):
     pred = prediction["depth"].float()
     if not torch.isfinite(pred).all():
         raise FloatingPointError("Nonfinite prediction")
-    count = valid.sum(dim=(1, 2, 3)).clamp_min(1)
+    count = count_valid(valid, dim=(1, 2, 3)).clamp_min(1)
     log_error = pred.clamp_min(1e-6).log() - gt.clamp_min(1e-6).log()
     depth = ((log_error.abs() * valid).sum(dim=(1, 2, 3)) / count).mean()
     gradient = depth * 0
@@ -24,7 +24,7 @@ def reconstruction_loss(prediction, batch, weights=None):
         a = valid.narrow(axis, 0, valid.shape[axis] - 1)
         b = valid.narrow(axis, 1, valid.shape[axis] - 1)
         mask = a & b
-        gradient += (d.abs() * mask).sum() / mask.sum().clamp_min(1)
+        gradient += (d.abs() * mask).sum() / count_valid(mask).clamp_min(1)
     gt_pose = extri_intri_to_pose_encoding(
         target["extrinsics"], target["intrinsics"], gt.shape[-2:]
     )
@@ -48,7 +48,9 @@ def reconstruction_loss(prediction, batch, weights=None):
             depth_log_l1=depth.detach(),
             camera_loss=camera.detach(),
             depth_absrel=((rel * valid).sum((1, 2, 3)) / count).mean(),
-            depth_delta1=(((ratio < 1.25) & valid).sum((1, 2, 3)) / count).mean(),
+            depth_delta1=(
+                count_valid((ratio < 1.25) & valid, (1, 2, 3)) / count
+            ).mean(),
             valid_fraction=valid.float().mean(),
             camera_translation_l1=translation.detach(),
             camera_rotation_deg=(

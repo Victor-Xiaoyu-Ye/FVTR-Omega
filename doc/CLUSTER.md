@@ -5,13 +5,15 @@
 ## 本地与持久路径
 
 - Repo：建议 `/cache/yexiaoyu/FVTR-Omega`。
-- 依赖：`/cache/yexiaoyu/fvtr_omega/dependencies/v1`。
+- 依赖：`/cache/yexiaoyu/fvtr-omega/dependencies/v1`。
 - 临时运行目录：`/cache/yexiaoyu/fvtr_omega/runs/$RUN_NAME`。
-- 个人 OBS 依赖：`.../y50046448/fvtr_omega/dependencies/v1/`。
+- 个人 OBS 依赖：`.../y50046448/fvtr-omega/dependencies/v1/`。
 - 持久结果：`.../y50046448/fvtr_omega/runs/$RUN_NAME/`。
 - 平台结果：`$OUTPUT_URL/fvtr_omega/$RUN_NAME/`。
 
 `/cache` 随任务释放，不能作为唯一副本。依赖根目录只有权重、manifest、来源和校验清单，不放原始训练数据。用户上传本地依赖包后，启动器逐文件校验并拉取到各节点本地；不需要集群访问 Hugging Face。
+
+依赖实际使用连字符 `fvtr-omega`；已有结果目录继续使用下划线 `fvtr_omega`。`DEPS_URL` 和 `FVTR_DEPS` 可覆盖远端和本地依赖目录。即使本地已有文件，启动器也会先从远端读取 `bundle.json`，再按清单复用校验通过的文件；因此远端根路径必须准确。
 
 ## 启动阶梯
 
@@ -51,5 +53,20 @@ checkpoint 含全模型、optimizer、scheduler、每 rank RNG、已消费微批
 深度 AbsRel/δ1 对清理后的 DL3DV 伪深度计算，使用与相机平移一致的场景尺度；当前指标不能代替独立扫描真值上的重建评价。微调验证集也不能作为 zero-shot 结果。
 
 ## 当前边界
+
+### 有效点数异常诊断
+
+`Less than 100 valid points in a scene` 不一定表示原始深度稀疏。默认 loader 在 CPU 上已经要求每帧有效比例至少 1%。PIL 的 mode `1` 可把 bool 真值输出为字节 255，因此 mask 缩放现在使用 0/1 灰度，返回标准 bool；几何、loss 分母和 δ1 计数均显式转 INT32 后累加。逻辑过滤规则、100 点保护阈值和采样顺序不变。报错会包含 scene/frame/sample ID 以及 CPU/device 点数。
+
+更新源码后，可先在单卡运行无需权重的在线检查；默认包含与训练相同的两个 DataLoader worker，检查真实样本计数及 CPU/NPU 场景尺度：
+
+```bash
+python /cache/yexiaoyu/FVTR-Omega/scripts/check_data_geometry.py \
+  --manifest /cache/yexiaoyu/fvtr-omega/dependencies/v1/manifests/dl3dv_pilot32.json \
+  --device npu --workers 2 --samples 2 \
+  --output /cache/yexiaoyu/dl3dv_geometry_check.json
+```
+
+报告保留原 bool 求和、显式 INT32/FP32 求和以及 CPU 参考值。可通过 `--sample-index` 指定报错样本编号；DDP 第一个微批次、每卡一个场景时编号等于 rank。此工具不自动跳过失败样本或下载模型。失败发生在首个 checkpoint 之前时，重启训练应使用新 RUN_NAME；没有完整断点不能设置 RESUME=1。
 
 本机只具备 CPU 和 OBS SDK。CPU 单元/数值/恢复检查与本机 OBS 实读有证据；910B 算子兼容、HCCL、MoXing、吞吐和多节点故障处理须在集群实测。没有自动提交任何集群训练任务。

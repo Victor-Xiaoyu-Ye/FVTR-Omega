@@ -3,6 +3,11 @@
 import torch
 
 
+def count_valid(valid, dim=None):
+    """Count mask pixels without accelerator bool/int64 reduction paths."""
+    return valid.to(torch.int32).sum(dim=dim, dtype=torch.int32)
+
+
 def invert_se3(transform):
     r = transform[..., :3, :3]
     t = transform[..., :3, 3]
@@ -44,9 +49,19 @@ def normalize_targets(batch):
         torch.einsum("bvij,bvhwj->bvhwi", relative[..., :3, :3], points)
         + relative[..., :3, 3][:, :, None, None, :]
     )
-    counts = valid.sum(dim=(1, 2, 3))
+    counts = count_valid(valid, dim=(1, 2, 3))
     if torch.any(counts < 100):
-        raise ValueError("Less than 100 valid points in a scene")
+        # Only synchronize/copy a full mask on failure, not on every step.
+        cpu_valid = valid.detach().cpu()
+        raise ValueError(
+            "Less than 100 valid points in a scene: "
+            f"device_counts={counts.detach().cpu().tolist()}, "
+            f"cpu_counts={count_valid(cpu_valid, (1, 2, 3)).tolist()}, "
+            f"cpu_per_frame={count_valid(cpu_valid, (-2, -1)).tolist()}, "
+            f"shape={tuple(valid.shape)}, dtype={valid.dtype}, device={valid.device}, "
+            f"scene_id={batch.get('scene_id')}, frame_ids={batch.get('frame_ids')}, "
+            f"sample_index={batch.get('sample_index')}"
+        )
     scale = (points.norm(dim=-1) * valid).sum(dim=(1, 2, 3)) / counts
     if not torch.isfinite(scale).all() or torch.any(scale < 1e-6):
         raise ValueError("Invalid scene scale")

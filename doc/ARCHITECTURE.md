@@ -31,6 +31,7 @@ LayerNorm → Linear(1536,1024) → LayerNorm 适配到 Ω。保留完整 24 组
 
 - 数据 camera pose：OpenCV camera-to-world，4×4。
 - depth：沿光轴 z-depth；有效 mask 与 RGB 完全对齐；DL3DV 为非 metric。
+- mask 在 NumPy/Tensor 边界使用标准 0/1 bool 字节，PIL 缩放不通过 mode `1`；有效点数显式转 INT32 后归约，避免依赖加速器隐式 bool 求和路径。此约束不改变逻辑过滤、采样或几何尺度定义。
 - 监督坐标：以本样本第一帧相机为参考，全场景有效点平均距离归一化。对深度与相机平移使用同一个尺度。
 - 每帧保留 `scene_id`、原始 frame ID、场景中 frame index，以及 `reference_index=0`。
 - 内部模型输出字典；`as_views` 转为 `List[dict]`，包括 pts3d、pts3d_cam、ray_directions、depth_along_ray、depth_z、cam_trans、cam_quats、conf。四元数沿用 Ω 的 xyzw 顺序。

@@ -6,10 +6,10 @@ export PYTHONPATH="${PROJECT}/src:${PYTHONPATH:-}"
 PYTHON_BIN="${PYTHON_BIN:-python}"
 RUN_NAME="${RUN_NAME:-dl3dv_lowres_adapter_v1}"
 [[ "${RUN_NAME}" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo 'Invalid RUN_NAME' >&2; exit 2; }
-export FVTR_DEPS="${FVTR_DEPS:-/cache/yexiaoyu/fvtr_omega/dependencies/v1}"
+export FVTR_DEPS="${FVTR_DEPS:-/cache/yexiaoyu/fvtr-omega/dependencies/v1}"
 export FVTR_RUN_DIR="${FVTR_RUN_DIR:-/cache/yexiaoyu/fvtr_omega/runs/${RUN_NAME}}"
 OWNER_ROOT="${OWNER_ROOT:-obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448}"
-DEPS_URL="${DEPS_URL:-${OWNER_ROOT}/fvtr_omega/dependencies/v1}"
+DEPS_URL="${DEPS_URL:-${OWNER_ROOT}/fvtr-omega/dependencies/v1}"
 : "${OUTPUT_URL:?ModelArts OUTPUT_URL is required for the first output destination}"
 export FVTR_CURRENT_OUTPUT="${OUTPUT_URL%/}/fvtr_omega/${RUN_NAME}"
 export FVTR_MIRROR_OUTPUT="${OWNER_ROOT}/fvtr_omega/runs/${RUN_NAME}"
@@ -51,6 +51,7 @@ exec > >(tee -a "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/stdout.log") 2>&1
   --root "${FVTR_MIRROR_OUTPUT}/launcher/node${NODE_RANK}" --watch --interval 60 &
 SYNC_PID=$!
 STAGE_ARGS=(--root "${DEPS_URL}")
+printf 'Dependency source: %s\nDependency cache: %s\n' "${DEPS_URL}" "${FVTR_DEPS}"
 if [[ -n "${DEPS_MIRROR_URL:-}" ]]; then STAGE_ARGS+=(--root "${DEPS_MIRROR_URL}"); fi
 "${PYTHON_BIN}" "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --local "${FVTR_DEPS}"
 "${PYTHON_BIN}" -m torch.distributed.run \

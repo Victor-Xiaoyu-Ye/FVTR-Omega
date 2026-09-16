@@ -9,7 +9,7 @@ from PIL import Image
 import torch
 
 from fvtr.data.dl3dv import DL3DVOnline, clean_depth, resize_frame
-from fvtr.geometry import normalize_targets
+from fvtr.geometry import count_valid, normalize_targets
 from fvtr.io.artifacts import (
     Publisher,
     save_checkpoint,
@@ -89,6 +89,48 @@ class DataContractTest(unittest.TestCase):
             rtol=1e-6,
         )
         self.assertEqual(result["depth"].shape, (64, 96))
+
+    def test_pil_mask_bytes_and_worker_collation(self):
+        # mode "1" can export True as 255; CPU bool operations hide that.
+        mask = np.zeros((128, 256), np.uint8)
+        mask[8:120, 16:240] = 255
+        frame = dict(
+            rgb=np.zeros((128, 256, 3), np.uint8),
+            depth=np.ones((128, 256), np.float32),
+            valid=mask.view(np.bool_),
+            intrinsics=np.array([[100, 0, 128], [0, 100, 64], [0, 0, 1]], np.float32),
+        )
+        resized = resize_frame(frame, (64, 128))["valid"]
+        expected = mask[1::2, 1::2] != 0
+        np.testing.assert_array_equal(resized, expected)
+        self.assertEqual(set(np.unique(resized.view(np.uint8))), {0, 1})
+        sample = torch.from_numpy(np.stack([resized, resized]))
+        for workers in (0, 2):
+            batch = next(
+                iter(torch.utils.data.DataLoader([sample], num_workers=workers))
+            )
+            self.assertEqual(set(batch.view(torch.uint8).unique().tolist()), {0, 1})
+            self.assertEqual(count_valid(batch).item(), 2 * int(expected.sum()))
+
+    def test_large_mask_counts_and_geometry_diagnostics(self):
+        valid = torch.ones(1, 2, 256, 448, dtype=torch.bool)
+        count = count_valid(valid, (1, 2, 3))
+        self.assertEqual(count.dtype, torch.int32)
+        self.assertEqual(count.item(), 229376)
+        valid.zero_()
+        batch = dict(
+            depth=torch.ones_like(valid, dtype=torch.float32),
+            valid=valid,
+            intrinsics=torch.eye(3).repeat(1, 2, 1, 1),
+            camera_to_world=torch.eye(4).repeat(1, 2, 1, 1),
+            scene_id=["bad_scene"],
+            frame_ids=[["frame_a"], ["frame_b"]],
+            sample_index=torch.tensor([7]),
+        )
+        with self.assertRaisesRegex(
+            ValueError, "device_counts=.*cpu_counts=.*bad_scene"
+        ):
+            normalize_targets(batch)
 
     def test_global_batch_resume_partition(self):
         a = list(IndexedBatches(0, 7, 2, 0, 2))
