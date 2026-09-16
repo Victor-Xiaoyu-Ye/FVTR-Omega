@@ -23,7 +23,7 @@ OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1
 先将准备好的 `fvtr-omega-deps-v1` 文件夹内容上传到：
 
 ```text
-obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448/fvtr-omega/dependencies/v1/
+obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448/fvtr_omega/dependencies/v1/
 ```
 
 使用平台匹配的 torch / torch_npu / torchvision / CANN / MoXing 环境，在任意工作目录运行：
@@ -36,7 +36,7 @@ RUN_NAME=dl3dv_lowres_adapter_v1 NPROC_PER_NODE=1 \
 
 首次先单卡完成真实 OBS / NPU smoke，再将 `NPROC_PER_NODE=8` 用于 DDP。两者均为 SP=1。ModelArts 必须提供 `OUTPUT_URL`；多节点兼容 `VC_WORKER_NUM`、`VC_TASK_INDEX`、`VC_WORKER_HOSTS`，也可显式设置标准分布式环境变量。
 
-依赖下载至 `/cache/yexiaoyu/fvtr-omega/dependencies/v1`，逐文件校验 SHA256；有效文件直接复用。通过 `DEPS_MIRROR_URL` 增加依赖读取的备用根目录。访问 OBS 使用平台 MoXing 身份，或进程环境变量 `OBS_ENDPOINT` / `OBS_ACCESS_KEY_ID` / `OBS_SECRET_ACCESS_KEY`。凭据从不写入配置、日志或仓库。
+依赖下载至 `/cache/yexiaoyu/fvtr_omega/dependencies/v1`，逐文件校验 SHA256；有效文件直接复用。通过 `DEPS_MIRROR_URL` 增加依赖读取的备用根目录。访问 OBS 使用平台 MoXing 身份，或进程环境变量 `OBS_ENDPOINT` / `OBS_ACCESS_KEY_ID` / `OBS_SECRET_ACCESS_KEY`。凭据从不写入配置、日志或仓库。
 
 模型运行仅需要本地 `checkpoints/fastvithd_apple.safetensors` 和 `checkpoints/vggt_omega_1b_416_reproduce.pt`。Apple/Ω 实现已随仓库提供，不另下载 DINO、LLM、tokenizer、CLIP 或 Hugging Face 权重；文件缺失时直接失败。训练仍需访问 OBS 读取数据和发布结果。Python 包安装通常需要包镜像网络；不能把“不下载额外模型”理解为整个流程离线。现有依赖包中的 `source/FVTR-Omega-23f2855.zip` 是旧代码快照，本次 requirements 更新需使用最新 main 源码，已有两份模型权重可继续复用。
 

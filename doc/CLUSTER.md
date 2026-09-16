@@ -5,15 +5,15 @@
 ## 本地与持久路径
 
 - Repo：建议 `/cache/yexiaoyu/FVTR-Omega`。
-- 依赖：`/cache/yexiaoyu/fvtr-omega/dependencies/v1`。
+- 依赖：`/cache/yexiaoyu/fvtr_omega/dependencies/v1`。
 - 临时运行目录：`/cache/yexiaoyu/fvtr_omega/runs/$RUN_NAME`。
-- 个人 OBS 依赖：`.../y50046448/fvtr-omega/dependencies/v1/`。
+- 个人 OBS 依赖：`.../y50046448/fvtr_omega/dependencies/v1/`。
 - 持久结果：`.../y50046448/fvtr_omega/runs/$RUN_NAME/`。
 - 平台结果：`$OUTPUT_URL/fvtr_omega/$RUN_NAME/`。
 
 `/cache` 随任务释放，不能作为唯一副本。依赖根目录只有权重、manifest、来源和校验清单，不放原始训练数据。用户上传本地依赖包后，启动器逐文件校验并拉取到各节点本地；不需要集群访问 Hugging Face。
 
-依赖实际使用连字符 `fvtr-omega`；已有结果目录继续使用下划线 `fvtr_omega`。`DEPS_URL` 和 `FVTR_DEPS` 可覆盖远端和本地依赖目录。即使本地已有文件，启动器也会先从远端读取 `bundle.json`，再按清单复用校验通过的文件；因此远端根路径必须准确。
+依赖与结果目录统一使用下划线 `fvtr_omega`，默认路径与用户的上传、下拉目录一致，无需覆盖 `DEPS_URL` 或 `FVTR_DEPS`。即使本地已有文件，启动器也会先从远端读取 `bundle.json`，再按清单复用校验通过的文件；因此远端根路径必须准确。
 
 ## 启动阶梯
 
@@ -62,7 +62,7 @@ checkpoint 含全模型、optimizer、scheduler、每 rank RNG、已消费微批
 
 ```bash
 python /cache/yexiaoyu/FVTR-Omega/scripts/check_data_geometry.py \
-  --manifest /cache/yexiaoyu/fvtr-omega/dependencies/v1/manifests/dl3dv_pilot32.json \
+  --manifest /cache/yexiaoyu/fvtr_omega/dependencies/v1/manifests/dl3dv_pilot32.json \
   --device npu --workers 2 --samples 2 \
   --output /cache/yexiaoyu/dl3dv_geometry_check.json
 ```

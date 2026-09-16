@@ -22,7 +22,7 @@ FastViTHD S4 pre-conv_exp: stride64/C1536；adapter 到 C1024；保留 Ω 全部
 
 ## Workflow
 
-新仓库 FVTR-Omega；GitHub 使用用户现有个人账号，私有仓库。训练数据在线读取；权重/manifest 打包后由用户上传个人 OBS，再由启动器拉取到 `/cache/yexiaoyu/fvtr-omega/dependencies/v1`。2026-09-16 按用户实际上传位置，将默认 OBS 依赖根目录对齐为 `.../y50046448/fvtr-omega/dependencies/v1`（连字符）；结果目录保留原下划线命名。
+新仓库 FVTR-Omega；GitHub 使用用户现有个人账号，私有仓库。训练数据在线读取；权重/manifest 打包后由用户上传个人 OBS，再由启动器拉取到 `/cache/yexiaoyu/fvtr_omega/dependencies/v1`。2026-09-16 用户已将上传、下拉目录统一为原版下划线 `fvtr_omega`，默认 OBS 依赖根目录恢复为 `.../y50046448/fvtr_omega/dependencies/v1`；无需设置路径覆盖变量。保留 mask 与有效点计数修复。
 结果双写 OUTPUT_URL 与个人持久目录。完整断点、指标、TensorBoard、PNG/NPZ 预览、静态 dashboard、每 rank 状态和节点日志均纳入发布。
 AK/SK 和 Hugging Face token 只存在于本机任务外部加密凭据与临时进程环境，不在仓库。
 
