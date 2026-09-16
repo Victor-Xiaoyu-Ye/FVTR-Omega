@@ -13,7 +13,9 @@
 
 `/cache` 随任务释放，不能作为唯一副本。依赖根目录只有权重、manifest、来源和校验清单，不放原始训练数据。用户上传本地依赖包后，启动器逐文件校验并拉取到各节点本地；不需要集群访问 Hugging Face。
 
-依赖与结果目录统一使用下划线 `fvtr_omega`，默认路径与用户的上传、下拉目录一致，无需覆盖 `DEPS_URL` 或 `FVTR_DEPS`。即使本地已有文件，启动器也会先从远端读取 `bundle.json`，再按清单复用校验通过的文件；因此远端根路径必须准确。
+依赖与结果目录统一使用下划线 `fvtr_omega`，默认路径与用户的上传、下拉目录一致，无需覆盖 `DEPS_URL` 或 `FVTR_DEPS`。启动日志记录入口绝对路径、Git revision，以及依赖路径取自 default 还是 environment，便于发现旧节点代码或残留环境配置。
+
+依赖准备优先读取本地 `bundle.json`，验证 schema、必需文件、相对路径、唯一条目和所有文件 SHA256；全部通过时不导入 MoXing/OBS SDK。旧 receipt 或仅有文件不能跳过校验。缺失、损坏或本地 manifest 非法时仍走主/镜像下载与校验，失败阻止训练。依赖按本地 bundle 固定；若远端同名 bundle 有更新，用 `DEPS_REFRESH=1`（CLI 为 `--refresh`）显式刷新，刷新失败不会退回旧包冒充成功。
 
 ## 启动阶梯
 
@@ -25,6 +27,8 @@
 6. 确认以上步骤后再正式训练、扩大 manifest、增加帧数。SP 和高分辨率是之后的独立改动。
 
 `NNODES/NODE_RANK/MASTER_ADDR/MASTER_PORT` 可显式配置；默认读取 ModelArts `VC_WORKER_NUM/VC_TASK_INDEX/VC_WORKER_HOSTS`。不能把 torchrun world size 当 SP size，也不能默认每个 node 都是 rank 0。
+
+分布式入口由选定的 `PYTHON_BIN` 执行 `scripts/launch_distributed.py`，直接调用官方 `torch.distributed.run.main`（与 torchrun console entry point 相同）。避免 `python -m` 经 runpy 再执行已被设备插件导入的模块；不会关闭设备插件自动注册，也不屏蔽 RuntimeWarning。
 
 ## Python 包与预训练文件
 
@@ -68,5 +72,11 @@ python /cache/yexiaoyu/FVTR-Omega/scripts/check_data_geometry.py \
 ```
 
 报告保留原 bool 求和、显式 INT32/FP32 求和以及 CPU 参考值。可通过 `--sample-index` 指定报错样本编号；DDP 第一个微批次、每卡一个场景时编号等于 rank。此工具不自动跳过失败样本或下载模型。失败发生在首个 checkpoint 之前时，重启训练应使用新 RUN_NAME；没有完整断点不能设置 RESUME=1。
+
+### 依赖成功后进程段错误
+
+2026-09-16 集群报告 `All dependencies staged and SHA256 verified` 后，`prepare_dependencies.py` 进程 SIGSEGV。该日志位于脚本最后一步，提示问题可能发生在原生 SDK 退出阶段；没有 native backtrace，尚不能确定 MoXing、OBS C SDK 或 MemArts 中的具体故障位置。完整本地包现在走不初始化 SDK 的路径，日志应为 `All local dependencies SHA256 verified; no OBS client initialized`。此修复避免不必要的远端访问，不代表已修复集群原生库本身；首次远端下载和结果发布仍使用平台 SDK。不会忽略非零退出码或用强制成功退出掩盖段错误。入口默认开启 `PYTHONFAULTHANDLER=1`，后续故障保留更多调用栈。
+
+其他节点若只出现 runpy 的模块预加载警告，不能据此认定也是 SIGSEGV；各节点独立准备依赖，一个节点退出后，其余节点可能继续进入 rendezvous 等待。重跑前需确认所有节点使用同一份最新代码。
 
 本机只具备 CPU 和 OBS SDK。CPU 单元/数值/恢复检查与本机 OBS 实读有证据；910B 算子兼容、HCCL、MoXing、吞吐和多节点故障处理须在集群实测。没有自动提交任何集群训练任务。

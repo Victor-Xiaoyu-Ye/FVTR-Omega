@@ -30,6 +30,12 @@ AK/SK 和 Hugging Face token 只存在于本机任务外部加密凭据与临时
 
 ## Validation status
 
+2026-09-16 用户提供集群数据诊断通过结果：sample 0/1 的 CPU/device bool、INT32、FP32 点数均为 110,840 / 114,531，场景尺度也一致，标准 mask 字节为 0/1。这证明这两个样本的数据/设备几何路径通过，不等于完整训练成功，也不能倒推出旧版失败的唯一根因。
+
+随后集群报告依赖全量 SHA256 校验成功后准备进程 SIGSEGV，另一些节点出现 `torch.distributed.run` 已预导入的 runpy 警告。当前修复：依赖准备优先完整校验本地包，通过后不初始化 SDK；需要更新远端同名 bundle 时显式 `DEPS_REFRESH=1`，不完整时仍保留双读和校验失败退出。分布式启动改为同一 Python 直接调用官方 torchrun main，避免 runpy 重执行。入口增加源码版本、路径来源与 faulthandler。原生崩溃位置尚无 backtrace 证据；冷启动远端下载、结果发布仍需平台 SDK，不能宣称原生库故障已解决。
+
+此次本地 21 项测试通过：包含 SDK 禁止导入时的完整缓存复用、缺失/损坏文件镜像修复、旧 receipt 不掩盖损坏、显式刷新与失败行为，以及 torchrun 已预导入时的入口检查。真实 4.83 GB 依赖包的 11 个清单文件在禁止导入 moxing/obs/torch/torch_npu 的进程中逐项校验成功。依赖准备/分布式入口修复仍需在目标集群复测。
+
 2026-09-16 集群反馈：训练已进入 reconstruction_loss，但有效点数检查失败。本地读取默认 train sample 0，两帧有效点为 55,215 / 55,625；发现原 PIL bool 缩放输出包含 255 真值字节。修复为标准 0/1 bool，并在几何、loss 和 δ1 中显式 INT32 计数；不放宽阈值、不跳过样本、不改变损失数学定义。新增无需模型的 `scripts/check_data_geometry.py` 对比 CPU/device bool、INT32、FP32 计数与场景尺度。此时尚无集群设备计数证据，不能宣称已确认唯一根因或通过 910B 验证。
 
 此次本地验证：14 项测试通过，涵盖 PIL 非标准 bool 字节、0/2 worker collation、229,376 点计数、失败样本定位和原有精确恢复。CPU 双 worker 在线读取 sample 0/1 后，场景有效点总数为 110,840 / 114,531，均为标准 0/1 字节，显式 INT32/FP32 计数与 CPU 参考一致。Python compile、shell 语法及 diff 检查通过；研究功能分支未合并。

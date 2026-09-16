@@ -36,7 +36,7 @@ RUN_NAME=dl3dv_lowres_adapter_v1 NPROC_PER_NODE=1 \
 
 首次先单卡完成真实 OBS / NPU smoke，再将 `NPROC_PER_NODE=8` 用于 DDP。两者均为 SP=1。ModelArts 必须提供 `OUTPUT_URL`；多节点兼容 `VC_WORKER_NUM`、`VC_TASK_INDEX`、`VC_WORKER_HOSTS`，也可显式设置标准分布式环境变量。
 
-依赖下载至 `/cache/yexiaoyu/fvtr_omega/dependencies/v1`，逐文件校验 SHA256；有效文件直接复用。通过 `DEPS_MIRROR_URL` 增加依赖读取的备用根目录。访问 OBS 使用平台 MoXing 身份，或进程环境变量 `OBS_ENDPOINT` / `OBS_ACCESS_KEY_ID` / `OBS_SECRET_ACCESS_KEY`。凭据从不写入配置、日志或仓库。
+依赖下载至 `/cache/yexiaoyu/fvtr_omega/dependencies/v1`。每次启动先验证本地 bundle 结构与全部文件 SHA256；完整时直接复用，依赖准备进程不初始化 OBS/MoXing。缺失或损坏时从远端修复；需要更新已缓存的 bundle 时显式设置 `DEPS_REFRESH=1`。通过 `DEPS_MIRROR_URL` 增加依赖读取的备用根目录。访问 OBS 使用平台 MoXing 身份，或进程环境变量 `OBS_ENDPOINT` / `OBS_ACCESS_KEY_ID` / `OBS_SECRET_ACCESS_KEY`。凭据从不写入配置、日志或仓库。
 
 模型运行仅需要本地 `checkpoints/fastvithd_apple.safetensors` 和 `checkpoints/vggt_omega_1b_416_reproduce.pt`。Apple/Ω 实现已随仓库提供，不另下载 DINO、LLM、tokenizer、CLIP 或 Hugging Face 权重；文件缺失时直接失败。训练仍需访问 OBS 读取数据和发布结果。Python 包安装通常需要包镜像网络；不能把“不下载额外模型”理解为整个流程离线。现有依赖包中的 `source/FVTR-Omega-23f2855.zip` 是旧代码快照，本次 requirements 更新需使用最新 main 源码，已有两份模型权重可继续复用。
 
@@ -66,6 +66,6 @@ python scripts/smoke_model.py --deps /path/to/dependencies/v1 --device cpu --out
 
 单元测试涵盖双读双写、损坏副本恢复、相机/深度坐标、数据顺序、随机状态和优化器精确续训，以及 Ω 两个接口扩展的数值一致性。真实 NPU/HCCL/MoXing 行为仍需集群验证。
 
-本机已通过 14 项测试、两套真实预训练权重的 FP32 前反向，以及在线读取 DL3DV 后的两次真实参数更新。最新 mask 修复另通过两个真实在线样本、双 worker 的 CPU 几何检查；910B 需运行 [数据诊断](doc/CLUSTER.md#有效点数异常诊断) 确认。两步训练检查只证明接口与优化能执行；适配层尚未完成训练，不代表有效重建精度。
+本机已通过 21 项测试、两套真实预训练权重的 FP32 前反向，以及在线读取 DL3DV 后的两次真实参数更新。用户反馈两个集群样本的 CPU/NPU mask 计数和几何尺度检查通过。依赖本地校验与分布式入口的新修复已通过本地故障/回归检查，完整集群训练仍待验证。两步训练检查只证明接口与优化能执行；适配层尚未完成训练，不代表有效重建精度。
 
 参见 [架构](doc/ARCHITECTURE.md)、[集群 protocol](doc/CLUSTER.md)、[当前状态](PROJECT_CONTEXT.md)、[上游来源与修改](THIRD_PARTY.md)。

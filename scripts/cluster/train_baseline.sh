@@ -4,12 +4,19 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PROJECT=$(cd "${SCRIPT_DIR}/../.." && pwd)
 export PYTHONPATH="${PROJECT}/src:${PYTHONPATH:-}"
 PYTHON_BIN="${PYTHON_BIN:-python}"
+export PYTHONFAULTHANDLER="${PYTHONFAULTHANDLER:-1}"
 RUN_NAME="${RUN_NAME:-dl3dv_lowres_adapter_v1}"
 [[ "${RUN_NAME}" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo 'Invalid RUN_NAME' >&2; exit 2; }
+DEPS_CACHE_ORIGIN=default
+DEPS_URL_ORIGIN=default
+if [[ -n "${FVTR_DEPS:-}" ]]; then DEPS_CACHE_ORIGIN=environment; fi
+if [[ -n "${DEPS_URL:-}" ]]; then DEPS_URL_ORIGIN=environment; fi
 export FVTR_DEPS="${FVTR_DEPS:-/cache/yexiaoyu/fvtr_omega/dependencies/v1}"
 export FVTR_RUN_DIR="${FVTR_RUN_DIR:-/cache/yexiaoyu/fvtr_omega/runs/${RUN_NAME}}"
 OWNER_ROOT="${OWNER_ROOT:-obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448}"
 DEPS_URL="${DEPS_URL:-${OWNER_ROOT}/fvtr_omega/dependencies/v1}"
+DEPS_REFRESH="${DEPS_REFRESH:-0}"
+[[ "${DEPS_REFRESH}" == 0 || "${DEPS_REFRESH}" == 1 ]] || { echo 'DEPS_REFRESH must be 0 or 1' >&2; exit 2; }
 : "${OUTPUT_URL:?ModelArts OUTPUT_URL is required for the first output destination}"
 export FVTR_CURRENT_OUTPUT="${OUTPUT_URL%/}/fvtr_omega/${RUN_NAME}"
 export FVTR_MIRROR_OUTPUT="${OWNER_ROOT}/fvtr_omega/runs/${RUN_NAME}"
@@ -45,16 +52,19 @@ PY
 }
 trap finish EXIT
 exec > >(tee -a "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/stdout.log") 2>&1
+SOURCE_REVISION=$(git -C "${PROJECT}" rev-parse --short HEAD 2>/dev/null || printf 'unavailable')
+printf 'Launcher: %s\nSource revision: %s\n' "${SCRIPT_DIR}/train_baseline.sh" "${SOURCE_REVISION}"
 "${PYTHON_BIN}" "${PROJECT}/scripts/publish_run.py" \
   --source "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}" \
   --root "${FVTR_CURRENT_OUTPUT}/launcher/node${NODE_RANK}" \
   --root "${FVTR_MIRROR_OUTPUT}/launcher/node${NODE_RANK}" --watch --interval 60 &
 SYNC_PID=$!
 STAGE_ARGS=(--root "${DEPS_URL}")
-printf 'Dependency source: %s\nDependency cache: %s\n' "${DEPS_URL}" "${FVTR_DEPS}"
+printf 'Dependency source (%s): %s\nDependency cache (%s): %s\n' "${DEPS_URL_ORIGIN}" "${DEPS_URL}" "${DEPS_CACHE_ORIGIN}" "${FVTR_DEPS}"
 if [[ -n "${DEPS_MIRROR_URL:-}" ]]; then STAGE_ARGS+=(--root "${DEPS_MIRROR_URL}"); fi
+if [[ "${DEPS_REFRESH}" == 1 ]]; then STAGE_ARGS+=(--refresh); fi
 "${PYTHON_BIN}" "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --local "${FVTR_DEPS}"
-"${PYTHON_BIN}" -m torch.distributed.run \
+"${PYTHON_BIN}" "${PROJECT}/scripts/launch_distributed.py" \
   --nnodes "${NNODES}" --nproc_per_node "${NPROC_PER_NODE}" --node_rank "${NODE_RANK}" \
   --master_addr "${MASTER_ADDR}" --master_port "${MASTER_PORT}" \
   "${PROJECT}/scripts/train.py" --config "${CONFIG:-${PROJECT}/configs/dl3dv_baseline.yaml}" \
