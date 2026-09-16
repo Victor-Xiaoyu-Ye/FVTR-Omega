@@ -16,6 +16,8 @@ OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1
 
 ## 在集群启动
 
+`requirements.txt` 是运行时 Python 包的统一清单，`pyproject.toml` 和集群安装脚本均读取它。Ascend 上使用下面的 `install.sh`，它会约束已安装的 torch / torch_npu / torchvision 版本，避免 timm 的间接依赖替换平台配套版本。CANN 与这三个框架包由集群镜像提供；MoXing 使用平台版本，没有 MoXing 时可用清单中的 OBS SDK 配合显式凭据。
+
 本机准备好的依赖目录为 `D:\workspace\FVTR-Omega-assets\dependencies\v1`（约 4.83 GB）。权重与大型缓存均放 D 盘；代码不包含这些大文件。
 
 先将准备好的 `fvtr-omega-deps-v1` 文件夹内容上传到：
@@ -35,6 +37,8 @@ RUN_NAME=dl3dv_lowres_adapter_v1 NPROC_PER_NODE=1 \
 首次先单卡完成真实 OBS / NPU smoke，再将 `NPROC_PER_NODE=8` 用于 DDP。两者均为 SP=1。ModelArts 必须提供 `OUTPUT_URL`；多节点兼容 `VC_WORKER_NUM`、`VC_TASK_INDEX`、`VC_WORKER_HOSTS`，也可显式设置标准分布式环境变量。
 
 依赖下载至 `/cache/yexiaoyu/fvtr_omega/dependencies/v1`，逐文件校验 SHA256；有效文件直接复用。通过 `DEPS_MIRROR_URL` 增加依赖读取的备用根目录。访问 OBS 使用平台 MoXing 身份，或进程环境变量 `OBS_ENDPOINT` / `OBS_ACCESS_KEY_ID` / `OBS_SECRET_ACCESS_KEY`。凭据从不写入配置、日志或仓库。
+
+模型运行仅需要本地 `checkpoints/fastvithd_apple.safetensors` 和 `checkpoints/vggt_omega_1b_416_reproduce.pt`。Apple/Ω 实现已随仓库提供，不另下载 DINO、LLM、tokenizer、CLIP 或 Hugging Face 权重；文件缺失时直接失败。训练仍需访问 OBS 读取数据和发布结果。Python 包安装通常需要包镜像网络；不能把“不下载额外模型”理解为整个流程离线。现有依赖包中的 `source/FVTR-Omega-23f2855.zip` 是旧代码快照，本次 requirements 更新需使用最新 main 源码，已有两份模型权重可继续复用。
 
 ```bash
 # 显式续训；缺失/损坏 checkpoint 时失败，不会从零启动。

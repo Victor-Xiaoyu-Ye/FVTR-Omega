@@ -7,11 +7,15 @@ name = "fvtr-omega"
 version = "0.1.0"
 description = "FastViTHD and pretrained VGGT-Omega for efficient reconstruction"
 requires-python = ">=3.10"
-dependencies = ["numpy", "Pillow", "PyYAML", "safetensors", "timm", "tensorboard"]
+dynamic = ["dependencies"]
 
 [project.optional-dependencies]
-obs = ["esdk-obs-python"]
+# Compatibility alias: the OBS SDK is now included in the runtime requirements.
+obs = []
 test = ["pytest"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
 
 [tool.setuptools.packages.find]
 where = ["src"]

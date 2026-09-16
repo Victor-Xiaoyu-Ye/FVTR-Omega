@@ -1,0 +1,13 @@
+# Runtime packages for main (Python >=3.10).
+# On Ascend, use scripts/cluster/install.sh: it constrains the preinstalled
+# torch / torchvision / torch-npu versions to the platform's CANN-compatible set.
+# Those platform packages and CANN are intentionally not installed from this file.
+# MoXing is supplied by ModelArts, not PyPI; esdk-obs-python supports explicit
+# OBS credentials when MoXing is unavailable. No model weights are downloaded here.
+numpy
+Pillow
+PyYAML
+safetensors
+timm
+tensorboard
+esdk-obs-python

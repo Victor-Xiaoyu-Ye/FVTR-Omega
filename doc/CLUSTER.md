@@ -24,6 +24,14 @@
 
 `NNODES/NODE_RANK/MASTER_ADDR/MASTER_PORT` 可显式配置；默认读取 ModelArts `VC_WORKER_NUM/VC_TASK_INDEX/VC_WORKER_HOSTS`。不能把 torchrun world size 当 SP size，也不能默认每个 node 都是 rank 0。
 
+## Python 包与预训练文件
+
+运行时包以仓库根目录 `requirements.txt` 为准，`pyproject.toml` 动态读取同一清单。`install.sh` 安装清单时保护平台核心包版本；不要额外从通用 PyPI 升级 torch/torch_npu/torchvision。OBS SDK 已包含在清单；MoXing 由平台提供，未安装时运行代码可切换到 SDK，但需要显式 OBS 凭据。
+
+Python 包安装可使用集群内部 pip 镜像。若镜像完全禁止访问包源，需事先准备与其 Python/CPU 架构匹配的 wheels，并配置 `PIP_NO_INDEX=1` / `PIP_FIND_LINKS`；editable 安装的构建依赖 `setuptools>=68` 也必须可用。当前模型依赖包不是 Python wheelhouse。
+
+模型加载仅从 `FVTR_DEPS/checkpoints` 读取两份已经准备的文件：`fastvithd_apple.safetensors`、`vggt_omega_1b_416_reproduce.pt`。没有其他预训练文件的运行时下载，也不需要 Hugging Face token。启动前若本地依赖未准备齐，`prepare_dependencies.py` 仍会从指定 OBS 依赖目录拉取；在线训练数据和双目标发布同样需要 OBS 网络与权限。
+
 ## 写入与读取
 
 模型状态先写本地临时文件，然后原子 rename。远端 checkpoint 名称不可变、带 step 与唯一 ID；latest/best/final JSON 指针最后发布。两处目标各自记录增量复制进度；一处失败仍尝试另一处，周期重试，最终失败退出码非零。

@@ -30,6 +30,10 @@ AK/SK 和 Hugging Face token 只存在于本机任务外部加密凭据与临时
 
 ## Validation status
 
+2026-09-16 main 依赖整理：新增 `requirements.txt` 作为唯一运行时 Python 包清单，pyproject 与集群安装脚本读取同一来源；包含 OBS SDK，核心 torch/torch_npu/torchvision/CANN 继续由集群镜像配套提供。当前模型只需已有 FastViTHD 与 Ω 本地 checkpoint，代码不包含额外预训练模型下载入口；安装 Python 包及 OBS 数据/结果访问仍需相应网络。研究功能分支未合并。
+
+本次确认：pip 在禁止访问包索引的 dry-run 中成功解析 editable 元数据与全部依赖；原有 12 项测试通过。空 HF/Torch 缓存且 Python socket/DNS 被拒绝时，完整预训练模型在 CPU FP32、两帧 256×448 下前反向成功，网络尝试数为 0。此检查只证明当前模型路径不依赖在线下载，不替代 910B 算子与集群安装验证。
+
 已验证：12 项单元/故障/数值测试通过；小型真实 trainer 暂停恢复达到逐张量相同；Ω 外部 token/grid 接口与原算子数值一致；两套真实预训练权重 strict load、FP32 前反向；真实在线 DL3DV 两次 optimizer 更新，loss/梯度有限、adapter 参数改变，PNG/NPZ 与指标生成成功；依赖包逐项 SHA256 检验。异步上传不会占用训练写锁。
 待完成：910B 单卡 BF16、DDP/HCCL、MoXing 与双 OBS 写入集群实测。没有启动集群训练，也未获得新模型的收敛精度/速度结果。CPU BF16 探针因过慢终止，不能算作 BF16 验证通过。
 
