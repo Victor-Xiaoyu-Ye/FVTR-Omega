@@ -52,7 +52,7 @@ RESUME=1 RUN_NAME=dl3dv_lowres_adapter_v1 NPROC_PER_NODE=1 \
 
 输出同时写入当前任务 `$OUTPUT_URL/fvtr_omega/$RUN_NAME` 和个人持久 OBS `fvtr_omega/runs/$RUN_NAME`。每 60 秒增量同步，结束再次同步；任何目标最终失败会非零退出。恢复从当前输出读取，失败后尝试个人镜像；验证 SHA256、步数和训练契约。
 
-- `metrics.jsonl`、TensorBoard `tb/`、`dashboard.html`：损失、几何指标、有效比例、读取耗时、吞吐、梯度和显存。
+- `metrics.jsonl`、TensorBoard `tb/`、`dashboard.html`：损失、几何指标、有效比例、读取耗时、`DI_throughput`（原始 patch tokens/s/npu）、全局图像吞吐、梯度和显存。
 - `samples/step_*/`：固定验证样本的 RGB/目标深度/预测深度及数值 NPZ。
 - `checkpoints/step_*_<id>.pt`：不可变的完整训练状态；`latest.json`、`best.json`、`final.json` 指向已保存的对象。
 - `publication_status.json`、各 rank 状态和 launcher 日志：传输失败与中断可见。

@@ -25,7 +25,7 @@ from fvtr.io.storage import Storage
 from fvtr.losses import reconstruction_loss
 from fvtr.models import build_model
 from .runtime import Runtime
-from .observability import append_metrics, dashboard
+from .observability import append_metrics, dashboard, training_throughput
 from .evaluation import evaluate as evaluate_model
 from fvtr.models.initialization import adapter_metadata, initialize_adapter
 
@@ -328,6 +328,8 @@ def train(config, stop_after=0):
             records = []
             data_seconds = 0
             read_bytes = 0
+            local_patch_tokens = 0
+            local_images = 0
             for micro in range(accum):
                 tick = time.perf_counter()
                 batch = move(next(batches), rt.device)
@@ -345,6 +347,9 @@ def train(config, stop_after=0):
                         enabled=cfg["train"]["bf16"],
                     ):
                         prediction = wrapped(batch["images"])
+                    images = batch["images"].shape[0] * batch["images"].shape[1]
+                    local_images += images
+                    local_patch_tokens += images * prediction["patch_tokens_per_view"]
                     loss, metrics, target = reconstruction_loss(
                         prediction, batch, cfg["train"]["loss_weights"]
                     )
@@ -369,15 +374,18 @@ def train(config, stop_after=0):
                 phase="train",
                 seconds=seconds,
                 data_seconds=float(rt.reduce(data_seconds, maximum=True)),
-                global_images_per_second=rt.world
-                * batch_size
-                * accum
-                * cfg["data"]["views"]
-                / seconds,
                 obs_bytes_per_step=int(rt.reduce(read_bytes, average=False)),
                 gradient_norm=float(rt.reduce(norm)),
                 learning_rate=scheduler.get_last_lr()[0],
                 patch_tokens_per_view=prediction["patch_tokens_per_view"],
+            )
+            record.update(
+                training_throughput(
+                    rt,
+                    local_patch_tokens=local_patch_tokens,
+                    local_images=local_images,
+                    seconds=seconds,
+                )
             )
             if rt.device.type != "cpu":
                 record["peak_memory_bytes"] = int(
@@ -390,8 +398,14 @@ def train(config, stop_after=0):
                 append_metrics(pub, record)
                 for k, v in record.items():
                     if isinstance(v, (float, int)):
-                        tb.add_scalar("train/" + k, v, step)
+                        tag = k if k == "DI_throughput" else "train/" + k
+                        tb.add_scalar(tag, v, step)
                 print(json.dumps(record), flush=True)
+                print(
+                    f"step={step} DI_throughput: {record['DI_throughput']:.2f} "
+                    f"{record['DI_throughput_unit']}",
+                    flush=True,
+                )
             should_stop = bool(
                 rt.reduce(
                     int(want_stop or (stop_after and step >= stop_after)), maximum=True

@@ -11,6 +11,9 @@ SP=1, no High-Res Memory. Keep later experiments separate and explicit.
 - Preserve scene/reference/frame IDs in every data adapter.
 - No silent sample replacement, no silent fresh start on requested resume.
 - Maintain two independently attempted output destinations and checksummed reads.
+- Every training entry must emit raw per-device DI_throughput to stdout, metrics.jsonl,
+  TensorBoard (exact tag DI_throughput) and dashboard; use the common training helper
+  and the token/timing convention in doc/CLUSTER.md, including accumulation.
 - Update PROJECT_CONTEXT.md for changes to architecture, contracts and workflow.
 - Test changed behavior and run Python compile, shell syntax and git diff checks.
 - Local CPU checks do not prove NPU, HCCL or MoXing validation.

@@ -1,5 +1,7 @@
 """Exercise the real trainer with a tiny test-only differentiable model."""
 
+import contextlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -9,6 +11,7 @@ from unittest.mock import patch
 import torch
 from torch import nn
 from torch.utils.data import Dataset
+from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
 from fvtr.training.trainer import train
 
@@ -123,6 +126,7 @@ class ResumeTest(unittest.TestCase):
             with (
                 patch("fvtr.training.trainer.DL3DVOnline", TinyData),
                 patch("fvtr.training.trainer.build_model", lambda cfg: TinyModel()),
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
             ):
                 full = config("full")
                 train(full)
@@ -153,6 +157,36 @@ class ResumeTest(unittest.TestCase):
             self.assertEqual(
                 [r["step"] for r in rows if r["phase"] == "train"], [1, 2, 3, 4]
             )
+            for row in rows:
+                if row["phase"] != "train":
+                    self.assertNotIn("DI_throughput", row)
+                    continue
+                # Two accumulated microbatches, each with two views and one token.
+                self.assertEqual(row["patch_tokens_per_step_per_rank"], 4)
+                self.assertAlmostEqual(row["DI_throughput"] * row["seconds"], 4)
+                self.assertEqual(row["DI_throughput_unit"], "tokens/s/cpu")
+                self.assertEqual(row["DI_token_basis"], "encoder_patch_tokens")
+                self.assertAlmostEqual(
+                    row["global_images_per_second"] * row["seconds"], 4
+                )
+            self.assertEqual(stdout.getvalue().count("DI_throughput: "), 8)
+            self.assertRegex(
+                stdout.getvalue(), r"step=4 DI_throughput: \d+\.\d{2} tokens/s/cpu"
+            )
+            events = EventAccumulator(str(root / "full/tb")).Reload()
+            self.assertEqual(
+                [event.step for event in events.Scalars("DI_throughput")],
+                [1, 2, 3, 4],
+            )
+            for destination in ("split-a", "split-b"):
+                self.assertEqual(
+                    (root / destination / "metrics.jsonl").read_text(),
+                    (root / "split/metrics.jsonl").read_text(),
+                )
+                self.assertIn(
+                    "DI_throughput (tokens/s/cpu)",
+                    (root / destination / "dashboard.html").read_text(encoding="utf-8"),
+                )
             self.assertTrue((root / "split-a/dashboard.html").is_file())
             self.assertTrue((root / "split-b/final.json").is_file())
             self.assertEqual(len(list((root / "full/checkpoints").glob("*.pt"))), 2)

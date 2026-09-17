@@ -9,6 +9,24 @@ from PIL import Image
 from fvtr.io.artifacts import atomic_json
 
 
+def training_throughput(runtime, *, local_patch_tokens, local_images, seconds):
+    """Raw encoder patch tokens/s/device for one completed optimizer update.
+
+    Counts include every accumulation microbatch, excluding channels, prefix
+    tokens and recomputation. The caller synchronizes the device and supplies
+    the slowest rank's update time, before validation/checkpoint/logging work.
+    Average counts across ranks so the rate remains per device for any world size.
+    """
+    tokens, images = runtime.reduce([local_patch_tokens, local_images]).tolist()
+    return dict(
+        DI_throughput=tokens / seconds,
+        DI_throughput_unit=f"tokens/s/{runtime.device.type}",
+        DI_token_basis="encoder_patch_tokens",
+        patch_tokens_per_step_per_rank=tokens,
+        global_images_per_second=images * runtime.world / seconds,
+    )
+
+
 def append_metrics(publisher, record):
     with publisher.lock:
         with (publisher.source / "metrics.jsonl").open("a", encoding="utf-8") as f:
@@ -82,6 +100,7 @@ def dashboard(output):
         "loss",
         "depth_absrel",
         "depth_delta1",
+        "DI_throughput",
         "global_images_per_second",
         "data_seconds",
     ):
@@ -110,8 +129,12 @@ def dashboard(output):
             legends.append(
                 f'<span style="color:{color}">{phase}: {series[-1][key]:.5g}</span>'
             )
+        label = key
+        if key == "DI_throughput":
+            units = sorted({r["DI_throughput_unit"] for r in values})
+            label += f" ({', '.join(units)})"
         charts.append(
-            f'<section><h2>{html.escape(key)}</h2><p>{" · ".join(legends)}</p><svg viewBox="0 0 500 180">{"".join(lines)}</svg><small>step {xlo}–{xhi} · range {lo:.4g}–{hi:.4g}</small></section>'
+            f'<section><h2>{html.escape(label)}</h2><p>{" · ".join(legends)}</p><svg viewBox="0 0 500 180">{"".join(lines)}</svg><small>step {xlo}–{xhi} · range {lo:.4g}–{hi:.4g}</small></section>'
         )
     samples = sorted((output / "samples").glob("step_*/rgb_target_prediction.png"))[-4:]
     pictures = "".join(
@@ -119,7 +142,7 @@ def dashboard(output):
         for x in samples
     )
     page = (
-        '<!doctype html><meta charset="utf-8"><title>FVTR experiment</title><style>body{background:#121922;color:#e1e9f1;font:16px system-ui;max-width:1100px;margin:32px auto}main{display:grid;grid-template-columns:1fr 1fr;gap:16px}section{padding:16px;background:#1e2937;border-radius:12px}h2{font-size:17px}img{max-width:100%}small{color:#a9bbcb}</style><h1>FVTR-Omega pilot</h1><p>Low resolution · SP=1 · DL3DV pseudo geometry. Training throughput includes online data reads; validation and checkpoint time are logged separately.</p><main>'
+        '<!doctype html><meta charset="utf-8"><title>FVTR experiment</title><style>body{background:#121922;color:#e1e9f1;font:16px system-ui;max-width:1100px;margin:32px auto}main{display:grid;grid-template-columns:1fr 1fr;gap:16px}section{padding:16px;background:#1e2937;border-radius:12px}h2{font-size:17px}img{max-width:100%}small{color:#a9bbcb}</style><h1>FVTR-Omega pilot</h1><p>Low resolution · SP=1 · DL3DV pseudo geometry. Training throughput includes online data reads; validation and checkpoint time are logged separately. DI_throughput counts raw encoder patch tokens per second per device, including accumulation, excluding prefix tokens. Compare image throughput alongside token throughput when token counts differ.</p><main>'
         + "".join(charts)
         + "</main>"
         + pictures

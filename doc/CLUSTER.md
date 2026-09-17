@@ -56,6 +56,19 @@ checkpoint 含全模型、optimizer、scheduler、每 rank RNG、已消费微批
 
 ## 指标解释
 
+所有训练入口通过公共 trainer 默认输出 `DI_throughput`，沿用参考仓库 `VggAE_Diffusion/scripts/scale/R7_README.md` 的原始 `tokens/s/npu` 口径，以及 `train_r7_window_diffusion.py` 的同步后最慢 rank 更新计时。当前计数对象为 FastViTHD 实际输出到 Ω 接口的图像 patch tokens，包含参考帧，排除通道维、camera/register 等前缀、Transformer 层数和反向重计算；不是输入像素数。
+
+```text
+每 rank 更新 token 数 = Σ微批次 (实际场景数 × 实际帧数 × patch_tokens_per_view)
+DI_throughput = 各 rank 更新 token 数的均值 / 最慢 rank 更新秒数
+```
+
+DDP 每卡等量时就是本卡 token 数/秒，不乘 world size，不除以 1000 等额外缩放。当前 256×448 双帧、每卡 1 场景、累积 1 次：每卡更新计 1×2×28=56 tokens；3 节点 × 8 卡仍为 `56/seconds`，全局图像吞吐为 `48/seconds`。改节点数、分辨率、帧数或梯度累积后按实际 batch 和模型输出自动计数。计时含在线读取等待、前向、反向、优化器和设备同步，验证/保存/日志工作在计时区间外；首步编译开销保留，不悄悄滤除。
+
+rank 0 每次更新打印 `step=... DI_throughput: 123.45 tokens/s/npu`，`metrics.jsonl` 使用数值键 `DI_throughput`，另有 `DI_throughput_unit`、`DI_token_basis=encoder_patch_tokens` 和 `patch_tokens_per_step_per_rank` 便于核对。TensorBoard 使用精确顶层 tag `DI_throughput`，dashboard 同步展示带单位的曲线。所有文件沿用现有双写目录；CPU/CUDA 检查的单位分别标为 `tokens/s/cpu`、`tokens/s/cuda`。续训从下一步开始记录新字段，不回填旧日志；模型、训练配置和恢复契约不因此改变。
+
+后续新增训练必须沿用公共实现。接入 SP 时应传入本 rank 独占的原始 patch token 数，不能把 all-gather 后的整场景副本重复计数；新增 query/memory token 数应另外记录。改变 token 数时，必须同时看全局图像吞吐、分辨率与帧数，不能仅以 DI_throughput 的升降判断重建加速效果。
+
 `global_images_per_second` 是训练更新期间的全局图像吞吐，包括在线数据等待与前向/反向/优化器，不包含验证和 checkpoint 保存。它不是推理 FPS，也不是端侧延迟。另记录 data_seconds、OBS bytes、梯度、学习率、显存、验证耗时；最近一次本地完整断点保存/校验/同步耗时在 `checkpoint_timing.json`。`dashboard.html` 可与 samples 文件夹一起下载查看；TensorBoard 指向 `tb/`。
 
 深度 AbsRel/δ1 对清理后的 DL3DV 伪深度计算，使用与相机平移一致的场景尺度；当前指标不能代替独立扫描真值上的重建评价。微调验证集也不能作为 zero-shot 结果。
