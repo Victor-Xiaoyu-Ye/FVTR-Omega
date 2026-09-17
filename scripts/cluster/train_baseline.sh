@@ -64,8 +64,24 @@ printf 'Dependency source (%s): %s\nDependency cache (%s): %s\n' "${DEPS_URL_ORI
 if [[ -n "${DEPS_MIRROR_URL:-}" ]]; then STAGE_ARGS+=(--root "${DEPS_MIRROR_URL}"); fi
 if [[ "${DEPS_REFRESH}" == 1 ]]; then STAGE_ARGS+=(--refresh); fi
 "${PYTHON_BIN}" "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --local "${FVTR_DEPS}"
+if [[ -n "${EXPERIMENT_URL:-}" ]]; then
+  : "${FVTR_EXPERIMENT:?Set FVTR_EXPERIMENT for the experiment bundle}"
+  : "${EXPERIMENT_SHA256:?Pin EXPERIMENT_SHA256}"
+  EXPERIMENT_ARGS=(--root "${EXPERIMENT_URL}")
+  if [[ -n "${EXPERIMENT_MIRROR_URL:-}" ]]; then EXPERIMENT_ARGS+=(--root "${EXPERIMENT_MIRROR_URL}"); fi
+  "${PYTHON_BIN}" "${PROJECT}/scripts/prepare_experiment.py" "${EXPERIMENT_ARGS[@]}" \
+    --local "${FVTR_EXPERIMENT}" --sha256 "${EXPERIMENT_SHA256}"
+fi
+TASK_MODE="${TASK_MODE:-train}"
+if [[ "${TASK_MODE}" == train ]]; then
+  TASK_ARGS=("${PROJECT}/scripts/train.py" --config "${CONFIG:-${PROJECT}/configs/dl3dv_baseline.yaml}" --stop-after "${STOP_AFTER:-0}")
+elif [[ "${TASK_MODE}" == evaluate ]]; then
+  [[ "${RESUME}" == 0 ]] || { echo 'Evaluation requires a new run' >&2; exit 2; }
+  TASK_ARGS=("${PROJECT}/scripts/evaluate.py" --config "${CONFIG:?Evaluation CONFIG is required}")
+else
+  echo 'TASK_MODE must be train or evaluate' >&2; exit 2
+fi
 "${PYTHON_BIN}" "${PROJECT}/scripts/launch_distributed.py" \
   --nnodes "${NNODES}" --nproc_per_node "${NPROC_PER_NODE}" --node_rank "${NODE_RANK}" \
   --master_addr "${MASTER_ADDR}" --master_port "${MASTER_PORT}" \
-  "${PROJECT}/scripts/train.py" --config "${CONFIG:-${PROJECT}/configs/dl3dv_baseline.yaml}" \
-  --stop-after "${STOP_AFTER:-0}"
+  "${TASK_ARGS[@]}"

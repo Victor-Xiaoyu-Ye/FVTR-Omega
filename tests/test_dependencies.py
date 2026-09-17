@@ -130,6 +130,41 @@ runpy.run_path(script, run_name='__main__')
             with self.assertRaises(ValueError):
                 read_bundle(path)
 
+    def test_experiment_bundle_pin_rejects_valid_but_different_bundle(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache, remote = root / "cache", root / "remote"
+            self.bundle(cache, b"old")
+            self.bundle(remote, b"new")
+            for folder in (cache, remote):
+                path = folder / "bundle.json"
+                bundle = json.loads(path.read_text())
+                bundle["schema"] = "fvtr-experiment-v1"
+                path.write_text(json.dumps(bundle))
+            expected = hashlib.sha256((remote / "bundle.json").read_bytes()).hexdigest()
+            options = dict(
+                required=REQUIRED, schema="fvtr-experiment-v1", bundle_sha256=expected
+            )
+            receipt = prepare_dependencies(
+                cache, [str(remote)], backend="local", **options
+            )
+            self.assertEqual(receipt["mode"], "staged")
+            self.assertEqual((cache / REQUIRED[0]).read_bytes(), b"new")
+            with patch(
+                "fvtr.io.dependencies.Storage", side_effect=AssertionError("SDK access")
+            ):
+                receipt = prepare_dependencies(cache, ["obs://unused"], **options)
+            self.assertEqual(receipt["mode"], "local")
+            with self.assertRaisesRegex(IOError, "SHA256 mismatch"):
+                prepare_dependencies(
+                    cache,
+                    [str(remote)],
+                    backend="local",
+                    required=REQUIRED,
+                    schema="fvtr-experiment-v1",
+                    bundle_sha256="0" * 64,
+                )
+
 
 class DistributedEntryPointTest(unittest.TestCase):
     def test_preimported_torchrun_module_does_not_warn_or_reexecute(self):

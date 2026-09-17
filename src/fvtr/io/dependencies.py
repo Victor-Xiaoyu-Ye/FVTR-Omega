@@ -15,9 +15,9 @@ REQUIRED = (
 )
 
 
-def read_bundle(path):
+def read_bundle(path, required=REQUIRED, schema="fvtr-dependencies-v1"):
     bundle = json.loads(Path(path).read_text(encoding="utf-8"))
-    if bundle.get("schema") != "fvtr-dependencies-v1":
+    if bundle.get("schema") != schema:
         raise ValueError("Wrong dependency bundle")
     files = bundle.get("files")
     if not isinstance(files, list):
@@ -37,7 +37,7 @@ def read_bundle(path):
         if not re.fullmatch("[0-9a-f]{64}", item.get("sha256", "")):
             raise ValueError(f"Invalid SHA256 entry: {name}")
         names.append(name)
-    if len(names) != len(set(names)) or not set(REQUIRED).issubset(names):
+    if len(names) != len(set(names)) or not set(required).issubset(names):
         raise ValueError("Every required dependency must have one checksum entry")
     return bundle
 
@@ -54,7 +54,16 @@ def verify_local(dest, bundle):
         raise ValueError("Incomplete local dependencies: " + "; ".join(errors))
 
 
-def prepare_dependencies(dest, roots, backend="auto", refresh=False):
+def prepare_dependencies(
+    dest,
+    roots,
+    backend="auto",
+    refresh=False,
+    *,
+    required=REQUIRED,
+    schema="fvtr-dependencies-v1",
+    bundle_sha256=None,
+):
     """A complete local bundle is pinned until explicitly refreshed.
 
     Never trust an old receipt or mere file presence. The local fast path checks
@@ -64,7 +73,9 @@ def prepare_dependencies(dest, roots, backend="auto", refresh=False):
     dest.mkdir(parents=True, exist_ok=True)
     if not refresh:
         try:
-            bundle = read_bundle(dest / "bundle.json")
+            if bundle_sha256 and sha256(dest / "bundle.json") != bundle_sha256:
+                raise ValueError("Pinned bundle SHA256 differs")
+            bundle = read_bundle(dest / "bundle.json", required, schema)
             verify_local(dest, bundle)
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             print(f"Local dependency verification requires staging: {exc}", flush=True)
@@ -90,9 +101,12 @@ def prepare_dependencies(dest, roots, backend="auto", refresh=False):
         )
     storage = Storage(backend)
     stage_checked(
-        storage, dest / "bundle.json", [join(root, "bundle.json") for root in roots]
+        storage,
+        dest / "bundle.json",
+        [join(root, "bundle.json") for root in roots],
+        bundle_sha256,
     )
-    bundle = read_bundle(dest / "bundle.json")
+    bundle = read_bundle(dest / "bundle.json", required, schema)
     files = []
     for item in bundle["files"]:
         name, expected = item["path"], item["sha256"]

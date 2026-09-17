@@ -7,4 +7,8 @@ def build_model(config):
         from .hybrid import FastViTHDOmega
 
         return FastViTHDOmega(config)
+    if name == "omega_reference":
+        from .omega_reference import OmegaReference
+
+        return OmegaReference(config)
     raise ValueError(f"Unknown model: {name}")

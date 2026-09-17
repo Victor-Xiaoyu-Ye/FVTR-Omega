@@ -130,6 +130,7 @@ class DL3DVOnline(Dataset):
         max_stride=8,
         backend="auto",
         min_valid_fraction=0.01,
+        window_manifest=None,
     ):
         self.storage = Storage(backend)
         payload = self.storage.read_bytes(str(manifest), max_bytes=128 * 1024**2)
@@ -152,11 +153,57 @@ class DL3DVOnline(Dataset):
             max_stride,
         )
         self.min_valid_fraction = min_valid_fraction
+        self.windows = None
+        self.window_fingerprint = None
+        if window_manifest:
+            if split != "val":
+                raise ValueError("Fixed evaluation windows may only use the val split")
+            raw = self.storage.read_bytes(str(window_manifest))
+            self.window_fingerprint = hashlib.sha256(raw).hexdigest()
+            window_data = json.loads(raw)
+            if (
+                window_data.get("schema") != "fvtr-eval-windows-v1"
+                or window_data.get("manifest_sha256") != self.fingerprint
+            ):
+                raise ValueError(
+                    "Evaluation windows refer to a different data manifest"
+                )
+            if window_data.get("views") != views or window_data.get(
+                "resolution"
+            ) != list(resolution):
+                raise ValueError(
+                    "Evaluation views/resolution differ from pinned protocol"
+                )
+            self.windows = window_data["windows"]
+            self.by_scene = {s["id"]: s for s in self.scenes}
+            identities = set()
+            for window in self.windows:
+                scene = self.by_scene.get(window["scene_id"])
+                chosen = window["frame_ids"]
+                identity = (window["scene_id"], tuple(chosen))
+                if (
+                    scene is None
+                    or len(chosen) != views
+                    or len(set(chosen)) != views
+                    or any(f not in scene["frames"] for f in chosen)
+                    or identity in identities
+                ):
+                    raise ValueError(
+                        f"Invalid or duplicate evaluation window: {window}"
+                    )
+                identities.add(identity)
+            if not self.windows:
+                raise ValueError("Empty evaluation window protocol")
 
     def __len__(self):
-        return 2**31 - 1
+        return len(self.windows) if self.windows is not None else 2**31 - 1
 
     def __getitem__(self, index):
+        if self.windows is not None:
+            window = self.windows[index]
+            scene = self.by_scene[window["scene_id"]]
+            ids = [scene["frames"].index(f) for f in window["frame_ids"]]
+            return self._load_window(scene, ids, index)
         rng = np.random.default_rng(np.random.SeedSequence([self.seed, int(index)]))
         scene = self.scenes[int(rng.integers(len(self.scenes)))]
         frames = scene["frames"]
@@ -166,6 +213,10 @@ class DL3DVOnline(Dataset):
         stride = int(rng.integers(1, limit + 1))
         start = int(rng.integers(len(frames) - (self.views - 1) * stride))
         ids = [start + j * stride for j in range(self.views)]
+        return self._load_window(scene, ids, index)
+
+    def _load_window(self, scene, ids, index):
+        frames = scene["frames"]
         chosen = [frames[i] for i in ids]
         loaded = [
             resize_frame(

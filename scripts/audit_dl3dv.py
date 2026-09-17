@@ -7,14 +7,16 @@ import json
 from pathlib import Path
 import sys
 import time
+import re
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import numpy as np
 from fvtr.io.storage import Storage, join
-from fvtr.data.dl3dv import MODALITIES, load_frame
+from fvtr.data.dl3dv import MODALITIES, load_frame, resize_frame
+from fvtr.io.artifacts import atomic_json
 
 
-def audit_scene(scene, roots, sample_count, backend):
+def audit_scene(scene, roots, sample_count, backend, resolution=None):
     storage = Storage(backend)
     sets = {}
     for modality, (root, folder, ext) in MODALITIES.items():
@@ -36,6 +38,9 @@ def audit_scene(scene, roots, sample_count, backend):
         d = f["depth"][valid]
         if not len(d):
             raise ValueError("No valid depth")
+        resized = resize_frame(f, resolution) if resolution else f
+        if resized["valid"].mean() < 0.01:
+            raise ValueError("Sampled frame has less than 1% valid resized geometry")
         details.append(
             dict(
                 frame=common[i],
@@ -43,6 +48,7 @@ def audit_scene(scene, roots, sample_count, backend):
                 valid_fraction=float(valid.mean()),
                 depth_p01_p50_p99=np.quantile(d, [0.01, 0.5, 0.99]).tolist(),
                 rotation_det=float(np.linalg.det(f["camera_to_world"][:3, :3])),
+                resized_valid_fraction=float(resized["valid"].mean()),
             )
         )
     split = (
@@ -72,12 +78,34 @@ def main():
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--backend", default="auto")
     p.add_argument("--groups", default="1K,3K,5K,10K")
+    p.add_argument("--resolution", type=int, nargs=2, default=[256, 448])
+    p.add_argument(
+        "--cache-dir",
+        help="Reuse successful per-scene audits for this exact audit protocol",
+    )
+    p.add_argument(
+        "--preserve-manifest",
+        help="Require all earlier scene splits to remain unchanged",
+    )
     a = p.parse_args()
+    if a.samples_per_scene < 1 or a.max_scenes < 0:
+        p.error("Use positive samples-per-scene and nonnegative max-scenes (0 = all)")
     storage = Storage(a.backend)
     roots = dict(
         rgb_cam_root=a.rgb_cam_root.rstrip("/"), depth_root=a.depth_root.rstrip("/")
     )
-    groups = a.groups.split(",")
+    groups = (
+        a.groups.split(",")
+        if a.groups != "auto"
+        else sorted(
+            r["uri"].rstrip("/").rsplit("/", 1)[-1]
+            for r in storage.list(roots["rgb_cam_root"])
+            if r["directory"]
+            and re.fullmatch(r"\d+K", r["uri"].rstrip("/").rsplit("/", 1)[-1])
+        )
+    )
+    if not groups:
+        raise ValueError("No DL3DV groups discovered")
     pools = []
     for group in groups:
         rows = storage.list(join(roots["rgb_cam_root"], group))
@@ -94,13 +122,35 @@ def main():
             if i < len(pool):
                 candidates.append(pool[i])
     selected = candidates[: a.max_scenes] if a.max_scenes else candidates
+    print("AUDIT", len(candidates), "candidates; groups", groups, flush=True)
+    protocol = dict(
+        roots=roots, samples=a.samples_per_scene, resolution=a.resolution, version=2
+    )
+    protocol_hash = hashlib.sha256(
+        json.dumps(protocol, sort_keys=True).encode()
+    ).hexdigest()
+    cache = Path(a.cache_dir) / protocol_hash if a.cache_dir else None
+
+    def checked_scene(scene):
+        path = (
+            cache / (hashlib.sha256(scene.encode()).hexdigest() + ".json")
+            if cache
+            else None
+        )
+        if path and path.exists():
+            value = json.loads(path.read_text(encoding="utf-8"))
+            if value["id"] != scene:
+                raise ValueError("Audit cache identity differs")
+            return value
+        value = audit_scene(scene, roots, a.samples_per_scene, a.backend, a.resolution)
+        if path:
+            atomic_json(path, value)
+        return value
+
     scenes = []
     errors = []
     with concurrent.futures.ThreadPoolExecutor(a.workers) as executor:
-        jobs = {
-            executor.submit(audit_scene, s, roots, a.samples_per_scene, a.backend): s
-            for s in selected
-        }
+        jobs = {executor.submit(checked_scene, s): s for s in selected}
         for job in concurrent.futures.as_completed(jobs):
             s = jobs[job]
             try:
@@ -115,8 +165,22 @@ def main():
                     flush=True,
                 )
             except Exception as exc:
-                errors.append(dict(scene=s, error=str(exc)))
+                errors.append(
+                    dict(
+                        scene=s,
+                        error=str(exc),
+                        kind="data"
+                        if isinstance(exc, ValueError)
+                        else "io_or_unexpected",
+                    )
+                )
                 print(s, "EXCLUDED", str(exc), flush=True)
+    if any(row["kind"] != "data" for row in errors):
+        report = str(Path(a.output).with_suffix(".failed.json"))
+        atomic_json(report, dict(status="failed", errors=errors))
+        raise RuntimeError(
+            f"I/O or unexpected audit failure; no manifest published. See {report}"
+        )
     manifest = dict(
         schema="fvtr-dl3dv-v1",
         roots=roots,
@@ -132,12 +196,28 @@ def main():
             candidate_scenes=len(candidates),
             selected_scenes=len(selected),
             samples_per_scene=a.samples_per_scene,
+            groups=groups,
+            resolution=a.resolution,
+            protocol_sha256=protocol_hash,
             note="File listing covers indexed frames; pixel decoding covers sampled frames only.",
         ),
     )
+    identities = [s["id"].rsplit("/", 1)[-1] for s in scenes]
+    if len(identities) != len(set(identities)):
+        raise ValueError(
+            "Duplicate scene identities across groups; resolve before publishing"
+        )
+    if a.preserve_manifest:
+        old = json.loads(Path(a.preserve_manifest).read_text(encoding="utf-8"))
+        current = {s["id"]: s["split"] for s in scenes}
+        for previous in old["scenes"]:
+            if current.get(previous["id"]) != previous["split"]:
+                raise ValueError(
+                    f"Prior scene disappeared or changed split: {previous['id']}"
+                )
     out = Path(a.output)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    atomic_json(out, manifest)
     print(
         "MANIFEST",
         len(scenes),

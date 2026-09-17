@@ -27,6 +27,16 @@ LayerNorm → Linear(1536,1024) → LayerNorm 适配到 Ω。保留完整 24 组
 
 原始结构和权重来自 Ω 416-Reproduction；不使用文本对齐。后续联合微调时 confidence 投影保持冻结，因为当前损失不训练 confidence。
 
+`omega_reference` 是独立的只评估模型：保留同份 checkpoint 的原始 DINO Aggregator、camera/dense heads，在相同输入下提供原版 Ω 对照。它走原生 stride-16 网格，不使用 hybrid 的 stride-64 适配；CPU FP32 与上游前向已核对一致。统一输出让两者共享几何损失和固定验证协议。
+
+## 完整数据阶段的状态契约
+
+数据清单和固定验证窗口分别计算 SHA256。v5 的窗口文件逐项记录 scene/frame ID、分辨率及源 manifest 指纹；仅允许引用 val 场景。验证按全局 rank 无重复分片，用总和/总数汇总，不能平均不等长 rank 的均值。评估前后保存恢复 RNG；每 rank 记录实际窗口指标。
+
+`initialization.adapter_metadata` 只用于新实验的适配器权重初始化，严格检查 adapter SHA256、层形状和两份冻结预训练权重 SHA256。它不恢复优化器、RNG 或步数。启用此初始化或固定验证协议时使用 `fvtr-training-v2`；老 baseline 保留原 `v1` 契约以支持原有恢复。`resume` 始终恢复同一契约的完整状态，不得把扩大数据伪装为旧实验续训。
+
+验证完成后再保存模型与指标历史，同 step 的 latest/best/final 共用一个完整 checkpoint，避免重复序列化和上传。独立实验输入包只含新 manifest、验证窗口与 adapter，模型依赖 v1 不变；bundle 本身和每个文件都做 SHA256 校验。
+
 ## 几何输入输出
 
 - 数据 camera pose：OpenCV camera-to-world，4×4。

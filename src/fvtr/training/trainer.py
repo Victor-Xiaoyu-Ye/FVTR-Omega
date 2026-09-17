@@ -25,7 +25,9 @@ from fvtr.io.storage import Storage
 from fvtr.losses import reconstruction_loss
 from fvtr.models import build_model
 from .runtime import Runtime
-from .observability import append_metrics, preview, dashboard
+from .observability import append_metrics, dashboard
+from .evaluation import evaluate as evaluate_model
+from fvtr.models.initialization import adapter_metadata, initialize_adapter
 
 
 class IndexedBatches:
@@ -64,7 +66,16 @@ def train(config, stop_after=0):
     if cfg["runtime"].get("require_dual_write", True) and len(set(roots)) != 2:
         raise ValueError("Exactly two distinct output destinations are required")
     trainset = DL3DVOnline(split="train", **cfg["data"])
-    evalset = DL3DVOnline(split="val", **cfg["data"])
+    eval_config = cfg.get("evaluation", {})
+    evalset = DL3DVOnline(
+        split="val",
+        **cfg["data"],
+        **(
+            {"window_manifest": eval_config["windows"]}
+            if eval_config.get("windows")
+            else {}
+        ),
+    )
     contract = {
         "schema": "fvtr-training-v1",
         "model": {
@@ -80,6 +91,17 @@ def train(config, stop_after=0):
         "encoder_sha256": sha256(cfg["model"]["encoder_checkpoint"]),
         "omega_sha256": sha256(cfg["model"]["omega_checkpoint"]),
     }
+    initialization = cfg.get("initialization", {}).get("adapter_metadata")
+    if eval_config or initialization:
+        contract["schema"] = "fvtr-training-v2"
+        contract["evaluation"] = dict(
+            window_sha256=getattr(evalset, "window_fingerprint", None),
+            at_start=eval_config.get("at_start", False),
+        )
+        contract["min_valid_fraction"] = cfg["data"].get("min_valid_fraction", 0.01)
+        if initialization:
+            meta, _ = adapter_metadata(initialization, cfg["model"], contract)
+            contract["initialization"] = meta
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     resume = cfg["runtime"].get("resume", False)
     if not resume:
@@ -153,7 +175,11 @@ def train(config, stop_after=0):
                 config=cfg,
             ),
         )
-        model = build_model(cfg["model"]).to(rt.device)
+        model = build_model(cfg["model"])
+        if initialization and not resume:
+            receipt = initialize_adapter(model, initialization, cfg["model"], contract)
+            atomic_json(local_root / "initialization_receipt.json", receipt)
+        model = model.to(rt.device)
         params = [p for p in model.parameters() if p.requires_grad]
         if not params:
             raise ValueError("No trainable parameters")
@@ -220,7 +246,22 @@ def train(config, stop_after=0):
         )
         batches = iter(loader)
 
+        last_saved_step = -1
+
         def checkpoint(final=False, is_best=False):
+            nonlocal last_saved_step
+            if step == last_saved_step:
+                if rt.rank == 0:
+                    with pub.lock:
+                        pointer = json.loads(
+                            (output / "latest.json").read_text(encoding="utf-8")
+                        )
+                        if final:
+                            atomic_json(output / "final.json", pointer)
+                        if is_best:
+                            atomic_json(output / "best.json", pointer)
+                rt.barrier()
+                return
             checkpoint_start = time.perf_counter()
             states = rt.all_objects(rt.rng_state())
             if rt.rank == 0:
@@ -246,6 +287,7 @@ def train(config, stop_after=0):
                     )
                     save_checkpoint(pub, state, step, best=is_best, final=final)
             rt.barrier()
+            last_saved_step = step
             if rt.rank == 0:
                 atomic_json(
                     output / "checkpoint_timing.json",
@@ -255,6 +297,23 @@ def train(config, stop_after=0):
                         includes="RNG gather, local full-state save, SHA256 and rank barrier; excludes asynchronous remote publication",
                     ),
                 )
+
+        def validation():
+            nonlocal best
+            result = evaluate_model(model, evalset, cfg, rt, pub, step, move)
+            improved = result["depth_absrel"] < best
+            if improved:
+                best = result["depth_absrel"]
+            if rt.rank == 0:
+                append_metrics(pub, dict(result, step=step, phase="val"))
+                for k, v in result.items():
+                    tb.add_scalar("val/" + k, v, step)
+                print(json.dumps(dict(result, step=step, phase="val")), flush=True)
+            return improved
+
+        if eval_config.get("at_start", False) and not resume:
+            improved = validation()
+            checkpoint(is_best=improved)
 
         while step < total:
             model.train()
@@ -335,55 +394,9 @@ def train(config, stop_after=0):
             )
             evaluate = step % cfg["train"]["eval_every"] == 0 or step == total
             save = step % cfg["train"]["save_every"] == 0 or evaluate or should_stop
+            improved = validation() if evaluate else False
             if save:
-                checkpoint()
-            if evaluate:
-                eval_start = time.perf_counter()
-                saved_rng = rt.rng_state()
-                model.eval()
-                values = []
-                # Every rank evaluates the same number of fixed, distinct sample IDs.
-                with torch.no_grad():
-                    for j in range(cfg["train"]["eval_samples_per_rank"]):
-                        eb = move(
-                            torch.utils.data.default_collate(
-                                [evalset[j * rt.world + rt.rank]]
-                            ),
-                            rt.device,
-                        )
-                        with torch.autocast(
-                            device_type=rt.device.type,
-                            dtype=torch.bfloat16,
-                            enabled=cfg["train"]["bf16"],
-                        ):
-                            ep = model(eb["images"])
-                        _, em, et = reconstruction_loss(
-                            ep, eb, cfg["train"]["loss_weights"]
-                        )
-                        values.append(em)
-                        if j == 0:
-                            preview(pub, step, eb, ep, et)
-                result = {
-                    k: float(rt.reduce(torch.stack([m[k] for m in values]).mean()))
-                    for k in values[0]
-                }
-                rt.restore_rng(saved_rng)
-                improved = result["depth_absrel"] < best
-                if improved:
-                    best = result["depth_absrel"]
-                if rt.rank == 0:
-                    append_metrics(
-                        pub,
-                        dict(
-                            result,
-                            step=step,
-                            phase="val",
-                            eval_seconds=time.perf_counter() - eval_start,
-                        ),
-                    )
-                    for k, v in result.items():
-                        tb.add_scalar("val/" + k, v, step)
-                checkpoint(is_best=improved)
+                checkpoint(is_best=improved, final=step == total)
             if rt.rank == 0 and (save or step % 10 == 0):
                 with pub.lock:
                     dashboard(output)

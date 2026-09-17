@@ -155,6 +155,12 @@ class ResumeTest(unittest.TestCase):
             )
             self.assertTrue((root / "split-a/dashboard.html").is_file())
             self.assertTrue((root / "split-b/final.json").is_file())
+            self.assertEqual(len(list((root / "full/checkpoints").glob("*.pt"))), 2)
+            self.assertEqual(len(list((root / "split/checkpoints").glob("*.pt"))), 2)
+            self.assertEqual(
+                json.loads((root / "full/final.json").read_text()),
+                json.loads((root / "full/latest.json").read_text()),
+            )
 
 
 if __name__ == "__main__":

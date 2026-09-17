@@ -2,7 +2,7 @@
 
 DL3DV 上的低分辨率重建 baseline：官方 FastViTHD S4 → 可训练适配器 → 预训练 VGGT-Ω Transformer → 相机与深度。
 
-第一版关闭 High-Res Memory 和 Scene Parallel，配置明确限定 `SP=1`。DDP 可以使用多卡，每个 rank 处理完整场景。默认先冻结两个预训练模块，训练接口适配器 200 步；这是接口实验，不代表最终精度配置或已经完成的 910B 实验。
+当前关闭 High-Res Memory 和 Scene Parallel，配置明确限定 `SP=1`。DDP 可以使用多卡，每个 rank 处理完整场景。v4 已完成 6 节点 × 8 NPU、200 步的 pilot adapter 训练。下一版扩大 DL3DV 场景覆盖，保持两个预训练模块冻结，仅训练接口适配器 3000 步；不是最终联合微调配方。完整设置和启动方法见 [v5 实验](doc/EXPERIMENT_V5.md)。
 
 训练从两帧开始，让首个 baseline 就覆盖 Ω 的跨帧 attention 和第一帧参考坐标；单帧用于 encoder/输出接口检查。之后增加帧数，保持数据、分辨率与损失协议可比较。
 
@@ -10,7 +10,7 @@ DL3DV 上的低分辨率重建 baseline：官方 FastViTHD S4 → 可训练适�
 
 OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1/DL3DV-ALL-480P-NEW/processed_dl3dv_ours`，depth/sky/outlier 在 `DL3DV_v1/processed_dl3dv_ours`，按同一个 `group/scene/dense/frame` 对齐。
 
-第一批 manifest 含 32 个场景、10,699 个完整帧，按场景哈希划分 28 train / 4 val。实际解码抽查 96 帧；额外检查 3 对相邻帧的几何重投影。详见 [数据协议](doc/DATA.md)。这不是完整数据集审计，也不是官方泛化测试划分。
+第一批 manifest 含 32 个场景、10,699 个完整帧，按场景哈希划分 28 train / 4 val。v5 对当前 OBS processed 目录中的可用场景扩大审计，并保留原场景的 train/val 归属；具体规模和检查范围见 [数据协议](doc/DATA.md)。每个验证场景的固定窗口独立于 world size。这是内部微调划分，不是官方泛化测试划分。
 
 图像和数组按 batch 从 OBS 读取到内存；manifest 与预训练权重放集群本地。不会在启动时复制整套数据，也不会把失败样本悄悄替换成其他场景。
 
@@ -66,6 +66,6 @@ python scripts/smoke_model.py --deps /path/to/dependencies/v1 --device cpu --out
 
 单元测试涵盖双读双写、损坏副本恢复、相机/深度坐标、数据顺序、随机状态和优化器精确续训，以及 Ω 两个接口扩展的数值一致性。真实 NPU/HCCL/MoXing 行为仍需集群验证。
 
-本机已通过 21 项测试、两套真实预训练权重的 FP32 前反向，以及在线读取 DL3DV 后的两次真实参数更新。用户反馈两个集群样本的 CPU/NPU mask 计数和几何尺度检查通过。依赖本地校验与分布式入口的新修复已通过本地故障/回归检查，完整集群训练仍待验证。两步训练检查只证明接口与优化能执行；适配层尚未完成训练，不代表有效重建精度。
+v4 集群训练的 48 rank 全部完成，6 个 launcher 正常退出，读取到的 54 份发布状态均成功；这证明该 pilot 训练和保存路径已跑通。v5 新增真实 Gloo 多进程固定评估、adapter 权重初始化与完整恢复的区分，以及原版 Ω 对照。真实预训练权重 CPU FP32 检查已通过；新增入口仍需 910B/BF16/HCCL 实测，不能据此宣称达到收敛精度或端侧推理速度。
 
 参见 [架构](doc/ARCHITECTURE.md)、[集群 protocol](doc/CLUSTER.md)、[当前状态](PROJECT_CONTEXT.md)、[上游来源与修改](THIRD_PARTY.md)。

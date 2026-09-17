@@ -26,6 +26,8 @@
 5. 使用新 RUN_NAME、`NPROC_PER_NODE=8` 验证 DDP；每个 rank 仍有完整场景，reference 是本样本第一个输入视图。
 6. 确认以上步骤后再正式训练、扩大 manifest、增加帧数。SP 和高分辨率是之后的独立改动。
 
+2026-09-17：v4 已完成 6 节点 × 8 NPU、200 步，48 rank 均完成，6 个 launcher 退出码为 0，读取到的 54 份发布状态均为 synced。下一项是 [v5 全量可用场景实验](EXPERIMENT_V5.md)：保持冻结模块和双帧输入，另起 RUN_NAME，仅从 v4 初始化 adapter，不恢复旧优化器。新输入包上传后使用 `train_full_adapter.sh`；同窗口原版 Ω 对照使用 `evaluate_omega_reference.sh`。两个入口都默认每节点 8 个进程，SP 仍为 1。
+
 `NNODES/NODE_RANK/MASTER_ADDR/MASTER_PORT` 可显式配置；默认读取 ModelArts `VC_WORKER_NUM/VC_TASK_INDEX/VC_WORKER_HOSTS`。不能把 torchrun world size 当 SP size，也不能默认每个 node 都是 rank 0。
 
 分布式入口由选定的 `PYTHON_BIN` 执行 `scripts/launch_distributed.py`，直接调用官方 `torch.distributed.run.main`（与 torchrun console entry point 相同）。避免 `python -m` 经 runpy 再执行已被设备插件导入的模块；不会关闭设备插件自动注册，也不屏蔽 RuntimeWarning。
@@ -48,7 +50,7 @@ Python 包安装可使用集群内部 pip 镜像。若镜像完全禁止访问�
 
 checkpoint 含全模型、optimizer、scheduler、每 rank RNG、已消费微批次和指标历史；BF16 无 GradScaler，当前无 EMA。resume 恢复历史后继续记账，旧本地日志另存，避免把超出恢复 step 的记录混入当前曲线。
 
-每 rank 状态/预览放独立目录；节点 launcher 日志和 NPU 日志独立发布，避免 rank 间覆盖。验证样本按全局 rank 分配；当前验证量为每 rank 两个固定样本。
+每 rank 状态/预览放独立目录；节点 launcher 日志和 NPU 日志独立发布，避免 rank 间覆盖。旧 pilot 验证量为每 rank 两个样本；v5 使用单独固定的窗口清单，总验证集合不随 world size 改变，逐窗口指标保存在各 rank 的 `evaluations/`。step 0 验证后以及每 500 步保存完整状态；同一步的多个指针共用一个 checkpoint。
 
 ## 指标解释
 
@@ -79,4 +81,4 @@ python /cache/yexiaoyu/FVTR-Omega/scripts/check_data_geometry.py \
 
 其他节点若只出现 runpy 的模块预加载警告，不能据此认定也是 SIGSEGV；各节点独立准备依赖，一个节点退出后，其余节点可能继续进入 rendezvous 等待。重跑前需确认所有节点使用同一份最新代码。
 
-本机只具备 CPU 和 OBS SDK。CPU 单元/数值/恢复检查与本机 OBS 实读有证据；910B 算子兼容、HCCL、MoXing、吞吐和多节点故障处理须在集群实测。没有自动提交任何集群训练任务。
+本机只具备 CPU 和 OBS SDK。v4 的 48-rank 集群训练和发布已经有完成记录；v5 新增初始化、固定验证和原版 Ω 入口仍需在 910B 上验证。CPU/Gloo 检查不等同于新增路径的 NPU/HCCL/MoXing 证据。本机没有自动提交集群作业。2026-09-17 对新实验依赖前缀的本机写入返回 403 AccessDenied；D 盘输入包需由有写权限的环境上传。
