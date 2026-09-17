@@ -1,4 +1,4 @@
-"""Build v5 inputs once on cluster node 0, publish, then stage on every node."""
+"""Prepare v5 shards on all nodes, publish once, then stage the verified snapshot."""
 
 import argparse
 import json
@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 import uuid
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,7 @@ from fvtr.io.experiment import (
     wait_ready,
 )
 from fvtr.io.storage import Storage
+from fvtr.io.preparation import PreparationExchange, merge_audits, merge_verification
 
 
 def build_inputs(local, deps, recipe, backend="auto", workers=16):
@@ -168,6 +170,197 @@ def build_inputs(local, deps, recipe, backend="auto", workers=16):
     return work
 
 
+def ensure_parallel_inputs(
+    local,
+    roots,
+    recipe,
+    deps,
+    node_rank,
+    nodes,
+    build,
+    backend,
+    workers,
+    timeout,
+    interval,
+    status_root,
+):
+    if not status_root:
+        raise ValueError(
+            "Parallel preparation requires a shared job-scoped status root"
+        )
+    local, deps = Path(local), Path(deps)
+    work = local.with_name(local.name + ".building")
+    work.mkdir(parents=True, exist_ok=True)
+    tag = work / "recipe.json"
+    if tag.exists() and json.loads(tag.read_text(encoding="utf-8")) != recipe:
+        raise ValueError("Build directory belongs to a different recipe")
+    atomic_json(tag, recipe)
+    storage = Storage(backend)
+    exchange = PreparationExchange(
+        storage, status_root, work / "exchange", recipe, nodes, timeout, interval
+    )
+    if node_rank == 0:
+        ready = cached_snapshot(local, recipe) or resolve_ready(
+            storage, roots, fingerprint(recipe)
+        )
+        if ready is not None:
+            stage_snapshot(local, roots, ready, recipe, backend)
+            publish_snapshot(local, roots, recipe, storage)
+            exchange.publish("plan", dict(mode="reuse", ready=ready))
+        else:
+            if not build:
+                raise FileNotFoundError(
+                    "Inputs are not prepared; run train_full_adapter.sh first"
+                )
+            exchange.publish("plan", dict(mode="build"))
+    plan = exchange.wait("plan")["payload"]
+    if plan["mode"] == "reuse":
+        ready = plan["ready"]
+        stage_snapshot(local, roots, ready, recipe, backend)
+        print("Experiment inputs verified:", ready["bundle_sha256"], flush=True)
+        return ready
+    if plan["mode"] != "build" or not build:
+        raise ValueError("Preparation plan differs from launch mode")
+    pilot = deps / "manifests/dl3dv_pilot32.json"
+    if sha256(pilot) != recipe["pilot_sha256"]:
+        raise ValueError("Pilot manifest changed")
+
+    def run(script, *args):
+        print(f"Input preparation node {node_rank}/{nodes}: {script}", flush=True)
+        subprocess.run(
+            [sys.executable, str(PROJECT / "scripts" / script), *map(str, args)],
+            check=True,
+            cwd=PROJECT,
+        )
+
+    shard_dir = work / "shards" / f"{nodes}-nodes" / f"node{node_rank}"
+    shard_dir.mkdir(parents=True, exist_ok=True)
+    audit = shard_dir / "audit.json"
+    run(
+        "audit_dl3dv.py",
+        "--rgb-cam-root",
+        recipe["rgb_cam_root"],
+        "--depth-root",
+        recipe["depth_root"],
+        "--output",
+        audit,
+        "--max-scenes",
+        0,
+        "--groups",
+        "auto",
+        "--samples-per-scene",
+        recipe["samples_per_scene"],
+        "--resolution",
+        *recipe["resolution"],
+        "--workers",
+        workers,
+        "--backend",
+        backend,
+        "--cache-dir",
+        work / "audit-cache",
+        "--preserve-manifest",
+        pilot,
+        "--shard-index",
+        node_rank,
+        "--num-shards",
+        nodes,
+    )
+    exchange.publish(f"audit-node{node_rank}", files={"audit.json": audit})
+    if node_rank == 0:
+        shards = [
+            json.loads(
+                exchange.fetch(f"audit-node{i}", work / "received" / f"node{i}")[
+                    "audit.json"
+                ].read_text(encoding="utf-8")
+            )
+            for i in range(nodes)
+        ]
+        manifest = work / "manifests/dl3dv_full.json"
+        windows = work / "manifests/dl3dv_eval_windows.json"
+        atomic_json(manifest, merge_audits(shards, recipe))
+        run(
+            "build_eval_windows.py",
+            "--manifest",
+            manifest,
+            "--output",
+            windows,
+            "--views",
+            recipe["views"],
+            "--resolution",
+            *recipe["resolution"],
+            "--seed",
+            recipe["seed"],
+            "--max-stride",
+            recipe["max_stride"],
+            "--windows-per-scene",
+            recipe["windows_per_scene"],
+        )
+        exchange.publish(
+            "catalog",
+            files={"dl3dv_full.json": manifest, "dl3dv_eval_windows.json": windows},
+        )
+    # Separate copies prevent node 0's final verification metadata from changing
+    # another node's pinned input while it is still decoding its shard.
+    catalog = exchange.fetch("catalog", work / "verification-input")
+    report = shard_dir / "verification.json"
+    run(
+        "verify_eval_windows.py",
+        "--manifest",
+        catalog["dl3dv_full.json"],
+        "--windows",
+        catalog["dl3dv_eval_windows.json"],
+        "--report",
+        report,
+        "--backend",
+        backend,
+        "--workers",
+        workers,
+        "--shard-index",
+        node_rank,
+        "--num-shards",
+        nodes,
+        "--report-only",
+    )
+    exchange.publish(f"verified-node{node_rank}", files={"verification.json": report})
+    if node_rank == 0:
+        reports = [
+            json.loads(
+                exchange.fetch(f"verified-node{i}", work / "received" / f"node{i}")[
+                    "verification.json"
+                ].read_text(encoding="utf-8")
+            )
+            for i in range(nodes)
+        ]
+        protocol = json.loads(
+            catalog["dl3dv_eval_windows.json"].read_text(encoding="utf-8")
+        )
+        atomic_json(
+            windows,
+            merge_verification(
+                protocol, reports, sha256(catalog["dl3dv_eval_windows.json"])
+            ),
+        )
+        verification = work / "verification.json"
+        atomic_json(verification, dict(status="verified", nodes=nodes, shards=reports))
+        # Reuse the existing adapter export, payload validation and dual publishing.
+        for step, outputs in (
+            ("audit", [manifest]),
+            ("windows", [windows, verification]),
+        ):
+            atomic_json(
+                work / "steps" / f"{step}.json",
+                {str(p.relative_to(work)): sha256(p) for p in outputs},
+            )
+        build_inputs(local, deps, recipe, backend, workers)
+        ready = publish_snapshot(work, roots, recipe, storage)
+        # Followers proceed only after BOTH final destinations have been verified.
+        exchange.publish("release", dict(ready=ready))
+    ready = exchange.wait("release")["payload"]["ready"]
+    stage_snapshot(local, roots, ready, recipe, backend)
+    print("Experiment inputs verified:", ready["bundle_sha256"], flush=True)
+    return ready
+
+
 def ensure_inputs(
     local,
     roots,
@@ -181,16 +374,32 @@ def ensure_inputs(
     interval=10,
     builder=build_inputs,
     status_root=None,
+    nodes=1,
 ):
+    if nodes > 1:
+        return ensure_parallel_inputs(
+            local,
+            roots,
+            recipe,
+            deps,
+            node_rank,
+            nodes,
+            build,
+            backend,
+            workers,
+            timeout,
+            interval,
+            status_root,
+        )
     storage = Storage(backend)
     ready = cached_snapshot(local, recipe)
     if ready is None:
         ready = resolve_ready(storage, roots, fingerprint(recipe))
+    if ready is None and not build:
+        raise FileNotFoundError(
+            "Inputs are not prepared; run train_full_adapter.sh or prepare_full_adapter_inputs.sh first"
+        )
     if ready is None and node_rank == 0:
-        if not build:
-            raise FileNotFoundError(
-                "Inputs are not prepared. Run train_full_adapter.sh or prepare_full_adapter_inputs.sh first"
-            )
         work = builder(local, deps, recipe, backend, workers)
         ready = publish_snapshot(work, roots, recipe, storage)
     elif ready is None:
@@ -212,30 +421,46 @@ def main():
     p.add_argument("--deps", required=True)
     p.add_argument("--recipe", required=True)
     p.add_argument("--node-rank", type=int, required=True)
+    p.add_argument("--nodes", type=int, default=1)
     p.add_argument("--build", action="store_true")
     p.add_argument("--backend", default="auto")
     p.add_argument("--workers", type=int, default=16)
     p.add_argument("--timeout", type=int, default=21600)
     p.add_argument(
-        "--status-root", help="Current job's launcher/input-preparation directory"
+        "--status-root", help="Shared OBS preparation status prefix, unique to this job"
     )
     a = p.parse_args()
-    if a.node_rank < 0 or a.workers < 1 or a.timeout < 1 or len(set(a.root)) != 2:
+    if (
+        not 0 <= a.node_rank < a.nodes
+        or a.workers < 1
+        or a.timeout < 1
+        or len(set(a.root)) != 2
+    ):
         p.error(
             "Require nonnegative node rank, positive workers/timeout, and two distinct input roots"
         )
     recipe, _ = read_recipe(a.recipe)
 
     def status(state, error=None):
-        if a.node_rank == 0 and a.status_root:
+        if a.status_root:
             from fvtr.io.storage import join
 
             target = Path(a.local).with_name(Path(a.local).name + ".status.json")
             atomic_json(
                 target,
-                dict(status=state, recipe_sha256=fingerprint(recipe), error=error),
+                dict(
+                    status=state,
+                    recipe_sha256=fingerprint(recipe),
+                    error=error,
+                    unix_time=time.time(),
+                ),
             )
-            Storage(a.backend).copy(str(target), join(a.status_root, "status.json"))
+            storage = Storage(a.backend)
+            storage.copy(
+                str(target), join(a.status_root, f"node{a.node_rank}", "status.json")
+            )
+            if a.node_rank == 0:
+                storage.copy(str(target), join(a.status_root, "status.json"))
 
     status("preparing")
     try:
@@ -250,6 +475,7 @@ def main():
             a.workers,
             a.timeout,
             status_root=a.status_root,
+            nodes=a.nodes,
         )
         status("complete")
     except Exception as exc:

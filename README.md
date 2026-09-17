@@ -16,7 +16,7 @@ OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1
 
 ## 在集群启动
 
-v5 本次使用 3 节点 × 8 NPU，节点数可随平台分配更改。直接运行 `scripts/cluster/train_full_adapter.sh`：首个节点自动从已有 OBS 数据和 v4 checkpoint 生成新索引、验证窗口和 adapter，双写后其他节点校验读取，随后开始训练。无需本地上传输入压缩包。完整命令、只准备输入和 Ω 对照见 [v5 实验](doc/EXPERIMENT_V5.md)；以下旧 pilot 的模型依赖 v1 已有副本可直接复用。
+v5 本次使用 3 节点 × 8 NPU，节点数可随平台分配更改。直接运行 `scripts/cluster/train_full_adapter.sh`：三个节点分片审计场景和验证窗口，node 0 校验汇总、导出 adapter 并双写输入，然后一起进入训练。按用户要求，准备阶段所有节点的每张卡默认保留 256 MiB 显存缓冲区，训练前退出占用进程并确认释放。所有处理都在集群完成，无需本地上传输入压缩包。完整命令和 Ω 对照见 [v5 实验](doc/EXPERIMENT_V5.md)；以下旧 pilot 的模型依赖 v1 已有副本可直接复用。
 
 `requirements.txt` 是运行时 Python 包的统一清单，`pyproject.toml` 和集群安装脚本均读取它。Ascend 上使用下面的 `install.sh`，它会约束已安装的 torch / torch_npu / torchvision 版本，避免 timm 的间接依赖替换平台配套版本。CANN 与这三个框架包由集群镜像提供；MoXing 使用平台版本，没有 MoXing 时可用清单中的 OBS SDK 配合显式凭据。
 

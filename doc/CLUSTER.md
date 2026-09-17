@@ -75,6 +75,20 @@ rank 0 每次更新打印 `step=... DI_throughput: 123.45 tokens/s/npu`，`metri
 
 ## 当前边界
 
+### v5 输入准备没有进入训练
+
+旧版 `train_full_adapter.sh` 只在 node 0 审计 6378 个候选场景、实读固定验证窗口，其余节点等待。用户确认平台会在空节点两小时后停止作业；`STOP_AFTER=0` 不是停止原因。按用户最终要求，保留同一个三节点训练任务：所有节点分片处理场景和验证窗口，再校验汇总；每个节点的每张卡在准备阶段默认保留 256 MiB 显存缓冲区，正式训练前退出独立占用进程并确认释放。设置与释放协议见 [v5 实验](EXPERIMENT_V5.md)。
+
+分片审计完成标志是各节点的 `MANIFEST ...`，汇总并发布完成后输出 `Experiment inputs verified: ...`；每个节点显存占用进程退出后才进入 torchrun。逐场景 `frames/valid` 日志不是训练 step。占用显存是否满足平台的空闲判定需要集群确认，CPU 测试不能证明这一点。
+
+2026-09-17 的一次 v5 作业使用 `96e0e8a`：个人 OBS 日志只记录 720 个成功场景和 5 个异常，后者包含 3 次非数据故障（两次 `error return without exception set`、一次 `cannot commit - no transaction is active`）。node 1/2 仍在等输入，17:29–17:30 后三节点发布状态不再更新，未见退出码或训练指标。平台终止原因来自用户确认；读取异常的具体 SDK 根因仍未确认。
+
+已修正 MoXing 列目录后的逐文件 `is_directory` 查询：使用官方 `list_directory(..., remove_sep=False)` 保留的目录标记，避免对全量帧对象额外执行 metadata 请求（[官方接口说明](https://github.com/huaweicloud/ModelArts-Lab/blob/master/docs/moxing_api_doc/obsolete/MoXing_API.md)）。准备阶段的 MoXing 调用在进程内串行保护，降低共享缓存并发风险；OBS SDK 仍可并行，训练 DataLoader 与后台发布的并发策略不变。该保护是针对已观察异常的缓解，尚未在此集群版本验证其根因。
+
+审计日志包含 `AUDIT [本节点完成数/本节点总数]`；I/O/运行时错误立即写 `.failed.json` 和完整 traceback，取消尚未开始的场景，不再标成 EXCLUDED 扫完整库后才失败。真正的无效几何仍按原协议排除。已有正确的逐场景审计缓存保持可复用，逻辑场景/帧划分不变；首次发布的文件指纹由汇总后的实际文件固定。
+
+输入准备状态改为共享个人 OBS 下的 `runs/$RUN_NAME/launcher/input-preparation/$MASTER_ADDR/nodeN/status.json`（另保留 node 0 的顶层 status），避免节点本地 `OUTPUT_URL` 使其他节点读不到状态。ModelArts 的主节点 hostname 随作业变化；手动使用固定 master IP 且复用 RUN_NAME 时，设置 `EXPERIMENT_STATUS_URL` 为本次作业专属共享 OBS 前缀。分片结果、计划和 release 都检查配方与节点数，一处失败不得发布完整输入。
+
 ### 有效点数异常诊断
 
 `Less than 100 valid points in a scene` 不一定表示原始深度稀疏。默认 loader 在 CPU 上已经要求每帧有效比例至少 1%。PIL 的 mode `1` 可把 bool 真值输出为字节 255，因此 mask 缩放现在使用 0/1 灰度，返回标准 bool；几何、loss 分母和 δ1 计数均显式转 INT32 后累加。逻辑过滤规则、100 点保护阈值和采样顺序不变。报错会包含 scene/frame/sample ID 以及 CPU/device 点数。

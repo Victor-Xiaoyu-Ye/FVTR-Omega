@@ -97,6 +97,29 @@ def fixture(root):
 
 
 class ClusterInputsTest(unittest.TestCase):
+    def test_read_only_input_mode_does_not_start_a_new_audit(self):
+        module = script("ensure_experiment.py")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            recipe = fixture(root / "built")
+            with patch.object(
+                module, "wait_ready", side_effect=AssertionError("waited")
+            ):
+                for node_rank in range(3):
+                    with self.assertRaisesRegex(
+                        FileNotFoundError, "Inputs are not prepared"
+                    ):
+                        module.ensure_inputs(
+                            root / f"node{node_rank}",
+                            [str(root / "a"), str(root / "b")],
+                            recipe,
+                            root / "deps",
+                            node_rank,
+                            build=False,
+                            backend="local",
+                            builder=lambda *args: self.fail("built on a training node"),
+                        )
+
     def test_builder_reuses_audit_after_window_verification_failure(self):
         module = script("ensure_experiment.py")
         with tempfile.TemporaryDirectory() as temp:

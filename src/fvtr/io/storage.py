@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import os
+from contextlib import nullcontext
 from pathlib import Path
 import shutil
 import threading
 import time
 from urllib.parse import urlsplit
+
+_MOX_PREPARATION_LOCK = threading.RLock()
 
 
 def join(root: str, *parts: str) -> str:
@@ -24,14 +27,27 @@ def obs_parts(uri: str) -> tuple[str, str]:
 class Storage:
     """Process/thread-local clients; credentials only enter via runtime environment."""
 
-    def __init__(self, backend: str = "auto", retries: int = 3):
+    def __init__(
+        self, backend: str = "auto", retries: int = 3, serialize_mox: bool = False
+    ):
         if backend not in ("auto", "mox", "obs", "local"):
             raise ValueError(backend)
         self.backend, self.retries = backend, retries
+        # MoXing exposes a process-global file module, not a thread-local client.
+        # Preparation threads share its metadata/cache state. SDK clients remain
+        # independent; training I/O keeps its existing process-worker behavior.
+        self.serialize_mox = serialize_mox
         self._state = threading.local()
 
     def __getstate__(self):
-        return {"backend": self.backend, "retries": self.retries}
+        return {
+            "backend": self.backend,
+            "retries": self.retries,
+            "serialize_mox": self.serialize_mox,
+        }
+
+    def _mox_guard(self):
+        return _MOX_PREPARATION_LOCK if self.serialize_mox else nullcontext()
 
     def __setstate__(self, state):
         self.__init__(**state)
@@ -86,7 +102,7 @@ class Storage:
                 else:
                     kind, client = self._client()
                     if kind == "mox":
-                        with client.File(uri, "rb") as f:
+                        with self._mox_guard(), client.File(uri, "rb") as f:
                             body = f.read(max_bytes + 1)
                     else:
                         b, key = obs_parts(uri)
@@ -116,7 +132,8 @@ class Storage:
             return
         kind, client = self._client()
         if kind == "mox":
-            client.copy(source, destination)
+            with self._mox_guard():
+                client.copy(source, destination)
         elif sr and not dr:
             self._checked(
                 client.getObject(*obs_parts(source), downloadPath=destination)
@@ -132,7 +149,7 @@ class Storage:
             paths = p.iterdir() if delimiter else p.rglob("*")
             return [
                 {
-                    "uri": str(x),
+                    "uri": x.as_posix(),
                     "directory": x.is_dir(),
                     "size": 0 if x.is_dir() else x.stat().st_size,
                 }
@@ -140,16 +157,22 @@ class Storage:
             ]
         kind, client = self._client()
         if kind == "mox":
-            if not client.exists(prefix):
-                return []
-            names = client.list_directory(prefix, recursive=not bool(delimiter))
+            with self._mox_guard():
+                if not client.exists(prefix):
+                    return []
+                # Preserve OBS directory separators from LIST. Calling is_directory
+                # for every entry adds millions of unnecessary metadata requests.
+                names = client.list_directory(
+                    prefix, recursive=not bool(delimiter), remove_sep=False
+                )
             return [
                 {
                     "uri": join(prefix, n),
-                    "directory": client.is_directory(join(prefix, n)),
+                    "directory": n.endswith("/"),
                     "size": None,
                 }
                 for n in names
+                if n.strip("/")
             ]
         bucket, key = obs_parts(prefix)
         key = key.rstrip("/") + "/"

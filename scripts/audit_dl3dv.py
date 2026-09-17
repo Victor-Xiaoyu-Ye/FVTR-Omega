@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import time
 import re
+import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import numpy as np
@@ -17,7 +18,7 @@ from fvtr.io.artifacts import atomic_json
 
 
 def audit_scene(scene, roots, sample_count, backend, resolution=None):
-    storage = Storage(backend)
+    storage = Storage(backend, serialize_mox=True)
     sets = {}
     for modality, (root, folder, ext) in MODALITIES.items():
         rows = storage.list(join(roots[root], scene, "dense", folder))
@@ -76,6 +77,8 @@ def main():
     p.add_argument("--max-scenes", type=int, default=32)
     p.add_argument("--samples-per-scene", type=int, default=3)
     p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--shard-index", type=int, default=0)
+    p.add_argument("--num-shards", type=int, default=1)
     p.add_argument("--backend", default="auto")
     p.add_argument("--groups", default="1K,3K,5K,10K")
     p.add_argument("--resolution", type=int, nargs=2, default=[256, 448])
@@ -88,7 +91,12 @@ def main():
         help="Require all earlier scene splits to remain unchanged",
     )
     a = p.parse_args()
-    if a.samples_per_scene < 1 or a.max_scenes < 0:
+    if (
+        a.samples_per_scene < 1
+        or a.max_scenes < 0
+        or a.workers < 1
+        or not 0 <= a.shard_index < a.num_shards
+    ):
         p.error("Use positive samples-per-scene and nonnegative max-scenes (0 = all)")
     storage = Storage(a.backend)
     roots = dict(
@@ -110,19 +118,27 @@ def main():
     for group in groups:
         rows = storage.list(join(roots["rgb_cam_root"], group))
         pools.append(
-            [
+            sorted(
                 group + "/" + r["uri"].rstrip("/").rsplit("/", 1)[-1]
                 for r in rows
                 if r["directory"]
-            ]
+            )
         )
     candidates = []
     for i in range(max(map(len, pools))):
         for pool in pools:
             if i < len(pool):
                 candidates.append(pool[i])
-    selected = candidates[: a.max_scenes] if a.max_scenes else candidates
-    print("AUDIT", len(candidates), "candidates; groups", groups, flush=True)
+    selection = candidates[: a.max_scenes] if a.max_scenes else candidates
+    selected = selection[a.shard_index :: a.num_shards]
+    print(
+        "AUDIT",
+        len(candidates),
+        "candidates; groups",
+        groups,
+        f"shard {a.shard_index}/{a.num_shards}: {len(selected)} scenes",
+        flush=True,
+    )
     protocol = dict(
         roots=roots, samples=a.samples_per_scene, resolution=a.resolution, version=2
     )
@@ -151,12 +167,13 @@ def main():
     errors = []
     with concurrent.futures.ThreadPoolExecutor(a.workers) as executor:
         jobs = {executor.submit(checked_scene, s): s for s in selected}
-        for job in concurrent.futures.as_completed(jobs):
+        for completed, job in enumerate(concurrent.futures.as_completed(jobs), 1):
             s = jobs[job]
             try:
                 row = job.result()
                 scenes.append(row)
                 print(
+                    f"AUDIT [{completed}/{len(selected)}]",
                     s,
                     "frames",
                     len(row["frames"]),
@@ -174,13 +191,31 @@ def main():
                         else "io_or_unexpected",
                     )
                 )
-                print(s, "EXCLUDED", str(exc), flush=True)
-    if any(row["kind"] != "data" for row in errors):
-        report = str(Path(a.output).with_suffix(".failed.json"))
-        atomic_json(report, dict(status="failed", errors=errors))
-        raise RuntimeError(
-            f"I/O or unexpected audit failure; no manifest published. See {report}"
-        )
+                if not isinstance(exc, ValueError):
+                    report = str(Path(a.output).with_suffix(".failed.json"))
+                    atomic_json(
+                        report,
+                        dict(
+                            status="failed",
+                            completed=completed,
+                            selected=len(selected),
+                            errors=errors,
+                        ),
+                    )
+                    print(f"AUDIT ERROR [{completed}/{len(selected)}] {s}", flush=True)
+                    traceback.print_exc()
+                    for pending in jobs:
+                        pending.cancel()
+                    raise RuntimeError(
+                        f"I/O or unexpected audit failure; no manifest published. See {report}"
+                    ) from exc
+                print(
+                    f"AUDIT [{completed}/{len(selected)}]",
+                    s,
+                    "EXCLUDED",
+                    str(exc),
+                    flush=True,
+                )
     manifest = dict(
         schema="fvtr-dl3dv-v1",
         roots=roots,
@@ -200,6 +235,11 @@ def main():
             resolution=a.resolution,
             protocol_sha256=protocol_hash,
             note="File listing covers indexed frames; pixel decoding covers sampled frames only.",
+            shard_index=a.shard_index,
+            num_shards=a.num_shards,
+            selection_sha256=hashlib.sha256(json.dumps(selection).encode()).hexdigest(),
+            selection_scenes=len(selection),
+            selected_ids=selected,
         ),
     )
     identities = [s["id"].rsplit("/", 1)[-1] for s in scenes]
@@ -211,6 +251,8 @@ def main():
         old = json.loads(Path(a.preserve_manifest).read_text(encoding="utf-8"))
         current = {s["id"]: s["split"] for s in scenes}
         for previous in old["scenes"]:
+            if previous["id"] in selection and previous["id"] not in selected:
+                continue
             if current.get(previous["id"]) != previous["split"]:
                 raise ValueError(
                     f"Prior scene disappeared or changed split: {previous['id']}"
@@ -228,7 +270,7 @@ def main():
         "excluded",
         flush=True,
     )
-    if not scenes:
+    if not scenes and selected:
         raise RuntimeError("No usable scenes")
 
 

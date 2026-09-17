@@ -2,6 +2,7 @@
 
 ## Current handoff, 2026-09-17
 
+- v5 集群首次准备诊断：`96e0e8a` 的 OBS 日志只完成 720/6378 个有效场景，另 5 个异常含 3 次运行时/事务故障；没有 MANIFEST/ready/训练指标/exit.json，发布状态停在 17:29–17:30。用户确认空节点两小时后被平台停止，并明确选择保留同一作业、所有节点分片准备及所有卡保留显存。现在场景/固定窗口按 NNODES 分片，经共享 OBS 和 SHA256 汇总；node 0 验证覆盖后双写输入，release 后各节点进入训练。所有节点每卡默认 256 MiB 显存由独立进程保留，训练前退出并等待释放，异常退出清理。另修复 MoXing 逐文件 metadata 查询，准备阶段保护共享 MoXing 状态，审计运行时错误及时失败并打印 traceback。SDK 异常根因、平台空闲判定和 NPU/MoXing 实测仍待集群确认。
 - 所有 main 训练现在默认记录 `DI_throughput`：每次优化器更新的原始 encoder patch tokens/s/device，梯度累积全计入、跨 rank 平均计数、同步后最慢 rank 耗时；不乘卡数、不额外缩放。stdout 使用参考仓库的 `DI_throughput: ... tokens/s/npu` 格式，JSONL、TensorBoard 精确 tag 与 dashboard 均输出。保留全局图像吞吐，定义见 `doc/CLUSTER.md`；未来 SP 必须按独占 token 计数。仅增加遥测，不改变恢复契约、模型或优化器。
 - main 工作树：`D:\workspace\FVTR-Omega-main`。研究工作树 `D:\workspace\FVTR-Omega` 位于 `feature/spatial4r-research-modules`，尚未合并；高分辨率、SP 和其他研究模块仍关闭。
 - v4 完成 6 节点 × 8 NPU、200 步：48 rank complete、6 launcher exit 0、54 份发布状态 synced。best 为 step 200，旧小验证集合 depth_absrel=0.359892、delta1=0.471282；训练末段误差更低，存在泛化差距，但不能只凭这一点断言已过拟合。
@@ -10,8 +11,8 @@
 - 新 manifest 包含 OBS 当前 processed 根目录的 6366 个场景、2,158,650 帧（5718 train / 648 val），排除 12 个不合格场景；原 pilot 的场景划分保持不变。2592 个固定验证窗口全部实读和归一化通过，没有替换；前 48 个训练样本也通过。跨 world size 保持同一集合，并按总和/总数归约。数据细节见 `doc/DATA.md`。
 - 原版 Ω 独立评估入口使用相同 checkpoint 的原始 DINO 前端，和 hybrid 共享窗口、几何与损失。真实 CPU FP32 输出已与上游前向完全一致；每图原版 448 patch tokens、hybrid 28，不能把 token 压缩倍数直接当推理加速倍数。
 - 保留双读、双写、完整状态和指标历史；同一步 latest/best/final 复用一份完整 checkpoint。模型依赖 `dependencies/v1` 不变；新实验只拉取独立的 manifest/adapter 小包。
-- 用户明确要求免本地上传：`train_full_adapter.sh` 首次自动由集群 node 0 生成输入，固定逻辑目录指纹和 v4 SHA；双写个人 `.../fvtr_omega/dependencies/experiments/dl3dv_full_adapter_v5/` 与当前任务 `$OUTPUT_URL/fvtr_omega/inputs/dl3dv_full_adapter_v5/`，回读验证后发布 ready。其他节点等待并读取同一快照；也有只准备不训练的 `prepare_full_adapter_inputs.sh`。独立 Ω 对照复用已准备的输入。未实际连接集群执行或提交 v5 作业。
-- 39 项本地测试通过，覆盖 CPU/Gloo 固定评估、新阶段初始化、完整恢复、单写者集群准备、失败恢复、双读双写故障、各 rank 契约一致性及可变节点配置；新增三 rank 吞吐归约与累积/续训/日志/TensorBoard/双写 dashboard 检查通过。真实输入包还通过本地后端双份发布和三份节点缓存读取。Python compile、shell 语法、拓扑环境检查和 diff 检查通过。新增路径的 NPU/BF16/HCCL/MoXing 验证待集群完成。当前详细配方、准备/训练/对照入口和结果位置见 `doc/EXPERIMENT_V5.md`。
+- 用户明确要求免本地上传：`train_full_adapter.sh` 同一作业中由各节点并行生成输入，固定逻辑目录指纹和 v4 SHA；最终仅 node 0 双写个人 `.../fvtr_omega/dependencies/experiments/dl3dv_full_adapter_v5/` 与当前任务 `$OUTPUT_URL/fvtr_omega/inputs/dl3dv_full_adapter_v5/`，回读验证后发布 ready/release。后续训练和独立 Ω 对照复用同一快照。未从本机直接提交新的集群作业。
+- 48 项本地测试通过，覆盖 CPU/Gloo 固定评估、新阶段初始化、完整恢复、多节点分片准备及单节点最终发布、失败传播/校验和/覆盖检查、变节点复用、显存占用脚本的分配与释放控制（模拟 NPU）、MoXing 调用串行保护（模拟 SDK）、吞吐与双写等。另用三场景 24 帧合成数据跑通真实审计/窗口解码/汇总脚本。真实完整输入包已有本地双份发布和三份节点缓存读取检查。Python compile、shell 语法与 diff 检查通过。新增路径的 NPU/BF16/HCCL/MoXing 和平台空闲回收验证待集群完成。当前配方、入口和结果位置见 `doc/EXPERIMENT_V5.md`。
 
 下面保留较早阶段的实验与修复记录；其中“待集群验证”的历史描述以本节最新状态为准。
 

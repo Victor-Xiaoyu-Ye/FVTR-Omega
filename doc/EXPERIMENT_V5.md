@@ -61,9 +61,13 @@ OBS：obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448/fvtr_
 第二份：$OUTPUT_URL/fvtr_omega/inputs/dl3dv_full_adapter_v5/
 ```
 
-`configs/dl3dv_full_adapter_inputs.json` 固定数据源、pilot SHA、场景/帧/划分目录指纹、采样参数和 v4 checkpoint SHA。只有 node 0 构建输入，其余节点等待；等待发生在 torchrun 前，不占用 HCCL rendezvous 的训练超时。输入写到 `snapshots/<bundle_sha256>/`，每份载荷上传后回读校验，最后写 `ready.json`；两个目标独立尝试。每个节点读取 ready 所固定的版本，失败尝试备用副本，逐文件校验后进入训练。训练/参考评估还在所有 rank 间核对契约，防止某节点缓存或配置不同；代码版本另在各节点 launcher 日志记录。
+`configs/dl3dv_full_adapter_inputs.json` 固定数据源、pilot SHA、场景/帧/划分目录指纹、采样参数和 v4 checkpoint SHA。首次各节点以 `index % NNODES` 分片审计场景，三节点各负责约 2126 个候选；node 0 汇总并检查无重复/遗漏及目录指纹，再生成同一份固定验证窗口。窗口按场景再次分片，各节点实读自己的部分；全部窗口验证覆盖且通过后，node 0 导出 adapter 并发布。分片阶段通过作业专属共享 OBS 交换带 SHA256 的结果；任何节点失败会通知其他节点。
 
-准备中间结果保存在本地同级 `.building/`：成功步骤保存输出校验值，逐场景审计可复用，上传中断可补齐。已发布的版本不能被另一版本覆盖；同一版本的损坏副本可由已验证内容修复。首次只启动一个准备/训练作业写这个输入前缀；它是单作业 node-0 写者协议，不是跨作业分布式锁。node 0 的 Python 异常写入当前作业 `launcher/input-preparation/status.json`，等待节点据此失败；无完成标记时最多等待 `INPUT_WAIT_SECONDS`（默认 21600 秒）。原生崩溃仍依赖平台任务终止和有界超时，不忽略非零退出码。
+最终输入写到 `snapshots/<bundle_sha256>/`，每份载荷上传后回读校验，最后写 `ready.json`；两个目标独立尝试。node 0 只有确认两份都成功后才发布作业 `release`，其他节点再校验读取并进入训练。已有完整输入直接复用，节点数变化不会改变既有数据/验证集合。训练/参考评估还在所有 rank 间核对契约；代码版本另在各节点 launcher 日志记录。
+
+准备中间结果保存在各节点本地同级 `.building/`；正确的逐场景审计缓存可复用。分片结果写个人 OBS 的 `runs/$RUN_NAME/launcher/input-preparation/$MASTER_ADDR`，每个节点有独立状态与结果，使用 SHA256 校验；不能用节点本地 `OUTPUT_URL` 挂载目录协调其他节点。等待有 `INPUT_WAIT_SECONDS`（默认 21600 秒）上限。首次同一输入前缀仅启动一个准备/训练作业；节点分片并行，最终快照仍只有 node 0 发布，不提供跨独立作业写锁。
+
+所有节点准备期间默认启动一个独立显存占用进程，覆盖该节点的 `NPROC_PER_NODE` 张卡，每张 `HOLD_NPU_MIB=256` MiB。显式 `HOLD_NPU_MEMORY=1` 开启，`=0` 关闭；默认已开启。分配失败则作业报错，未确认全部卡分配完成不会进入准备；准备结束先停止并等待该进程退出，释放后才启动 torchrun。launcher 退出、SIGINT/SIGTERM 会清理；父进程消失时占用进程也会退出。状态随日志双写在 `launcher/nodeN/memory-hold-*/status.json`。这是有限的显存保留，不循环制造计算；是否满足平台空闲判定须以平台实际规则为准。
 
 本机已有 6366 场景、2592 验证窗口的检查记录；集群会重新实际检查，不直接信任本机的包 SHA。由于审计时间等元数据可能不同，集群 manifest/window/bundle 的文件 SHA 以首次 ready 为准，逻辑场景/帧划分必须匹配已审计目录指纹。窗口检查不启用 repair，失败就停止。后续作业复用已发布版本，resume 不允许重新构建输入。
 
@@ -79,13 +83,13 @@ RUN_NAME=dl3dv_omega_reference_v5 RESUME=0 NPROC_PER_NODE=8 \
   bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/evaluate_omega_reference.sh
 ```
 
-也可先单独执行 `prepare_full_adapter_inputs.sh`，准备完成即退出，不启动 NPU 训练；这样可以先跑 Ω 对照。准备任务可使用有相同 Python/OBS 环境的单节点 CPU 作业。训练节点数优先采用显式 `NNODES`，其次平台 `VC_WORKER_NUM`，缺少两者时 v5 默认 3；每节点进程数默认 8。平台存在时会校验节点数、node rank、host 列表的一致性，冲突提前失败。换成 1/2/4/6 等节点只需更改平台分配及相应覆盖值，代码不写死 24/48 rank。
+也可单独执行 `prepare_full_adapter_inputs.sh`，同样按节点分片，完成即退出；这样可以先跑 Ω 对照。若自行使用 CPU 环境准备，显式设 `HOLD_NPU_MEMORY=0 NNODES=1 NPROC_PER_NODE=1`。默认主流程仍是同一个三节点训练任务。节点数优先采用显式 `NNODES`，其次平台 `VC_WORKER_NUM`，缺少两者时 v5 默认 3；每节点进程数默认 8。平台存在时校验节点数、node rank、host 列表，冲突提前失败。换节点数只需更改平台分配及相应覆盖值，分片和 DDP 均不写死三节点。
 
 节点数变化意味着全局 batch 变化：当前为 `节点数 × 每节点卡数 × accumulation_steps × scenes_per_rank` 个窗口。保持 3000 步时训练总样本量随之变化，比较实验时需记录预算。新实验支持不同节点数；同一断点的精确 resume 仍要求 world size 与训练契约不变。跨 world size 的弹性续训未实现，不能自动改变采样/RNG 后仍宣称精确恢复。
 
 两项作业分别默认使用 `dl3dv_omega_reference_v5` 和 `dl3dv_full_adapter_v5`。参考模型结果位于 `result.json`，训练曲线位于 `metrics.jsonl`、`dashboard.html` 和 `tb/`；每个 rank 在 `evaluations/step_*.json` 保存逐窗口指标、scene/frame ID 和协议 SHA256。每 rank 首个窗口还有 PNG/NPZ 预览。训练第 0 步给出 v4 adapter 在扩大验证集上的起点，不应拿旧 v4 的小验证集分数直接计算提升。
 
-原版 Ω 推理入口已经在 CPU FP32、真实 checkpoint、双帧 256×448 上与上游 VGGTOmega 前向逐张量完全一致；FastViTHD 路径 strict load v4 adapter 并输出有限结果。当前测试覆盖真实 Gloo 1/3/6 进程评估、空 rank、精确恢复、新阶段初始化、三节点单写者准备、准备失败后的步骤复用、双副本读写故障、契约不一致和 1/2/3/6 节点配置。实际完整输入包还经过本地后端双份发布和三份节点缓存读取检查。以上不代替本次新增入口在 910B/BF16/HCCL/MoXing 上的实测；原版 Ω 的 token 数和显存需求明显高于当前 hybrid。
+原版 Ω 推理入口已经在 CPU FP32、真实 checkpoint、双帧 256×448 上与上游 VGGTOmega 前向逐张量完全一致；FastViTHD 路径 strict load v4 adapter 并输出有限结果。当前测试覆盖真实 Gloo 1/3/6 进程评估、精确恢复、三节点分片准备与两节点复用、覆盖/校验和/失败传播、显存分配和清理控制（模拟 NPU）、双副本故障及可变节点配置；另以三场景合成数据实跑审计、窗口解码和汇总脚本。实际完整输入包也经过本地双份发布和三份节点缓存读取检查。以上不代替 910B/BF16/HCCL/MoXing 以及平台显存空闲规则实测。
 
 ## 下一步的判定
 

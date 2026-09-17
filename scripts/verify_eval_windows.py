@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from fvtr.data.dl3dv import DL3DVOnline
 from fvtr.geometry import normalize_targets
 from fvtr.io.artifacts import atomic_json, sha256
+from fvtr.io.storage import Storage
 
 
 def main():
@@ -28,7 +29,12 @@ def main():
     p.add_argument("--backend", default="auto")
     p.add_argument("--workers", type=int, default=16)
     p.add_argument("--repair", action="store_true")
+    p.add_argument("--shard-index", type=int, default=0)
+    p.add_argument("--num-shards", type=int, default=1)
+    p.add_argument("--report-only", action="store_true")
     a = p.parse_args()
+    if not 0 <= a.shard_index < a.num_shards or (a.repair and a.report_only):
+        p.error("Invalid shard assignment, or repair with report-only")
     torch.set_num_threads(1)
     protocol = json.loads(Path(a.windows).read_text(encoding="utf-8"))
     dataset = DL3DVOnline(
@@ -39,6 +45,7 @@ def main():
         backend=a.backend,
         window_manifest=a.windows,
     )
+    dataset.storage = Storage(a.backend, serialize_mox=True)
     before = sha256(a.windows)
     groups = {}
     for index, window in enumerate(protocol["windows"]):
@@ -129,13 +136,12 @@ def main():
 
     with ThreadPoolExecutor(max_workers=a.workers) as pool:
         results = []
-        for count, result in enumerate(
-            pool.map(check_scene, sorted(groups.items())), 1
-        ):
+        assigned = sorted(groups.items())[a.shard_index :: a.num_shards]
+        for count, result in enumerate(pool.map(check_scene, assigned), 1):
             results.append(result)
             if count % 25 == 0 or result["failed"]:
                 print(
-                    f"Verified {count}/{len(groups)} scenes; failed={sum(r['failed'] for r in results)}",
+                    f"Verified shard {a.shard_index}: {count}/{len(assigned)} scenes; failed={sum(r['failed'] for r in results)}",
                     flush=True,
                 )
     failures = [r for r in results if r["failed"]]
@@ -147,8 +153,11 @@ def main():
         windows=sum(len(r["valid"]) for r in results),
         rejected=rejected,
         failed_scenes=[r["scene_id"] for r in failures],
+        shard_index=a.shard_index,
+        num_shards=a.num_shards,
+        verified_indices=sorted(row["index"] for r in results for row in r["valid"]),
     )
-    if not failures:
+    if not failures and not a.report_only:
         for scene in results:
             for row in scene["valid"]:
                 protocol["windows"][row["index"]] = row["window"]
