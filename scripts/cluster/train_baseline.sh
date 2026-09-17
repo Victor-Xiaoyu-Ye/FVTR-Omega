@@ -26,6 +26,10 @@ export RESUME="${RESUME:-0}"
 # SP=1 is independent of DDP size. Each rank receives a complete scene.
 NNODES="${NNODES:-${VC_WORKER_NUM:-1}}"
 NPROC_PER_NODE="${NPROC_PER_NODE:-${NUM_NPUS:-8}}"
+if [[ "${NNODES}" != 1 && -z "${NODE_RANK:-}" && -z "${VC_TASK_INDEX:-}" ]]; then
+  echo 'Multi-node launch requires NODE_RANK or platform VC_TASK_INDEX on every node' >&2
+  exit 2
+fi
 NODE_RANK="${NODE_RANK:-${VC_TASK_INDEX:-0}}"
 MASTER_PORT="${MASTER_PORT:-29860}"
 if [[ -z "${MASTER_ADDR:-}" && -n "${VC_WORKER_HOSTS:-}" ]]; then MASTER_ADDR="${VC_WORKER_HOSTS%%,*}"; fi
@@ -54,6 +58,8 @@ trap finish EXIT
 exec > >(tee -a "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/stdout.log") 2>&1
 SOURCE_REVISION=$(git -C "${PROJECT}" rev-parse --short HEAD 2>/dev/null || printf 'unavailable')
 printf 'Launcher: %s\nSource revision: %s\n' "${SCRIPT_DIR}/train_baseline.sh" "${SOURCE_REVISION}"
+"${PYTHON_BIN}" "${PROJECT}/scripts/check_topology.py" \
+  --nodes "${NNODES}" --rank "${NODE_RANK}" --processes "${NPROC_PER_NODE}" --master "${MASTER_ADDR}"
 "${PYTHON_BIN}" "${PROJECT}/scripts/publish_run.py" \
   --source "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}" \
   --root "${FVTR_CURRENT_OUTPUT}/launcher/node${NODE_RANK}" \
@@ -66,13 +72,27 @@ if [[ "${DEPS_REFRESH}" == 1 ]]; then STAGE_ARGS+=(--refresh); fi
 "${PYTHON_BIN}" "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --local "${FVTR_DEPS}"
 if [[ -n "${EXPERIMENT_URL:-}" ]]; then
   : "${FVTR_EXPERIMENT:?Set FVTR_EXPERIMENT for the experiment bundle}"
-  : "${EXPERIMENT_SHA256:?Pin EXPERIMENT_SHA256}"
   EXPERIMENT_ARGS=(--root "${EXPERIMENT_URL}")
-  if [[ -n "${EXPERIMENT_MIRROR_URL:-}" ]]; then EXPERIMENT_ARGS+=(--root "${EXPERIMENT_MIRROR_URL}"); fi
-  "${PYTHON_BIN}" "${PROJECT}/scripts/prepare_experiment.py" "${EXPERIMENT_ARGS[@]}" \
-    --local "${FVTR_EXPERIMENT}" --sha256 "${EXPERIMENT_SHA256}"
+  if [[ -n "${EXPERIMENT_RECIPE:-}" ]]; then
+    EXPERIMENT_MIRROR_URL="${EXPERIMENT_MIRROR_URL:-${OUTPUT_URL%/}/fvtr_omega/inputs/dl3dv_full_adapter_v5}"
+    EXPERIMENT_ARGS+=(--root "${EXPERIMENT_MIRROR_URL}" --recipe "${EXPERIMENT_RECIPE}"
+      --deps "${FVTR_DEPS}" --node-rank "${NODE_RANK}"
+      --status-root "${FVTR_CURRENT_OUTPUT}/launcher/input-preparation"
+      --workers "${INPUT_WORKERS:-16}" --timeout "${INPUT_WAIT_SECONDS:-21600}")
+    if [[ "${EXPERIMENT_BUILD:-0}" == 1 && "${RESUME}" == 0 ]]; then EXPERIMENT_ARGS+=(--build); fi
+    "${PYTHON_BIN}" "${PROJECT}/scripts/ensure_experiment.py" "${EXPERIMENT_ARGS[@]}" --local "${FVTR_EXPERIMENT}"
+  else
+    : "${EXPERIMENT_SHA256:?Pin EXPERIMENT_SHA256}"
+    if [[ -n "${EXPERIMENT_MIRROR_URL:-}" ]]; then EXPERIMENT_ARGS+=(--root "${EXPERIMENT_MIRROR_URL}"); fi
+    "${PYTHON_BIN}" "${PROJECT}/scripts/prepare_experiment.py" "${EXPERIMENT_ARGS[@]}" \
+      --local "${FVTR_EXPERIMENT}" --sha256 "${EXPERIMENT_SHA256}"
+  fi
 fi
 TASK_MODE="${TASK_MODE:-train}"
+if [[ "${TASK_MODE}" == prepare ]]; then
+  printf 'Input preparation complete; no NPU training processes launched.\n'
+  exit 0
+fi
 if [[ "${TASK_MODE}" == train ]]; then
   TASK_ARGS=("${PROJECT}/scripts/train.py" --config "${CONFIG:-${PROJECT}/configs/dl3dv_baseline.yaml}" --stop-after "${STOP_AFTER:-0}")
 elif [[ "${TASK_MODE}" == evaluate ]]; then

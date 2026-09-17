@@ -103,6 +103,11 @@ def train(config, stop_after=0):
             meta, _ = adapter_metadata(initialization, cfg["model"], contract)
             contract["initialization"] = meta
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
+    try:
+        rt.require_consensus(digest, "Training contract")
+    except Exception:
+        rt.close()
+        raise
     resume = cfg["runtime"].get("resume", False)
     if not resume:
         error = None

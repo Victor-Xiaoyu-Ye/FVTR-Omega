@@ -4,13 +4,13 @@
 
 - main 工作树：`D:\workspace\FVTR-Omega-main`。研究工作树 `D:\workspace\FVTR-Omega` 位于 `feature/spatial4r-research-modules`，尚未合并；高分辨率、SP 和其他研究模块仍关闭。
 - v4 完成 6 节点 × 8 NPU、200 步：48 rank complete、6 launcher exit 0、54 份发布状态 synced。best 为 step 200，旧小验证集合 depth_absrel=0.359892、delta1=0.471282；训练末段误差更低，存在泛化差距，但不能只凭这一点断言已过拟合。
-- 用户同意先扩大数据，再考虑分阶段解冻。新配置 `dl3dv_full_adapter.yaml` 保持双帧 256×448、SP=1、冻结 FastViTHD/Ω、只训练 adapter，预算 3000 步。
+- 用户同意先扩大数据，再考虑分阶段解冻。新配置 `dl3dv_full_adapter.yaml` 保持双帧 256×448、SP=1、冻结 FastViTHD/Ω、只训练 adapter，预算 3000 步。本次改为 3 节点 × 8 NPU（24 rank，全局 24 窗口/48 图像，每次更新），共 72,000 个训练窗口。节点数从平台读取并可改，不写死在数据和评估中；精确续训仍要求 world size 不变。
 - 从 v4 best 只导出 adapter safetensors，约 6.3 MB；原完整断点在 D 盘下载并核对 SHA256。新 run 重置 optimizer/scheduler/RNG/样本序列，step 0 先验证；后续 resume 仍必须完整匹配 v2 契约。
 - 新 manifest 包含 OBS 当前 processed 根目录的 6366 个场景、2,158,650 帧（5718 train / 648 val），排除 12 个不合格场景；原 pilot 的场景划分保持不变。2592 个固定验证窗口全部实读和归一化通过，没有替换；前 48 个训练样本也通过。跨 world size 保持同一集合，并按总和/总数归约。数据细节见 `doc/DATA.md`。
 - 原版 Ω 独立评估入口使用相同 checkpoint 的原始 DINO 前端，和 hybrid 共享窗口、几何与损失。真实 CPU FP32 输出已与上游前向完全一致；每图原版 448 patch tokens、hybrid 28，不能把 token 压缩倍数直接当推理加速倍数。
 - 保留双读、双写、完整状态和指标历史；同一步 latest/best/final 复用一份完整 checkpoint。模型依赖 `dependencies/v1` 不变；新实验只拉取独立的 manifest/adapter 小包。
-- 新实验输入包位于 `D:\workspace\FVTR-Omega-assets\experiments\dl3dv_full_adapter_v5`，目标 OBS 为 `.../y50046448/fvtr_omega/dependencies/experiments/dl3dv_full_adapter_v5/`。本机对新前缀的写入返回 403；需要有写权限的环境上传。未提交 v5 集群任务。
-- 本次 30 项本地测试通过，包含 CPU/Gloo 固定评估、新阶段初始化、完整恢复和输入校验；Python compile、shell 语法和 diff 检查通过。真实输入包的备用读取与禁止 SDK 初始化的缓存复用也通过。新增路径的 NPU/BF16/HCCL 验证待集群完成。当前详细配方、两个启动入口和结果位置见 `doc/EXPERIMENT_V5.md`。
+- 用户明确要求免本地上传：`train_full_adapter.sh` 首次自动由集群 node 0 生成输入，固定逻辑目录指纹和 v4 SHA；双写个人 `.../fvtr_omega/dependencies/experiments/dl3dv_full_adapter_v5/` 与当前任务 `$OUTPUT_URL/fvtr_omega/inputs/dl3dv_full_adapter_v5/`，回读验证后发布 ready。其他节点等待并读取同一快照；也有只准备不训练的 `prepare_full_adapter_inputs.sh`。独立 Ω 对照复用已准备的输入。未实际连接集群执行或提交 v5 作业。
+- 38 项本地测试通过，覆盖 CPU/Gloo 固定评估、新阶段初始化、完整恢复、单写者集群准备、失败恢复、双读双写故障、各 rank 契约一致性及可变节点配置；真实输入包还通过本地后端双份发布和三份节点缓存读取。Python compile、shell 语法、拓扑环境检查和 diff 检查通过。新增路径的 NPU/BF16/HCCL/MoXing 验证待集群完成。当前详细配方、准备/训练/对照入口和结果位置见 `doc/EXPERIMENT_V5.md`。
 
 下面保留较早阶段的实验与修复记录；其中“待集群验证”的历史描述以本节最新状态为准。
 

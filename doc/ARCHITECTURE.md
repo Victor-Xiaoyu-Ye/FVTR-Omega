@@ -37,6 +37,8 @@ LayerNorm → Linear(1536,1024) → LayerNorm 适配到 Ω。保留完整 24 组
 
 验证完成后再保存模型与指标历史，同 step 的 latest/best/final 共用一个完整 checkpoint，避免重复序列化和上传。独立实验输入包只含新 manifest、验证窗口与 adapter，模型依赖 v1 不变；bundle 本身和每个文件都做 SHA256 校验。
 
+集群输入准备与训练分离：配方固定逻辑 scene/frame/split 目录和 v4 源 checkpoint，单作业仅 node 0 构建；哈希命名快照双写完成后发布 ready。各节点按 ready 校验读取，准备中间步骤可凭输出 SHA 复用，失败不能发布半成品。该机制不提供跨独立准备作业的分布式写锁，首次同前缀仅允许一个准备/训练作业。训练启动前所有 rank 核对契约一致性；节点数可变的新实验与固定 world size 的精确续训明确区分。
+
 ## 几何输入输出
 
 - 数据 camera pose：OpenCV camera-to-world，4×4。

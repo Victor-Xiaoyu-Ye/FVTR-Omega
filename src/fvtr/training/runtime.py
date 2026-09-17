@@ -47,6 +47,13 @@ class Runtime:
         dist.all_gather_object(result, value)
         return result
 
+    def require_consensus(self, value, label):
+        values = self.all_objects(value)
+        if any(other != values[0] for other in values[1:]):
+            raise ValueError(
+                f"{label} differs across ranks; check code, input snapshots and configuration on every node"
+            )
+
     def reduce(self, value, average=True, maximum=False):
         # Ascend 910B has no general FP64 tensor path.
         tensor = torch.as_tensor(value, dtype=torch.float32, device=self.device).clone()

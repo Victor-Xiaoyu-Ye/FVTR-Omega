@@ -72,15 +72,20 @@ def main():
     status = "failed"
     pub.start()
     try:
+        protocol = dict(
+            manifest_sha256=dataset.fingerprint,
+            window_sha256=dataset.window_fingerprint,
+            omega_sha256=sha256(cfg["model"]["omega_checkpoint"]),
+            train=cfg["train"],
+        )
+        rt.require_consensus(protocol, "Evaluation protocol")
         atomic_json(
             local / "run.json",
             dict(
                 config=cfg,
                 rank=rt.rank,
                 world=rt.world,
-                manifest_sha256=dataset.fingerprint,
-                window_sha256=dataset.window_fingerprint,
-                omega_sha256=sha256(cfg["model"]["omega_checkpoint"]),
+                **protocol,
             ),
         )
         model = build_model(cfg["model"]).to(rt.device)
