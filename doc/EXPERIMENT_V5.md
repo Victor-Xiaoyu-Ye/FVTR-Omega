@@ -45,6 +45,10 @@ adapter SHA256: 57d7f05fcd0aedf9d3cb26012a05bc3238332c3ddca776d9d4e8652515620c9e
 
 导出只取 `adapter.*`，严格核对层形状、冻结设置和原始两份预训练权重 SHA256。首次准备由集群 node 0 下载一次 v4 的约 3.87 GB 完整断点，导出约 6.3 MB safetensors 和来源 metadata；其他节点和后续作业只读取导出的 adapter。旧 NPU 序列化的 CPU 导出仅用于可信、固定 SHA256 的本项目 checkpoint，不是训练恢复路径。上面的 adapter SHA 是本机导出记录；集群导出的文件由新 bundle 固定，来源 checkpoint 不变。
 
+`torch_npu` 的 `torch.load(..., mmap=True)` 包装要求文件名为字符串；导出与 Ω 权重加载入口均先将文件路径转为 `str`，保留 mmap、CPU 映射及原有校验。若旧代码在 adapter 导出报 `f must be a string filename`，这是准备阶段失败，尚未进入 v5 训练；所有节点更新同一 main 后仍用 `RESUME=0` 重试原命令。末尾的 `Preparation memory released` 是异常清理，不是故障起点。
+
+重试时保留各节点 `.building/`：已下载的 checkpoint 在 SHA256 匹配时直接复用，逐场景审计也有缓存。多节点流程尚不支持从“仅剩 adapter 导出”的阶段直接续接，会重新协调分片审计与实读验证窗口；完整双份快照发布成功后才能整体跳过准备。若平台重建节点并清空 `/cache`，本地缓存无法保留。
+
 `RESUME=0` + 新 RUN_NAME：adapter 初始化后重新创建 optimizer/scheduler，重新设置 RNG 和样本编号，先验证 step 0。新训练契约 `fvtr-training-v2` 包含完整 manifest、固定窗口指纹及 adapter 来源。v4 的 optimizer、步数和 RNG 不进入 v5。
 
 `RESUME=1` + 原 v5 RUN_NAME：从双目标恢复完整 v5 状态，保留 optimizer、scheduler、RNG、样本位置和历史；跳过 step 0 重评。不得同时修改数据清单、world size、训练计划或模型冻结设置。数据变化必须另起实验，不可伪装成精确续训。

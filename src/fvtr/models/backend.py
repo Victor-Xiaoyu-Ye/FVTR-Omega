@@ -48,7 +48,9 @@ class GeometryBackend(nn.Module):
         self.aggregator = TokenAggregator(use_checkpoint)
         self.camera_head = CameraHead(dim_in=2048)
         self.dense_head = DenseHead(dim_in=2048, patch_size=16)
-        state = torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True)
+        state = torch.load(
+            str(checkpoint), map_location="cpu", weights_only=True, mmap=True
+        )
         if "model" in state:
             state = state["model"]
         if "state_dict" in state:

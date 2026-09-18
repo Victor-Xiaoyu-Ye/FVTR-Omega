@@ -34,6 +34,11 @@ def load_trusted_cpu(path):
     module = types.ModuleType("fvtr_cpu_checkpoint_pickle")
     module.Unpickler = CpuUnpickler
     module.load = pickle.load
+    # torch_npu's mmap loader requires str even where upstream accepts PathLike.
     return torch.load(
-        path, map_location="cpu", weights_only=False, mmap=True, pickle_module=module
+        str(path),
+        map_location="cpu",
+        weights_only=False,
+        mmap=True,
+        pickle_module=module,
     )

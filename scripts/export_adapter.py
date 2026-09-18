@@ -52,7 +52,7 @@ def main():
 
         state = load_trusted_cpu(path)
     else:
-        state = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
+        state = torch.load(str(path), map_location="cpu", weights_only=False, mmap=True)
     contract = state["contract"]
     if (
         state["contract_sha256"] != pointer["contract_sha256"]

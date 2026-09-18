@@ -16,7 +16,10 @@ class OmegaReference(nn.Module):
         self.camera_head = CameraHead(dim_in=2048)
         self.dense_head = DenseHead(dim_in=2048, patch_size=16)
         state = torch.load(
-            config["omega_checkpoint"], map_location="cpu", weights_only=True, mmap=True
+            str(config["omega_checkpoint"]),
+            map_location="cpu",
+            weights_only=True,
+            mmap=True,
         )
         state = state.get("model", state)
         state = state.get("state_dict", state)

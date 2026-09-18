@@ -1,6 +1,9 @@
 # Project context
 
-## Current handoff, 2026-09-17
+## Current handoff, 2026-09-18
+
+- v5 已在集群完成多节点场景审计和窗口汇总，随后在 adapter 导出阶段因 `torch_npu` 的 mmap 加载拒绝 `Path` 文件名而失败；此时尚未启动训练，末尾显存释放是失败清理。现将全部四处 mmap 加载入口的文件路径显式转为字符串，保留 mmap、CPU 映射与固定 SHA 校验。两条 adapter 导出分支增加模拟严格字符串限制的回归测试，确认缓存复用和导出张量一致；真实 v4 完整 checkpoint 在 CPU 上重新导出，6 个张量共 1,579,008 参数与既有 adapter 完全相同，文件 SHA 仍为 `57d7f05fcd0aedf9d3cb26012a05bc3238332c3ddca776d9d4e8652515620c9e`。实际 torch_npu/910B 复测仍需集群执行。所有节点更新后保持原命令和 `RESUME=0`；保留 `.building/` 可复用下载和场景缓存，但当前多节点流程仍会重新协调审计与窗口实读验证，不能宣称直接从 adapter 阶段续接。
+- 本次检查：新增两条导出测试独立通过，真实 checkpoint 的 CPU 导出和逐张量比对通过，lint/compile/6 个 shell 文件语法/diff 检查通过。50 项全量测试已执行并复查，功能断言未报错，但在线数据测试与一次导出测试在 Windows 临时目录清理时出现 `WinError 32`，所以本次全套测试不记为通过；没有改动数据逻辑来绕过该清理错误。
 
 - v5 集群首次准备诊断：`96e0e8a` 的 OBS 日志只完成 720/6378 个有效场景，另 5 个异常含 3 次运行时/事务故障；没有 MANIFEST/ready/训练指标/exit.json，发布状态停在 17:29–17:30。用户确认空节点两小时后被平台停止，并明确选择保留同一作业、所有节点分片准备及所有卡保留显存。现在场景/固定窗口按 NNODES 分片，经共享 OBS 和 SHA256 汇总；node 0 验证覆盖后双写输入，release 后各节点进入训练。所有节点每卡默认 256 MiB 显存由独立进程保留，训练前退出并等待释放，异常退出清理。另修复 MoXing 逐文件 metadata 查询，准备阶段保护共享 MoXing 状态，审计运行时错误及时失败并打印 traceback。SDK 异常根因、平台空闲判定和 NPU/MoXing 实测仍待集群确认。
 - 所有 main 训练现在默认记录 `DI_throughput`：每次优化器更新的原始 encoder patch tokens/s/device，梯度累积全计入、跨 rank 平均计数、同步后最慢 rank 耗时；不乘卡数、不额外缩放。stdout 使用参考仓库的 `DI_throughput: ... tokens/s/npu` 格式，JSONL、TensorBoard 精确 tag 与 dashboard 均输出。保留全局图像吞吐，定义见 `doc/CLUSTER.md`；未来 SP 必须按独占 token 计数。仅增加遥测，不改变恢复契约、模型或优化器。
