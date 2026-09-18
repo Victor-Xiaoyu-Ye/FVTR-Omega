@@ -8,12 +8,14 @@ import math
 from pathlib import Path
 import signal
 import time
+import uuid
 
 import torch
 from torch.utils.data import DataLoader
 from torch.nn.parallel import DistributedDataParallel
 
 from fvtr.data.dl3dv import DL3DVOnline
+from fvtr.data.sampling import geometry_sampling_policy
 from fvtr.io.artifacts import (
     Publisher,
     atomic_json,
@@ -27,6 +29,7 @@ from fvtr.models import build_model
 from .runtime import Runtime
 from .observability import append_metrics, dashboard, training_throughput
 from .evaluation import evaluate as evaluate_model
+from .sampling_log import record_geometry_sampling
 from fvtr.models.initialization import adapter_metadata, initialize_adapter
 
 
@@ -102,6 +105,12 @@ def train(config, stop_after=0):
         if initialization:
             meta, _ = adapter_metadata(initialization, cfg["model"], contract)
             contract["initialization"] = meta
+    geometry_sampling = geometry_sampling_policy(cfg["data"].get("invalid_geometry"))
+    resample_geometry = geometry_sampling["policy"] != "error"
+    if resample_geometry:
+        contract["schema"] = "fvtr-training-v3"
+        contract["training_geometry_sampling"] = geometry_sampling
+        contract["min_valid_fraction"] = cfg["data"].get("min_valid_fraction", 0.01)
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     try:
         rt.require_consensus(digest, "Training contract")
@@ -158,6 +167,7 @@ def train(config, stop_after=0):
     pub.start()
     tb = None
     status = "failed"
+    sampling_session = uuid.uuid4().hex
     step = 0
     best = float("inf")
     want_stop = False
@@ -330,9 +340,22 @@ def train(config, stop_after=0):
             read_bytes = 0
             local_patch_tokens = 0
             local_images = 0
+            resampled_windows = rejected_windows = 0
             for micro in range(accum):
                 tick = time.perf_counter()
-                batch = move(next(batches), rt.device)
+                cpu_batch = next(batches)
+                if resample_geometry:
+                    resampled, rejected = record_geometry_sampling(
+                        pub,
+                        cpu_batch,
+                        session=sampling_session,
+                        rank=rt.rank,
+                        step=step + 1,
+                        micro=micro,
+                    )
+                    resampled_windows += resampled
+                    rejected_windows += rejected
+                batch = move(cpu_batch, rt.device)
                 data_seconds += time.perf_counter() - tick
                 read_bytes += int(batch["bytes_read"].sum())
                 sync = (
@@ -387,6 +410,14 @@ def train(config, stop_after=0):
                     seconds=seconds,
                 )
             )
+            if resample_geometry:
+                counts = rt.reduce(
+                    [resampled_windows, rejected_windows], average=False
+                ).tolist()
+                record.update(
+                    geometry_resampled_windows=int(counts[0]),
+                    geometry_rejected_windows=int(counts[1]),
+                )
             if rt.device.type != "cpu":
                 record["peak_memory_bytes"] = int(
                     rt.reduce(

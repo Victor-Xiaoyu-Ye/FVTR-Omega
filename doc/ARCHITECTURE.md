@@ -37,6 +37,8 @@ LayerNorm → Linear(1536,1024) → LayerNorm 适配到 Ω。保留完整 24 组
 
 验证完成后再保存模型与指标历史，同 step 的 latest/best/final 共用一个完整 checkpoint，避免重复序列化和上传。独立实验输入包只含新 manifest、验证窗口与 adapter，模型依赖 v1 不变；bundle 本身和每个文件都做 SHA256 校验。
 
+v6 显式启用 `invalid_geometry.policy=resample_same_scene`，恢复契约升级为 `fvtr-training-v3`，固定策略版本、最多尝试次数及有效比例阈值。首次候选与 v5 相同，仅 `InsufficientGeometryError` 可触发同场景的后续确定性候选；不换场景、不缩小 batch、不丢失 frame/reference 身份。验证始终使用原窗口，I/O、相机和解码等其他错误仍报错。默认配置保持旧版遇错退出行为。每个被消费样本的拒绝候选写入所属 rank 的审计日志，次数进入全局训练指标，失败候选的读取字节计入数据吞吐。改变此策略必须使用新 run，不能通过旧断点的精确续训检查。
+
 集群输入准备发生在同一作业的训练前：配方固定逻辑 scene/frame/split 目录和 v4 源 checkpoint；各节点按 index % NNODES 分片审计场景与验证窗口，node 0 核对无重复无遗漏后导出 adapter、双写最终快照，再发布作业 release。分片中间结果经 SHA256 校验，通过作业专属共享 OBS 交换；一处失败不能发布半成品。该机制不提供跨独立作业写锁，同前缀仅允许一个准备/训练作业。准备阶段按用户要求由独立进程保留每卡有限显存，训练前必须停止并等待释放；不得与模型加载同时占用。训练启动前所有 rank 核对契约一致性；可变节点的新实验与固定 world size 的精确续训明确区分。
 
 本地 `/cache` 暂存文件使用原子重命名；输出目的地即使是文件系统路径，也可能是禁止 rename 的对象存储挂载。输入 ready 标记在本地完整生成，所有载荷回读校验后通过 Storage.copy 写入目的地，再回读确认标记内容；不得假设 `$OUTPUT_URL` 支持 POSIX 原子重命名。写入或回读失败必须阻止节点进入训练，另一目标仍独立尝试；读取方继续校验 ready、bundle 和文件 SHA256。

@@ -12,6 +12,7 @@ import torch
 from torch.utils.data import Dataset
 
 from fvtr.io.storage import Storage, join
+from .sampling import InsufficientGeometryError, geometry_sampling_policy
 
 
 MODALITIES = {
@@ -131,6 +132,7 @@ class DL3DVOnline(Dataset):
         backend="auto",
         min_valid_fraction=0.01,
         window_manifest=None,
+        invalid_geometry=None,
     ):
         self.storage = Storage(backend)
         payload = self.storage.read_bytes(str(manifest), max_bytes=128 * 1024**2)
@@ -153,6 +155,12 @@ class DL3DVOnline(Dataset):
             max_stride,
         )
         self.min_valid_fraction = min_valid_fraction
+        self.geometry_sampling = geometry_sampling_policy(invalid_geometry)
+        # Validation always uses the original window and fails on invalid geometry.
+        self.resample_geometry = (
+            split == "train"
+            and self.geometry_sampling["policy"] == "resample_same_scene"
+        )
         self.windows = None
         self.window_fingerprint = None
         if window_manifest:
@@ -210,10 +218,52 @@ class DL3DVOnline(Dataset):
         limit = max(
             1, min(self.max_stride, (len(frames) - 1) // max(1, self.views - 1))
         )
-        stride = int(rng.integers(1, limit + 1))
-        start = int(rng.integers(len(frames) - (self.views - 1) * stride))
-        ids = [start + j * stride for j in range(self.views)]
-        return self._load_window(scene, ids, index)
+        rejected = []
+        attempts = (
+            self.geometry_sampling["max_attempts"] if self.resample_geometry else 1
+        )
+        for attempt in range(attempts):
+            # The first draw is identical to v5. Retry draws use the same index's
+            # private RNG, so workers, prefetch and restart cannot change selection.
+            stride = int(rng.integers(1, limit + 1))
+            start = int(rng.integers(len(frames) - (self.views - 1) * stride))
+            ids = [start + j * stride for j in range(self.views)]
+            try:
+                sample = self._load_window(scene, ids, index)
+            except InsufficientGeometryError as exc:
+                if not self.resample_geometry:
+                    raise
+                rejected.append(dict(attempt=attempt + 1, **exc.details))
+                continue
+            if self.resample_geometry:
+                sample["geometry_sampling"] = (
+                    json.dumps(
+                        dict(
+                            scene_id=scene["id"],
+                            sample_index=int(index),
+                            policy=self.geometry_sampling,
+                            rejected=rejected,
+                            selected_frame_ids=sample["frame_ids"],
+                            selected_frame_indices=ids,
+                            reference_index=0,
+                        )
+                    )
+                    if rejected
+                    else ""
+                )
+                sample["bytes_read"] += sum(row["bytes_read"] for row in rejected)
+            return sample
+        raise InsufficientGeometryError(
+            "Geometry resampling exhausted: "
+            + json.dumps(
+                dict(
+                    scene_id=scene["id"],
+                    sample_index=int(index),
+                    policy=self.geometry_sampling,
+                    rejected=rejected,
+                )
+            )
+        )
 
     def _load_window(self, scene, ids, index):
         frames = scene["frames"]
@@ -233,10 +283,18 @@ class DL3DVOnline(Dataset):
         ]
         if any(f["valid"].mean() < self.min_valid_fraction for f in loaded):
             valid_counts = [int(f["valid"].sum()) for f in loaded]
-            raise ValueError(
+            raise InsufficientGeometryError(
                 f"Insufficient valid geometry: scene={scene['id']}, "
                 f"frames={chosen}, sample_index={index}, "
-                f"valid_per_frame={valid_counts}, resolution={self.resolution}"
+                f"valid_per_frame={valid_counts}, resolution={self.resolution}",
+                details=dict(
+                    frame_ids=chosen,
+                    frame_indices=ids,
+                    valid_per_frame=valid_counts,
+                    resolution=list(self.resolution),
+                    min_valid_fraction=self.min_valid_fraction,
+                    bytes_read=sum(f["bytes_read"] for f in loaded),
+                ),
             )
         return dict(
             images=torch.from_numpy(np.stack([f["rgb"] for f in loaded]))

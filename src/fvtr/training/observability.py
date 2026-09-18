@@ -103,6 +103,8 @@ def dashboard(output):
         "DI_throughput",
         "global_images_per_second",
         "data_seconds",
+        "geometry_resampled_windows",
+        "geometry_rejected_windows",
     ):
         values = [r for r in rows if key in r]
         if not values:
