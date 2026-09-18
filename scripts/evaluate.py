@@ -13,6 +13,10 @@ from fvtr.io.artifacts import Publisher, atomic_json, sha256
 from fvtr.io.storage import Storage
 from fvtr.models import build_model
 from fvtr.training.evaluation import evaluate
+from fvtr.training.evaluation_protocol import (
+    check_expected_protocol,
+    evaluation_protocol,
+)
 from fvtr.training.runtime import Runtime
 from fvtr.training.trainer import move
 
@@ -72,13 +76,14 @@ def main():
     status = "failed"
     pub.start()
     try:
-        protocol = dict(
-            manifest_sha256=dataset.fingerprint,
-            window_sha256=dataset.window_fingerprint,
-            omega_sha256=sha256(cfg["model"]["omega_checkpoint"]),
-            train=cfg["train"],
+        protocol = evaluation_protocol(
+            dataset, cfg, sha256(cfg["model"]["omega_checkpoint"])
         )
-        rt.require_consensus(protocol, "Evaluation protocol")
+        expected = cfg["evaluation"].get("expected_protocol", {})
+        rt.require_consensus(
+            dict(actual=protocol, expected=expected), "Evaluation protocol"
+        )
+        check_expected_protocol(protocol, expected)
         atomic_json(
             local / "run.json",
             dict(
@@ -88,6 +93,12 @@ def main():
                 **protocol,
             ),
         )
+        if rt.rank == 0:
+            print(
+                f"Evaluation protocol verified: {len(dataset)} fixed windows, "
+                f"{rt.world} ranks, model={cfg['model']['name']}",
+                flush=True,
+            )
         model = build_model(cfg["model"]).to(rt.device)
         result = evaluate(model, dataset, cfg, rt, pub, 0, move)
         if rt.rank == 0:
@@ -97,6 +108,7 @@ def main():
                     result,
                     model=cfg["model"]["name"],
                     window_sha256=dataset.window_fingerprint,
+                    evaluation_protocol=protocol,
                     protocol="raw shared-scene-scale pseudo-geometry metrics; no per-frame alignment",
                 ),
             )

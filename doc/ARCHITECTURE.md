@@ -29,6 +29,8 @@ LayerNorm → Linear(1536,1024) → LayerNorm 适配到 Ω。保留完整 24 组
 
 `omega_reference` 是独立的只评估模型：保留同份 checkpoint 的原始 DINO Aggregator、camera/dense heads，在相同输入下提供原版 Ω 对照。它走原生 stride-16 网格，不使用 hybrid 的 stride-64 适配；CPU FP32 与上游前向已核对一致。统一输出让两者共享几何损失和固定验证协议。
 
+独立评估支持 `evaluation.expected_protocol` 固定已完成实验的 manifest/window/Ω SHA256、窗口总数、分辨率、视图数、有效比例门槛、精度及损失配置。所有 rank 先核对实际/预期协议一致，再逐项检查预期值，失败不加载模型。`run.json` 和 `result.json` 记录完整协议；v6 对照固定当前已发布快照，旧评估入口可继续不指定额外预期值。名单重叠审计只生成报告，不改变场景划分或验证窗口。
+
 ## 完整数据阶段的状态契约
 
 数据清单和固定验证窗口分别计算 SHA256。v5 的窗口文件逐项记录 scene/frame ID、分辨率及源 manifest 指纹；仅允许引用 val 场景。验证按全局 rank 无重复分片，用总和/总数汇总，不能平均不等长 rank 的均值。评估前后保存恢复 RNG；每 rank 记录实际窗口指标。

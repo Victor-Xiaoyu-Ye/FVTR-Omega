@@ -2,6 +2,12 @@
 
 ## Current handoff, 2026-09-18
 
+- v6 已实际完成 3 节点 × 8 NPU、3000 步：24 rank complete、3 launcher exit 0、27 份发布回执 synced。7 次验证均覆盖同一 648 场景/2592 窗口，step 0 → 3000 的 AbsRel 0.304493 → 0.206217、δ1 0.549313 → 0.719203；best/latest/final 均为 step3000。这里 step0 是 v4 adapter 在扩大后验证集的起点，不是原版 Ω。仅训练 adapter；高分辨率和 SP 未启用。72,000 训练窗口中23个一次重试成功。6个训练AbsRel尖峰与极端深度动态范围/近零归一化深度窗口吻合，loss/梯度有限；未改掩码或剔除窗口，因果仍需逐样本预测确认。完整复盘在 D:/workspace/FVTR-Omega-assets/validation/cluster-v6-review/REVIEW.md。
+- 用户同意先做原版 Ω 同协议对照。新增 `evaluate_omega_reference_v6.sh` 和固定哈希配置，复用同一输入快照及已有 Ω416-Reproduction 权重，加载模型前校验与 v6 相同的数据/窗口/权重/指标协议；结果双写，节点数可改。13项本地测试通过，实际本地权重和输入契约匹配；本机没有集群提交入口，尚未提交或执行这轮 NPU 评估。启动及解释见 `doc/OMEGA_REFERENCE_V6.md`。
+- Ω论文和公开训练名单明确包含DL3DV。用上游 b2c61f6 的7928场景名单匹配本项目：train 4993/5718、val 572/648重叠。剩余725/76只是名单未匹配，不能当作已证明的未见场景；公共名单不是416-Reproduction逐样本曝光记录。当前任务属于DL3DV域内压缩回归，不能据此宣称zero-shot。审计脚本为 `scripts/audit_dl3dv_overlap.py`，详细JSON在本机复盘目录，数据划分未改。
+
+以下为之前阶段记录；其中“v6待复跑”等描述以以上完成状态为准。
+
 - v5 挂载发布修复后已完成 step 0 验证并正常训练8步；rank6取sample198时失败。CPU实读相同OBS窗口复现 frame_00374/00377 有效点 `[2521,550]`，后一帧0.48%低于1%门槛，原始过滤后即稀疏；首/中/尾抽查未覆盖该窗口。读取到的v5 latest/best仍为step0，没有保存这8步。数据处理与NPU mask计数不需要放宽。
 - 新增独立v6配置/入口，复用同一v5输入快照和v4 adapter，仅训练启用显式有界同场景重采样，最多16次（含首次）。首候选与v5相同；验证及I/O/其他数据错误仍严格失败；默认v5行为不变。恢复契约v3固定采样策略，不能用v5断点续训。新run为dl3dv_full_adapter_v6，入口 `scripts/cluster/train_full_adapter_v6.sh`，首次RESUME=0。每rank拒绝事件JSONL、全局重采样/拒绝次数、TensorBoard/dashboard均随结果双写，重试读取计入吞吐。新协议说明见 `doc/EXPERIMENT_V6.md`。
 - 本次59项完整测试通过，含0/2worker、真实trainer精确续训及策略变更拒绝、默认/验证严格路径、双写与采样指标。真实sample198第二次选中同scene的frame_00148/00155，有效点 `[27076,25631]`，CPU几何归一化通过；未提交新的集群作业，v6实际910B/HCCL训练待复跑。

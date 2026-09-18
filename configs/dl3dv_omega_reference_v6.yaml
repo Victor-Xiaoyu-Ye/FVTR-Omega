@@ -1,0 +1,41 @@
+model:
+  name: omega_reference
+  omega_checkpoint: ${FVTR_DEPS}/checkpoints/vggt_omega_1b_416_reproduce.pt
+
+data:
+  manifest: ${FVTR_EXPERIMENT}/manifests/dl3dv_full.json
+  views: 2
+  resolution: [256, 448]
+  seed: 3407
+  max_stride: 8
+  backend: auto
+  min_valid_fraction: 0.01
+
+evaluation:
+  windows: ${FVTR_EXPERIMENT}/manifests/dl3dv_eval_windows.json
+  # Matches the completed dl3dv_full_adapter_v6 run; fail before model loading.
+  expected_protocol:
+    manifest_sha256: c3d0bc3d0a3d0f15488fbc29b611c53fc47441f022cf08e7c0a7342b0136ec61
+    window_sha256: 97550c575778cfe7b51745a6cc6dc03380c6364748ee9f743818c01f097d62bc
+    omega_sha256: e900833330eb0e570e10543e6108d0dd704fa7c8dbc32738a645987875298896
+    eval_samples: 2592
+    resolution: [256, 448]
+    views: 2
+    min_valid_fraction: 0.01
+    metric_protocol: raw_shared_scene_scale_v1
+    train:
+      seed: 3407
+      bf16: true
+      loss_weights: {depth: 1.0, camera: 1.0, gradient: 0.1}
+
+train:
+  seed: 3407
+  bf16: true
+  loss_weights: {depth: 1.0, camera: 1.0, gradient: 0.1}
+
+runtime:
+  device: npu
+  output_dir: ${FVTR_RUN_DIR}
+  destinations: ["${FVTR_CURRENT_OUTPUT}", "${FVTR_MIRROR_OUTPUT}"]
+  require_dual_write: true
+  sync_seconds: 60
