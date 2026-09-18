@@ -69,6 +69,10 @@ OBS：obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448/fvtr_
 
 最终输入写到 `snapshots/<bundle_sha256>/`，每份载荷上传后回读校验，最后写 `ready.json`；两个目标独立尝试。node 0 只有确认两份都成功后才发布作业 `release`，其他节点再校验读取并进入训练。已有完整输入直接复用，节点数变化不会改变既有数据/验证集合。训练/参考评估还在所有 rank 间核对契约；代码版本另在各节点 launcher 日志记录。
 
+`OUTPUT_URL` 可能是支持写入但禁止 rename 的挂载目录。ready 标记先在本地生成，再复制到输出目的地并回读核验，不在挂载内执行 `.partial → ready.json` 重命名。如果旧版在此处报 `Operation not permitted`，不能因此跳过第二份发布；更新代码后会复用已经成功的个人 OBS 快照，补齐当前作业的副本。
+
+2026-09-18 已从个人 OBS 实读验证集群发布的 bundle `3f9ba70906dbd7309630b5d836be1929923d553e35f49ae4857fe1e8204b7833`：四个输入文件 SHA256 与配方检查全部通过，6366 场景、2,158,650 帧、2592 固定窗口，验证 metadata 记录 3 节点全部解码通过。此快照已包含导出的 adapter。此次重跑仍用 `RESUME=0` 和原 RUN_NAME；正常会跳过场景审计、窗口验证及 v4 完整断点下载/导出，只校验读取快照并完成双写，再进入训练。不要删除已发布的快照。
+
 准备中间结果保存在各节点本地同级 `.building/`；正确的逐场景审计缓存可复用。分片结果写个人 OBS 的 `runs/$RUN_NAME/launcher/input-preparation/$MASTER_ADDR`，每个节点有独立状态与结果，使用 SHA256 校验；不能用节点本地 `OUTPUT_URL` 挂载目录协调其他节点。等待有 `INPUT_WAIT_SECONDS`（默认 21600 秒）上限。首次同一输入前缀仅启动一个准备/训练作业；节点分片并行，最终快照仍只有 node 0 发布，不提供跨独立作业写锁。
 
 所有节点准备期间默认启动一个独立显存占用进程，覆盖该节点的 `NPROC_PER_NODE` 张卡，每张 `HOLD_NPU_MIB=256` MiB。显式 `HOLD_NPU_MEMORY=1` 开启，`=0` 关闭；默认已开启。分配失败则作业报错，未确认全部卡分配完成不会进入准备；准备结束先停止并等待该进程退出，释放后才启动 torchrun。launcher 退出、SIGINT/SIGTERM 会清理；父进程消失时占用进程也会退出。状态随日志双写在 `launcher/nodeN/memory-hold-*/status.json`。这是有限的显存保留，不循环制造计算；是否满足平台空闲判定须以平台实际规则为准。

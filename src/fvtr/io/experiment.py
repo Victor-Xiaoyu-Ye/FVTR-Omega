@@ -192,10 +192,10 @@ def publish_snapshot(local, roots, recipe, storage=None):
                 current = read_optional_json(storage, root, "ready.json")
                 if current is not None and current != ready:
                     raise ValueError("Another preparation published different inputs")
-                if root.startswith("obs://"):
-                    storage.copy(str(marker), join(root, "ready.json"))
-                else:
-                    atomic_json(join(root, "ready.json"), ready)
+                # OUTPUT_URL can be an object-store mount that rejects rename.
+                # Stage atomically on local scratch, then copy the closed marker
+                # just like any OBS object. Readback below gates job release.
+                storage.copy(str(marker), join(root, "ready.json"))
             if json.loads(storage.read_bytes(join(root, "ready.json"))) != ready:
                 raise ValueError("Published ready marker changed concurrently")
         except Exception as exc:
