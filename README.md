@@ -2,7 +2,7 @@
 
 DL3DV 上的低分辨率重建 baseline：官方 FastViTHD S4 → 可训练适配器 → 预训练 VGGT-Ω Transformer → 相机与深度。
 
-当前关闭 High-Res Memory 和 Scene Parallel，配置明确限定 `SP=1`。DDP 可以使用多卡，每个 rank 处理完整场景。v6 已完成 3 节点 × 8 NPU、3000 步的扩大数据 adapter 训练；固定验证 AbsRel 为 0.206217、δ1 为 71.92%。两个预训练模块仍冻结。下一步使用[原版 Ω 同协议对照](doc/OMEGA_REFERENCE_V6.md)，再决定联合微调配方。
+当前关闭 High-Res Memory 和 Scene Parallel，配置明确限定 `SP=1`。DDP 可以使用多卡，每个 rank 处理完整场景。v6 已完成 3 节点 × 8 NPU、3000 步的扩大数据 adapter 训练；固定验证 AbsRel 为 0.206217、δ1 为 71.92%。两个预训练模块仍冻结。[原版 Ω 同协议对照](doc/OMEGA_REFERENCE_V6.md) 已完成：AbsRel 0.203984，但旋转误差0.189°明显优于v6的2.547°。下一步优先检查位姿分项并安排有限解冻消融。
 
 v5 曾遇到未被首/中/尾抽查覆盖的低有效几何窗口。[v6 入口](doc/EXPERIMENT_V6.md) 复用同一输入快照与固定验证集，在训练中显式启用有上限、可追溯的同场景重采样；本次72,000窗口仅23个触发重试。Ω公开训练名单与当前572/648验证场景重叠，因此这是域内压缩回归验证，不能当作zero-shot泛化结果。
 

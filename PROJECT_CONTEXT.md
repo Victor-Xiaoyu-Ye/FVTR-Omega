@@ -1,5 +1,12 @@
 # Project context
 
+## Current handoff, 2026-09-20
+
+- 原版 Ω 对照 `dl3dv_omega_reference_v6` 已完成真实 3×8 910B/BF16 评估：24 rank complete、3 launcher exit0、27发布回执synced，三个节点代码均为c97b192。实际协议、窗口身份、mask覆盖率均与v6一致，2592窗口无重复/遗漏。
+- Ω vs v6 step3000：AbsRel 0.203984 vs 0.206217（v6高1.095%），δ1 60.82% vs 71.92%；旋转0.189074° vs 2.546807°，归一化平移L1 0.006606 vs 0.020474。Ω在2588/2592窗口旋转更准，位姿差距不是少数异常值造成。不能以更低总loss或更高平均δ1宣称整体重建超过Ω。
+- 官方名单匹配572场景：Ω/v6 AbsRel=0.190554/0.183070；未匹配76场景：0.305063/0.380432（v6高24.71%）。未匹配不等于确认未见，难度/标注质量未控制。24个已保存预览（6场景）重新读取GT后，Ω/v6相对旋转0.1997°/4.5141°，FoV L1 0.082788/0.021669；该子集表明更低camera_loss由FoV改善掩盖位姿退化，不能只归因于首帧漂移。全量相对位姿/FoV分项尚未记录。
+- Ω评估129.53秒含I/O、首次编译、指标/预览，不能与v6热身后的评估时长相除当推理加速。下一步建议先补位姿分项/相对位姿、再做低分辨率SP=1的有限解冻消融；本次没有改训练代码/数据或启动新实验。复盘与逐窗口/场景统计在 D:/workspace/FVTR-Omega-assets/validation/omega-reference-v6-review/REVIEW.md。
+
 ## Current handoff, 2026-09-18
 
 - v6 已实际完成 3 节点 × 8 NPU、3000 步：24 rank complete、3 launcher exit 0、27 份发布回执 synced。7 次验证均覆盖同一 648 场景/2592 窗口，step 0 → 3000 的 AbsRel 0.304493 → 0.206217、δ1 0.549313 → 0.719203；best/latest/final 均为 step3000。这里 step0 是 v4 adapter 在扩大后验证集的起点，不是原版 Ω。仅训练 adapter；高分辨率和 SP 未启用。72,000 训练窗口中23个一次重试成功。6个训练AbsRel尖峰与极端深度动态范围/近零归一化深度窗口吻合，loss/梯度有限；未改掩码或剔除窗口，因果仍需逐样本预测确认。完整复盘在 D:/workspace/FVTR-Omega-assets/validation/cluster-v6-review/REVIEW.md。
