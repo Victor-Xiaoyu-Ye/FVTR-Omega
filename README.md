@@ -2,7 +2,7 @@
 
 DL3DV 上的低分辨率重建 baseline：官方 FastViTHD S4 → 可训练适配器 → 预训练 VGGT-Ω Transformer → 相机与深度。
 
-当前关闭 High-Res Memory 和 Scene Parallel，配置明确限定 `SP=1`。DDP 可以使用多卡，每个 rank 处理完整场景。v6 已完成 3 节点 × 8 NPU、3000 步的扩大数据 adapter 训练；固定验证 AbsRel 为 0.206217、δ1 为 71.92%。两个预训练模块仍冻结。[原版 Ω 同协议对照](doc/OMEGA_REFERENCE_V6.md) 已完成：AbsRel 0.203984，但旋转误差0.189°明显优于v6的2.547°。下一步优先检查位姿分项并安排有限解冻消融。
+当前关闭 High-Res Memory 和 Scene Parallel，配置明确限定 `SP=1`。DDP 可以使用多卡，每个 rank 处理完整场景。v6 已完成 3 节点 × 8 NPU、3000 步的扩大数据 adapter 训练；固定验证 AbsRel 为 0.206217、δ1 为 71.92%。[原版 Ω 同协议对照](doc/OMEGA_REFERENCE_V6.md) 已完成：AbsRel 0.203984，但旋转误差0.189°明显优于v6的2.547°。[v7 有限解冻](doc/EXPERIMENT_V7.md) 已准备：从 v6 best 初始化，解冻 Ω 最后4对 blocks 与 Camera Head 尾部，FastViTHD/Dense Head 继续冻结；增加位姿分项、分组 LR/梯度和深度门槛下的位姿模型选择。
 
 v5 曾遇到未被首/中/尾抽查覆盖的低有效几何窗口。[v6 入口](doc/EXPERIMENT_V6.md) 复用同一输入快照与固定验证集，在训练中显式启用有上限、可追溯的同场景重采样；本次72,000窗口仅23个触发重试。Ω公开训练名单与当前572/648验证场景重叠，因此这是域内压缩回归验证，不能当作zero-shot泛化结果。
 
@@ -17,6 +17,8 @@ OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1
 图像和数组按 batch 从 OBS 读取到内存；manifest 与预训练权重放集群本地。不会在启动时复制整套数据，也不会把失败样本悄悄替换成其他场景。
 
 ## 在集群启动
+
+当前下一步使用 [v7 入口与30步检查命令](doc/EXPERIMENT_V7.md#集群命令)：`scripts/cluster/train_partial_omega_v7.sh`。沿用两份已有模型依赖，在集群导出 v6 adapter，并复用固定数据/验证窗口，无需本地上传或重扫数据。以下保留 v5/pilot 的准备说明，已有依赖无需重建。
 
 v5 本次使用 3 节点 × 8 NPU，节点数可随平台分配更改。直接运行 `scripts/cluster/train_full_adapter.sh`：三个节点分片审计场景和验证窗口，node 0 校验汇总、导出 adapter 并双写输入，然后一起进入训练。按用户要求，准备阶段所有节点的每张卡默认保留 256 MiB 显存缓冲区，训练前退出占用进程并确认释放。所有处理都在集群完成，无需本地上传输入压缩包。完整命令和 Ω 对照见 [v5 实验](doc/EXPERIMENT_V5.md)；以下旧 pilot 的模型依赖 v1 已有副本可直接复用。
 

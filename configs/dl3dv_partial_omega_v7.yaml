@@ -1,0 +1,90 @@
+model:
+  name: fastvithd_omega
+  encoder_checkpoint: ${FVTR_DEPS}/checkpoints/fastvithd_apple.safetensors
+  omega_checkpoint: ${FVTR_DEPS}/checkpoints/vggt_omega_1b_416_reproduce.pt
+  scene_parallel_size: 1
+  high_res_memory: false
+  activation_checkpointing: true
+  freeze_encoder: true
+  freeze_backend: false
+  partial_unfreeze:
+    aggregator_last_pairs: 4
+    camera_last_blocks: 1
+initialization:
+  adapter_metadata: ${FVTR_EXPERIMENT}/initialization/adapter.json
+  expected_source_sha256: 0bf3d347651f379a20af244828d5ace5999e59b11ff18415061403a10ab2f5ca
+  continue_sample_stream: true
+data:
+  manifest: ${FVTR_EXPERIMENT}/manifests/dl3dv_full.json
+  views: 2
+  resolution:
+  - 256
+  - 448
+  seed: 3407
+  max_stride: 8
+  backend: auto
+  min_valid_fraction: 0.01
+  invalid_geometry:
+    policy: resample_same_scene
+    max_attempts: 16
+evaluation:
+  windows: ${FVTR_EXPERIMENT}/manifests/dl3dv_eval_windows.json
+  at_start: true
+  pose_selection:
+    metric: camera_relative_rotation_deg
+    max_depth_absrel: 0.2165
+  scene_groups:
+    path: ${FVTR_PROJECT}/configs/dl3dv_v6_eval_groups.json
+    sha256: babf9f54bb0418b0c08329c6ca1970ed05fa4dbf66eb42c8dbccc590c0e17e87
+train:
+  seed: 3407
+  steps: 2000
+  warmup_steps: 100
+  learning_rate: 2.0e-05
+  weight_decay: 0.01
+  accumulation_steps: 1
+  scenes_per_rank: 1
+  workers: 2
+  bf16: true
+  gradient_clip: 1.0
+  save_every: 250
+  eval_every: 250
+  loss_weights:
+    depth: 1.0
+    camera: 1.0
+    gradient: 0.1
+  sample_offset: 72000
+  pose_metrics: true
+  parameter_groups:
+  - name: adapter
+    prefixes:
+    - adapter.
+    learning_rate: 2.0e-05
+    expected_parameters: 1579008
+  - name: aggregator
+    prefixes:
+    - backend.aggregator.frame_blocks.
+    - backend.aggregator.inter_frame_blocks.
+    learning_rate: 5.0e-06
+    expected_parameters: 100788224
+  - name: camera_trunk
+    prefixes:
+    - backend.camera_head.trunk.
+    learning_rate: 5.0e-06
+    expected_parameters: 50362368
+  - name: camera_output
+    prefixes:
+    - backend.camera_head.camera_branch.
+    - backend.camera_head.token_norm.
+    - backend.camera_head.trunk_norm.
+    learning_rate: 1.0e-05
+    expected_parameters: 2115593
+runtime:
+  device: npu
+  output_dir: ${FVTR_RUN_DIR}
+  destinations:
+  - ${FVTR_CURRENT_OUTPUT}
+  - ${FVTR_MIRROR_OUTPUT}
+  require_dual_write: true
+  sync_seconds: 60
+  resume: false

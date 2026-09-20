@@ -7,7 +7,7 @@ from .models import vendor  # noqa: F401 - registers pinned Omega import path
 from vggt_omega.utils.pose_enc import extri_intri_to_pose_encoding
 
 
-def reconstruction_loss(prediction, batch, weights=None):
+def reconstruction_loss(prediction, batch, weights=None, *, pose_metrics=False):
     weights = weights or {"depth": 1.0, "camera": 1.0, "gradient": 0.1}
     target = normalize_targets(batch)
     valid = target["valid"]
@@ -57,4 +57,8 @@ def reconstruction_loss(prediction, batch, weights=None):
                 2 * torch.acos((qp * qt).sum(-1).abs().clamp(0, 1)) * 180 / torch.pi
             ).mean(),
         )
+    if pose_metrics:
+        from .pose_metrics import pose_diagnostics
+
+        metrics.update(pose_diagnostics(pp, gt_pose))
     return loss, metrics, target

@@ -59,8 +59,10 @@ def main():
         or state["step"] != pointer["step"]
     ):
         raise ValueError("Checkpoint/pointer identity mismatch")
-    if not contract["model"].get("freeze_encoder") or not contract["model"].get(
-        "freeze_backend"
+    if (
+        not contract["model"].get("freeze_encoder")
+        or not contract["model"].get("freeze_backend")
+        or contract["model"].get("partial_unfreeze") is not None
     ):
         raise ValueError(
             "Adapter-only export requires both pretrained modules to have stayed frozen"
@@ -80,6 +82,18 @@ def main():
     if weights.exists() or (out / "adapter.json").exists():
         raise FileExistsError("Use a new adapter export directory")
     save_file(tensors, str(weights))
+    consumed = None
+    if (
+        "consumed_microbatches" in state
+        and "world_size" in contract
+        and "train" in contract
+    ):
+        consumed = (
+            contract["train"].get("sample_offset", 0)
+            + state["consumed_microbatches"]
+            * contract["world_size"]
+            * contract["train"]["scenes_per_rank"]
+        )
     atomic_json(
         out / "adapter.json",
         dict(
@@ -90,8 +104,9 @@ def main():
             omega_sha256=contract["omega_sha256"],
             source_run=a.run_root,
             source_pointer=pointer,
+            source_consumed_samples=consumed,
             parameters=sum(t.numel() for t in tensors.values()),
-            semantics="model initialization only; optimizer, scheduler, sampler and RNG start fresh",
+            semantics="model initialization only; optimizer/scheduler/RNG are not restored; sample offset is explicitly configured by the new run",
         ),
     )
     print("Exported adapter:", weights, flush=True)

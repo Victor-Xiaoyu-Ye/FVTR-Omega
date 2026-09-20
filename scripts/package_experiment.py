@@ -23,6 +23,7 @@ FILES = (
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--local", required=True)
+    p.add_argument("--name", default="dl3dv_full_adapter_v5")
     p.add_argument(
         "--destination",
         help="When provided, upload listed artifacts then bundle.json, with full readback hashes",
@@ -33,7 +34,7 @@ def main():
     if not a.destination:
         bundle = dict(
             schema="fvtr-experiment-v1",
-            name="dl3dv_full_adapter_v5",
+            name=a.name,
             files=[
                 dict(
                     path=name,

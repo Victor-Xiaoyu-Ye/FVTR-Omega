@@ -1,0 +1,31 @@
+{
+  "schema": "fvtr-input-recipe-v1",
+  "name": "dl3dv_partial_omega_v7",
+  "builder_version": 1,
+  "rgb_cam_root": "obs://yw-ads-training-gy1/data/external/x00445638/data/train_spatial/open_datasets/DL3DV_v1/DL3DV-ALL-480P-NEW/processed_dl3dv_ours",
+  "depth_root": "obs://yw-ads-training-gy1/data/external/x00445638/data/train_spatial/open_datasets/DL3DV_v1/processed_dl3dv_ours",
+  "pilot_sha256": "84ffc6ec35df09aa8a6563e899c010f654d04a7f8da63bcf9e551177680ec076",
+  "catalog_sha256": "4740d2cdd6d9c8a8b4553875ff184b22825ffde263dd993541be02f996a4a668",
+  "source_run": "obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448/fvtr_omega/runs/dl3dv_full_adapter_v6",
+  "source_checkpoint_sha256": "0bf3d347651f379a20af244828d5ace5999e59b11ff18415061403a10ab2f5ca",
+  "source_step": 3000,
+  "encoder_sha256": "a4489ff49614645db442b42532110594beae7a944d72d34e0f766f60e41c3b09",
+  "omega_sha256": "e900833330eb0e570e10543e6108d0dd704fa7c8dbc32738a645987875298896",
+  "resolution": [
+    256,
+    448
+  ],
+  "views": 2,
+  "seed": 3407,
+  "max_stride": 8,
+  "windows_per_scene": 4,
+  "samples_per_scene": 3,
+  "source_consumed_samples": 72000,
+  "reuse_snapshot": {
+    "roots": [
+      "obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448/fvtr_omega/dependencies/experiments/dl3dv_full_adapter_v5/snapshots/3f9ba70906dbd7309630b5d836be1929923d553e35f49ae4857fe1e8204b7833"
+    ],
+    "manifest_sha256": "c3d0bc3d0a3d0f15488fbc29b611c53fc47441f022cf08e7c0a7342b0136ec61",
+    "window_sha256": "97550c575778cfe7b51745a6cc6dc03380c6364748ee9f743818c01f097d62bc"
+  }
+}

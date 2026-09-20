@@ -24,17 +24,23 @@ from fvtr.io.artifacts import (
     sha256,
 )
 from fvtr.io.storage import Storage
+from fvtr.io.selection import restore_selections
 from fvtr.losses import reconstruction_loss
 from fvtr.models import build_model
 from .runtime import Runtime
 from .observability import append_metrics, dashboard, training_throughput
 from .evaluation import evaluate as evaluate_model
 from .sampling_log import record_geometry_sampling
+from .optimizer import build_optimizer, group_statistics
+from .evaluation_groups import load_groups
 from fvtr.models.initialization import adapter_metadata, initialize_adapter
 
 
 class IndexedBatches:
-    def __init__(self, start, total, batch, rank, world):
+    def __init__(self, start, total, batch, rank, world, sample_offset=0):
+        if type(sample_offset) is not int or sample_offset < 0:
+            raise ValueError("sample_offset must be a nonnegative integer")
+        self.sample_offset = sample_offset
         self.start, self.total, self.batch, self.rank, self.world = (
             start,
             total,
@@ -45,7 +51,7 @@ class IndexedBatches:
 
     def __iter__(self):
         for micro in range(self.start, self.total):
-            base = (micro * self.world + self.rank) * self.batch
+            base = self.sample_offset + (micro * self.world + self.rank) * self.batch
             yield list(range(base, base + self.batch))
 
     def __len__(self):
@@ -111,6 +117,34 @@ def train(config, stop_after=0):
         contract["schema"] = "fvtr-training-v3"
         contract["training_geometry_sampling"] = geometry_sampling
         contract["min_valid_fraction"] = cfg["data"].get("min_valid_fraction", 0.01)
+    pose_metrics = cfg["train"].get("pose_metrics", False)
+    grouped = bool(cfg["train"].get("parameter_groups"))
+    selection = eval_config.get("pose_selection")
+    if grouped or pose_metrics or "sample_offset" in cfg["train"]:
+        contract["schema"] = "fvtr-training-v4"
+        contract.setdefault("evaluation", {}).update(
+            pose_metrics=pose_metrics,
+            pose_selection=selection,
+            pose_metrics_version=1 if pose_metrics else None,
+        )
+        _, group_hash = load_groups(eval_config, evalset)
+        contract["evaluation"]["scene_groups_sha256"] = group_hash
+        if selection and (
+            not pose_metrics or selection["metric"] != "camera_relative_rotation_deg"
+        ):
+            raise ValueError("Pose selection requires relative rotation diagnostics")
+        expected = cfg.get("initialization", {}).get("expected_source_sha256")
+        if expected and (
+            not initialization or meta["source_pointer"]["sha256"] != expected
+        ):
+            raise ValueError(
+                "Initialization checkpoint differs from the pinned stage source"
+            )
+        if initialization and cfg.get("initialization", {}).get(
+            "continue_sample_stream"
+        ):
+            if meta.get("source_consumed_samples") != cfg["train"]["sample_offset"]:
+                raise ValueError("Sample offset differs from source consumed samples")
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     try:
         rt.require_consensus(digest, "Training contract")
@@ -170,6 +204,8 @@ def train(config, stop_after=0):
     sampling_session = uuid.uuid4().hex
     step = 0
     best = float("inf")
+    best_pose = float("inf")
+    selection_checkpoints = dict(best_depth=None, best_pose=None)
     want_stop = False
 
     def stop(signum, frame):
@@ -198,11 +234,22 @@ def train(config, stop_after=0):
         params = [p for p in model.parameters() if p.requires_grad]
         if not params:
             raise ValueError("No trainable parameters")
-        optimizer = torch.optim.AdamW(
-            params,
-            lr=cfg["train"]["learning_rate"],
-            weight_decay=cfg["train"]["weight_decay"],
-        )
+        optimizer, trainability = build_optimizer(model, cfg["train"])
+        if trainability:
+            rt.require_consensus(trainability["sha256"], "Trainable parameter groups")
+            atomic_json(local_root / "trainability.json", trainability)
+            print(
+                json.dumps(
+                    {
+                        "trainable_parameters": trainability["trainable_parameters"],
+                        "optimizer_groups": [
+                            {k: v for k, v in g.items() if k != "tensors"}
+                            for g in trainability["groups"]
+                        ],
+                    }
+                ),
+                flush=True,
+            )
         total = cfg["train"]["steps"]
         warm = cfg["train"]["warmup_steps"]
         schedule = lambda s: (
@@ -217,11 +264,30 @@ def train(config, stop_after=0):
                 cfg["runtime"].get("resume_roots", roots),
                 digest,
             )
+            if (
+                trainability
+                and state.get("trainability_sha256") != trainability["sha256"]
+            ):
+                raise ValueError("Resume trainable tensor/group layout differs")
             model.load_state_dict(state["model"], strict=True)
             optimizer.load_state_dict(state["optimizer"])
             scheduler.load_state_dict(state["scheduler"])
             step = state["step"]
             best = state["best"]
+            best_pose = state.get("best_pose", float("inf"))
+            if selection and rt.rank == 0:
+                with pub.lock:
+                    selection_checkpoints = restore_selections(
+                        storage,
+                        output,
+                        cfg["runtime"].get("resume_roots", roots),
+                        state,
+                        json.loads(
+                            (local_root / "resume/pointer.json").read_text(
+                                encoding="utf-8"
+                            )
+                        ),
+                    )
             rt.restore_rng(state["rng_by_rank"][rt.rank])
             # Checkpoint-resident history prevents duplicated or future log rows on resume.
             if rt.rank == 0:
@@ -249,7 +315,12 @@ def train(config, stop_after=0):
         accum = cfg["train"]["accumulation_steps"]
         batch_size = cfg["train"]["scenes_per_rank"]
         sampler = IndexedBatches(
-            step * accum, total * accum, batch_size, rt.rank, rt.world
+            step * accum,
+            total * accum,
+            batch_size,
+            rt.rank,
+            rt.world,
+            sample_offset=cfg["train"].get("sample_offset", 0),
         )
         workers = cfg["train"]["workers"]
         loader = DataLoader(
@@ -263,7 +334,7 @@ def train(config, stop_after=0):
 
         last_saved_step = -1
 
-        def checkpoint(final=False, is_best=False):
+        def checkpoint(final=False, is_best=False, is_best_pose=False):
             nonlocal last_saved_step
             if step == last_saved_step:
                 if rt.rank == 0:
@@ -275,6 +346,10 @@ def train(config, stop_after=0):
                             atomic_json(output / "final.json", pointer)
                         if is_best:
                             atomic_json(output / "best.json", pointer)
+                        if selection and is_best:
+                            atomic_json(output / "best_depth.json", pointer)
+                        if is_best_pose:
+                            atomic_json(output / "best_pose.json", pointer)
                 rt.barrier()
                 return
             checkpoint_start = time.perf_counter()
@@ -300,7 +375,34 @@ def train(config, stop_after=0):
                         contract=contract,
                         metrics_history=history,
                     )
-                    save_checkpoint(pub, state, step, best=is_best, final=final)
+                    if contract["schema"] == "fvtr-training-v4":
+                        state.update(
+                            best_pose=best_pose,
+                            trainability_sha256=trainability["sha256"]
+                            if trainability
+                            else None,
+                            consumed_samples=sampler.sample_offset
+                            + step * accum * batch_size * rt.world,
+                        )
+                        if selection:
+                            state["selection_checkpoints"] = {
+                                alias: {"current_checkpoint": True}
+                                if improved
+                                else selection_checkpoints[alias]
+                                for alias, improved in (
+                                    ("best_depth", is_best),
+                                    ("best_pose", is_best_pose),
+                                )
+                            }
+                    pointer = save_checkpoint(
+                        pub, state, step, best=is_best, final=final
+                    )
+                    if selection and is_best:
+                        atomic_json(output / "best_depth.json", pointer)
+                        selection_checkpoints["best_depth"] = pointer
+                    if is_best_pose:
+                        atomic_json(output / "best_pose.json", pointer)
+                        selection_checkpoints["best_pose"] = pointer
             rt.barrier()
             last_saved_step = step
             if rt.rank == 0:
@@ -314,21 +416,28 @@ def train(config, stop_after=0):
                 )
 
         def validation():
-            nonlocal best
+            nonlocal best, best_pose
             result = evaluate_model(model, evalset, cfg, rt, pub, step, move)
             improved = result["depth_absrel"] < best
             if improved:
                 best = result["depth_absrel"]
+            pose_improved = bool(
+                selection
+                and result["depth_absrel"] <= selection["max_depth_absrel"]
+                and result[selection["metric"]] < best_pose
+            )
+            if pose_improved:
+                best_pose = result[selection["metric"]]
             if rt.rank == 0:
                 append_metrics(pub, dict(result, step=step, phase="val"))
                 for k, v in result.items():
                     tb.add_scalar("val/" + k, v, step)
                 print(json.dumps(dict(result, step=step, phase="val")), flush=True)
-            return improved
+            return improved, pose_improved
 
         if eval_config.get("at_start", False) and not resume:
-            improved = validation()
-            checkpoint(is_best=improved)
+            improved, pose_improved = validation()
+            checkpoint(is_best=improved, is_best_pose=pose_improved)
 
         while step < total:
             model.train()
@@ -374,10 +483,14 @@ def train(config, stop_after=0):
                     local_images += images
                     local_patch_tokens += images * prediction["patch_tokens_per_view"]
                     loss, metrics, target = reconstruction_loss(
-                        prediction, batch, cfg["train"]["loss_weights"]
+                        prediction,
+                        batch,
+                        cfg["train"]["loss_weights"],
+                        pose_metrics=pose_metrics,
                     )
                     (loss / accum).backward()
                     records.append(metrics)
+            group_record = group_statistics(optimizer) if grouped else {}
             norm = torch.nn.utils.clip_grad_norm_(
                 params, cfg["train"]["gradient_clip"], error_if_nonfinite=True
             )
@@ -402,6 +515,7 @@ def train(config, stop_after=0):
                 learning_rate=scheduler.get_last_lr()[0],
                 patch_tokens_per_view=prediction["patch_tokens_per_view"],
             )
+            record.update({k: float(rt.reduce(v)) for k, v in group_record.items()})
             record.update(
                 training_throughput(
                     rt,
@@ -444,9 +558,11 @@ def train(config, stop_after=0):
             )
             evaluate = step % cfg["train"]["eval_every"] == 0 or step == total
             save = step % cfg["train"]["save_every"] == 0 or evaluate or should_stop
-            improved = validation() if evaluate else False
+            improved, pose_improved = validation() if evaluate else (False, False)
             if save:
-                checkpoint(is_best=improved, final=step == total)
+                checkpoint(
+                    is_best=improved, is_best_pose=pose_improved, final=step == total
+                )
             if rt.rank == 0 and (save or step % 10 == 0):
                 with pub.lock:
                     dashboard(output)

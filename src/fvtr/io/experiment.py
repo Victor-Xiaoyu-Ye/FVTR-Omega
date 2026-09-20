@@ -82,6 +82,10 @@ def resolve_ready(storage, roots, recipe_hash):
 
 def validate_payload(local, recipe):
     local = Path(local)
+    if recipe.get("reuse_snapshot"):
+        for name, key in ((FILES[0], "manifest_sha256"), (FILES[1], "window_sha256")):
+            if sha256(local / name) != recipe["reuse_snapshot"][key]:
+                raise ValueError(f"Pinned data snapshot differs: {key}")
     manifest = json.loads((local / FILES[0]).read_text(encoding="utf-8"))
     rows = [
         {k: scene[k] for k in ("id", "split", "frames")}
@@ -100,6 +104,11 @@ def validate_payload(local, recipe):
     if not windows.get("verification", {}).get("all_windows_decoded"):
         raise ValueError("Validation windows were not fully checked")
     metadata = json.loads((local / FILES[3]).read_text(encoding="utf-8"))
+    if (
+        "source_consumed_samples" in recipe
+        and metadata.get("source_consumed_samples") != recipe["source_consumed_samples"]
+    ):
+        raise ValueError("Source sample stream offset differs")
     if (
         metadata["source_pointer"]["sha256"] != recipe["source_checkpoint_sha256"]
         or metadata["source_pointer"]["step"] != recipe["source_step"]

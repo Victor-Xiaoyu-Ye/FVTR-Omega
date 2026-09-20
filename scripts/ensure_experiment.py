@@ -1,4 +1,4 @@
-"""Prepare v5 shards on all nodes, publish once, then stage the verified snapshot."""
+"""Prepare or reuse pinned data, export the stage initializer, then publish twice."""
 
 import argparse
 import json
@@ -11,7 +11,7 @@ import uuid
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "src"))
-from fvtr.io.artifacts import atomic_json, sha256
+from fvtr.io.artifacts import atomic_json, sha256, stage_checked
 from fvtr.io.experiment import (
     cached_snapshot,
     fingerprint,
@@ -22,7 +22,7 @@ from fvtr.io.experiment import (
     validate_payload,
     wait_ready,
 )
-from fvtr.io.storage import Storage
+from fvtr.io.storage import Storage, join
 from fvtr.io.preparation import PreparationExchange, merge_audits, merge_verification
 
 
@@ -37,7 +37,7 @@ def build_inputs(local, deps, recipe, backend="auto", workers=16):
         )
     atomic_json(tag, recipe)
     pilot = deps / "manifests/dl3dv_pilot32.json"
-    if sha256(pilot) != recipe["pilot_sha256"]:
+    if not recipe.get("reuse_snapshot") and sha256(pilot) != recipe["pilot_sha256"]:
         raise ValueError("Pilot manifest changed")
 
     def run(script, *args):
@@ -61,6 +61,29 @@ def build_inputs(local, deps, recipe, backend="auto", workers=16):
     manifest = work / "manifests/dl3dv_full.json"
     windows = work / "manifests/dl3dv_eval_windows.json"
     report = work / "verification.json"
+    if recipe.get("reuse_snapshot"):
+        reuse = recipe["reuse_snapshot"]
+        storage = Storage(backend)
+        for path, digest in (
+            (manifest, reuse["manifest_sha256"]),
+            (windows, reuse["window_sha256"]),
+        ):
+            if not path.exists() or sha256(path) != digest:
+                stage_checked(
+                    storage,
+                    path,
+                    [
+                        join(root, path.relative_to(work).as_posix())
+                        for root in reuse["roots"]
+                    ],
+                    digest,
+                )
+        atomic_json(report, dict(status="reused_verified_snapshot", source=reuse))
+        for name, outputs in (("audit", [manifest]), ("windows", [windows, report])):
+            atomic_json(
+                work / "steps" / (name + ".json"),
+                {str(p.relative_to(work)): sha256(p) for p in outputs},
+            )
     step(
         "audit",
         [manifest],
@@ -166,7 +189,7 @@ def build_inputs(local, deps, recipe, backend="auto", workers=16):
         export,
     )
     validate_payload(work, recipe)
-    run("package_experiment.py", "--local", work)
+    run("package_experiment.py", "--local", work, "--name", recipe["name"])
     return work
 
 
@@ -221,6 +244,15 @@ def ensure_parallel_inputs(
         return ready
     if plan["mode"] != "build" or not build:
         raise ValueError("Preparation plan differs from launch mode")
+    if recipe.get("reuse_snapshot"):
+        if node_rank == 0:
+            build_inputs(local, deps, recipe, backend, workers)
+            ready = publish_snapshot(work, roots, recipe, storage)
+            exchange.publish("release", dict(ready=ready))
+        ready = exchange.wait("release")["payload"]["ready"]
+        stage_snapshot(local, roots, ready, recipe, backend)
+        print("Experiment inputs verified:", ready["bundle_sha256"], flush=True)
+        return ready
     pilot = deps / "manifests/dl3dv_pilot32.json"
     if sha256(pilot) != recipe["pilot_sha256"]:
         raise ValueError("Pilot manifest changed")

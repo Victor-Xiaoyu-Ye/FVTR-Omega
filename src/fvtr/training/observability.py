@@ -69,6 +69,8 @@ def preview(publisher, step, batch, prediction, target, max_views=2):
             valid=valid,
             extrinsics=prediction["extrinsics"][0].detach().cpu().numpy(),
             intrinsics=prediction["intrinsics"][0].detach().cpu().numpy(),
+            target_extrinsics=target["extrinsics"][0].detach().cpu().numpy(),
+            target_intrinsics=target["intrinsics"][0].detach().cpu().numpy(),
         )
         atomic_json(
             folder / "sample.json",
@@ -96,7 +98,7 @@ def dashboard(output):
         else []
     )
     charts = []
-    for key in (
+    keys = (
         "loss",
         "depth_absrel",
         "depth_delta1",
@@ -105,7 +107,26 @@ def dashboard(output):
         "data_seconds",
         "geometry_resampled_windows",
         "geometry_rejected_windows",
-    ):
+    )
+    keys += tuple(
+        sorted(
+            {
+                k
+                for row in rows
+                for k in row
+                if k.startswith(
+                    (
+                        "camera_",
+                        "gradient_norm_",
+                        "learning_rate_",
+                        "listed_",
+                        "not_listed_",
+                    )
+                )
+            }
+        )
+    )
+    for key in keys:
         values = [r for r in rows if key in r]
         if not values:
             continue

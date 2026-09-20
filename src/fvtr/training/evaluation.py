@@ -6,6 +6,8 @@ import torch
 from fvtr.io.artifacts import atomic_json
 from fvtr.losses import reconstruction_loss
 from .observability import preview
+from .evaluation_groups import load_groups
+from fvtr.pose_metrics import METRICS as POSE_METRICS
 
 
 METRICS = (
@@ -33,7 +35,10 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
     started = time.perf_counter()
     rng = runtime.rng_state()
     was_training = model.training
-    sums = torch.zeros(len(METRICS) + 1, device=runtime.device)
+    pose_metrics = config["train"].get("pose_metrics", False)
+    metric_names = METRICS + (POSE_METRICS if pose_metrics else ())
+    groups, _ = load_groups(config.get("evaluation", {}), dataset)
+    sums = torch.zeros(len(groups) + 1, len(metric_names) + 1, device=runtime.device)
     rows = []
     try:
         model.eval()
@@ -54,25 +59,44 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                 ):
                     prediction = model(batch["images"])
                 _, metrics, target = reconstruction_loss(
-                    prediction, batch, config["train"]["loss_weights"]
+                    prediction,
+                    batch,
+                    config["train"]["loss_weights"],
+                    pose_metrics=pose_metrics,
                 )
-                sums[:-1] += torch.stack([metrics[k] for k in METRICS])
-                sums[-1] += 1
+                values = torch.stack([metrics[k] for k in metric_names])
+                sums[0, :-1] += values
+                sums[0, -1] += 1
+                for i, scenes in enumerate(groups.values(), 1):
+                    if batch["scene_id"][0] in scenes:
+                        sums[i, :-1] += values
+                        sums[i, -1] += 1
                 rows.append(
                     dict(
                         sample_index=index,
                         scene_id=batch["scene_id"][0],
                         frame_ids=[x[0] for x in batch["frame_ids"]],
-                        metrics={k: float(metrics[k]) for k in METRICS},
+                        metrics={k: float(metrics[k]) for k in metric_names},
                     )
                 )
                 if len(rows) == 1:
                     preview(publisher, step, batch, prediction, target)
         totals = runtime.reduce(sums, average=False)
-        if totals[-1] <= 0:
+        if (totals[:, -1] <= 0).any():
             raise ValueError("No evaluation samples")
-        result = {key: float(totals[i] / totals[-1]) for i, key in enumerate(METRICS)}
-        result["eval_samples"] = int(totals[-1])
+        result = {
+            key: float(totals[0, i] / totals[0, -1])
+            for i, key in enumerate(metric_names)
+        }
+        result["eval_samples"] = int(totals[0, -1])
+        for j, name in enumerate(groups, 1):
+            result.update(
+                {
+                    name + "_" + key: float(totals[j, i] / totals[j, -1])
+                    for i, key in enumerate(metric_names)
+                }
+            )
+            result[name + "_eval_samples"] = int(totals[j, -1])
         with publisher.lock:
             atomic_json(
                 publisher.source / "evaluations" / f"step_{step:08d}.json",

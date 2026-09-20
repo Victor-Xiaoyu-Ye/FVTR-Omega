@@ -47,6 +47,12 @@ v6 显式启用 `invalid_geometry.policy=resample_same_scene`，恢复契约升�
 
 ## 几何输入输出
 
+v7 通过 `model.partial_unfreeze` 显式选择 aggregator 尾部成对 blocks 和 Camera Head trunk 尾部，固定解冻 camera_branch/token_norm/trunk_norm；要求 encoder 冻结、freeze_backend=false。模块选择及 train/eval 模式在 `models/trainability.py`，分组优化器和参数审计在 `training/optimizer.py`，位姿诊断在 `pose_metrics.py`，不得把训练策略混入 encoder 本体。冻结计算仍保留 adapter 所需反向路径。只对训练模式的解冻 aggregator block 启用 activation checkpointing。
+
+v7 恢复契约 `fvtr-training-v4` 固定 sample_offset、分组 LR/参数量、解冻策略、位姿诊断版本、验证分组 SHA 与模型选择规则；完整 checkpoint 还核对实际 trainability SHA。新阶段只初始化 v6 adapter，重置优化器；从全局样本72000接续数据流。`best.json/best_depth.json` 按 AbsRel；`best_pose.json` 在 AbsRel≤.2165 时按相对首帧旋转误差选取。新增别名同样最后发布。旧配置保留 v1–v3 行为与精确恢复。
+
+输入准备配方可指定 `reuse_snapshot`，先按固定 SHA 拉取已验证 manifest/windows，跳过重复审计与窗口解码；其余新 adapter 导出、payload 检查、双份发布和各节点读取步骤保持不变。所有节点只在完整输入双份回读成功后进入训练；默认仍在准备阶段保留每卡有限显存。v7 使用独立输入前缀，不覆盖 v5 输入。
+
 - 数据 camera pose：OpenCV camera-to-world，4×4。
 - depth：沿光轴 z-depth；有效 mask 与 RGB 完全对齐；DL3DV 为非 metric。
 - mask 在 NumPy/Tensor 边界使用标准 0/1 bool 字节，PIL 缩放不通过 mode `1`；有效点数显式转 INT32 后归约，避免依赖加速器隐式 bool 求和路径。此约束不改变逻辑过滤、采样或几何尺度定义。

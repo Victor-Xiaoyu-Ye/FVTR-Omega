@@ -6,6 +6,7 @@ import torch.nn.functional as F
 
 from .encoders.fastvithd import FastViTHDEncoder
 from .backend import GeometryBackend
+from .trainability import configure_partial, partial_train_mode
 from . import vendor  # noqa: F401 - registers pinned Omega import path
 from vggt_omega.utils.pose_enc import encoding_to_camera
 
@@ -30,6 +31,9 @@ class FastViTHDOmega(nn.Module):
         self.backend.requires_grad_(not self.freeze_backend)
         # The pilot loss does not calibrate confidence; avoid unused DDP parameters.
         self.backend.dense_head.proj_conf.requires_grad_(False)
+        self.partial_unfreeze = config.get("partial_unfreeze")
+        if self.partial_unfreeze is not None:
+            configure_partial(self, self.partial_unfreeze)
         self.train()
 
     def train(self, mode=True):
@@ -38,6 +42,8 @@ class FastViTHDOmega(nn.Module):
             self.encoder.eval()
         if self.freeze_backend:
             self.backend.eval()
+        if self.partial_unfreeze is not None:
+            partial_train_mode(self, self.partial_unfreeze, mode)
         return self
 
     def forward(self, images):

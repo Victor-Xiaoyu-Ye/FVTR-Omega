@@ -12,6 +12,15 @@ class TokenAggregator(Aggregator):
     def __init__(self, use_checkpoint=True):
         super().__init__(patch_embed=nn.Identity(), use_checkpoint=use_checkpoint)
 
+    def _run_block(self, block, tokens, rope_sincos):
+        if not getattr(self, "checkpoint_trainable_blocks_only", False):
+            return super()._run_block(block, tokens, rope_sincos)
+        if self.use_checkpoint and block.training and torch.is_grad_enabled():
+            return torch.utils.checkpoint.checkpoint(
+                block, tokens, rope_sincos, use_reentrant=False
+            )
+        return block(tokens, rope_sincos)
+
     def forward(self, patch_tokens, grid_hw):
         b, v, n, c = patch_tokens.shape
         if n != grid_hw[0] * grid_hw[1] or c != 1024:

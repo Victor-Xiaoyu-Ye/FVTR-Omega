@@ -1,5 +1,15 @@
 # Project context
 
+## v7 implementation handoff, 2026-09-20
+
+- 用户确认开始有限解冻。新增 `train_partial_omega_v7.sh`、主实验/Camera-only 消融配置和独立输入配方。主实验解冻 aggregator 最后4对（20–23）、Camera Head 最后1个 trunk（3）及 camera_branch/token_norm/trunk_norm，连同 adapter 共154,845,193参数；消融不解冻 aggregator，共54,056,969。FastViTHD、Dense Head、prefix tokens 和其余 Ω 冻结。低分辨率双帧256×448、28tokens/view、SP=1、不启用HR memory，损失公式不变。
+- 初始化严格固定 v6 best/step3000，源SHA `0bf3d347651f379a20af244828d5ace5999e59b11ff18415061403a10ab2f5ca`；集群node0下载并导出adapter，原模型依赖v1不变。复用已发布v5 manifest/windows的固定SHA，跳过二次全量审计；新小包双写 `dependencies/experiments/dl3dv_partial_omega_v7/` 与当前作业 inputs。无需本地上传。
+- 四组LR为2e-5/5e-6/5e-6/1e-5，2000步、100warmup、每250验证/保存，step0先验证。默认3×8，每卡1场景；训练样本从72000接续v6，优化器/调度器重新开始。`fvtr-training-v4` 固定组参数、采样偏移、位姿诊断版本、验证分组及选模规则；实际trainability指纹与恢复断点逐项检查。旧v1–v3配置与恢复保留。
+- 添加camera旋转/平移/FoV分项、首帧/非首帧误差、相对首帧旋转与归一化平移、组LR/裁剪前梯度；固定572/76场景的listed/not_listed分组，不改验证窗口。JSONL/TB/dashboard/逐窗口评估全部记录，预览NPZ保存GT外参/内参。`best_depth`和旧`best`按AbsRel；`best_pose`按相对旋转、需AbsRel≤.2165，所有别名在完整断点之后发布。DI沿用56tokens/update/npu计数。
+- 本地72项完整测试通过；覆盖真实参数结构的组数量/模式、pose约定与损失/梯度不变、分组完整状态精确恢复、数据偏移、深度选模门槛、新别名发布失败、三节点复用输入和两节点再读。两份真实预训练权重CPU FP32、双帧256×448完成前向/反向/AdamW更新，四组梯度有限且非零，全部冻结参数SHA逐字节不变；该检查用固定随机adapter/合成图像，仅证明梯度路径，不是v6精度复现。日志均在 D:/workspace/FVTR-Omega-assets/validation/v7-partial-smoke/。Python compile、8个shell语法、变更文件基础lint与diff检查通过。
+- 冷启动resume同步恢复断点时选中的best-depth/pose文件及别名，按完整状态固定身份、双读校验后重新双写，避免新任务只拿latest丢失历史best。分组元数据使用显式LF与固定SHA，避免Windows/Linux Git换行变化导致校验失败。
+- 本机未提交集群作业。下一步所有节点更新同一main，按 `doc/EXPERIMENT_V7.md` 先 `STOP_AFTER=30 RESUME=0`，核对step0与v6一致、组梯度/保存/双写，再原run用 `STOP_AFTER=0 RESUME=1` 接续2000步。节点数可用于新run，精确恢复不可改world size。Camera-only消融入口已准备，尚未启动。研究分支保持独立未合并。
+
 ## Current handoff, 2026-09-20
 
 - 原版 Ω 对照 `dl3dv_omega_reference_v6` 已完成真实 3×8 910B/BF16 评估：24 rank complete、3 launcher exit0、27发布回执synced，三个节点代码均为c97b192。实际协议、窗口身份、mask覆盖率均与v6一致，2592窗口无重复/遗漏。

@@ -113,7 +113,15 @@ class Publisher:
                         files.append((relative, snapshot, stamp))
                 files.sort(
                     key=lambda item: (
-                        item[0].endswith(("latest.json", "best.json", "final.json")),
+                        item[0].endswith(
+                            (
+                                "latest.json",
+                                "best.json",
+                                "final.json",
+                                "best_depth.json",
+                                "best_pose.json",
+                            )
+                        ),
                         item[0],
                     )
                 )
@@ -194,6 +202,7 @@ def save_checkpoint(publisher, state, step, best=False, final=False):
             atomic_json(publisher.source / "best.json", pointer)
         if final:
             atomic_json(publisher.source / "final.json", pointer)
+        return pointer
 
 
 def restore_checkpoint(storage, local_dir, roots, contract_sha256):
@@ -224,6 +233,7 @@ def restore_checkpoint(storage, local_dir, roots, contract_sha256):
                 or state["step"] != pointer["step"]
             ):
                 raise ValueError("Checkpoint/pointer contract mismatch")
+            atomic_json(Path(local_dir) / "pointer.json", pointer)
             return state, root
         except Exception as exc:
             errors.append(dict(root=root, error=str(exc)))
