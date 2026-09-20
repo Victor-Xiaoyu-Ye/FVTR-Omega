@@ -1,5 +1,14 @@
 # Project context
 
+## v7 completed review, 2026-09-20
+
+- v7 `dl3dv_partial_omega_v7` 已完成真实3×8 910B/BF16、2000步：三个节点源码703331f，24 rank complete、3 launcher exit0、27发布回执synced。2000训练step无重复/遗漏；9次固定验证均覆盖相同2592窗口，step0与v6 step3000所有旧逐窗口指标完全一致。四个可训练组梯度有限且非零，实际trainability数量/指纹跨rank一致。
+- 最终/最佳step2000：AbsRel=0.203679（v6 .206217，降1.23%）、δ1=.724902；旋转2.344052°（v6 2.546807°）、归一化平移L1=.019772（v6 .020474）。原版Ω同协议旋转.189074°、平移.006606；深度接近Ω，位姿仍差约12.4倍/3倍，未达到旋转<1°、平移<.012目标。
+- 相对首帧旋转4.866192°→4.640885°，仅降4.63%；首帧.242732°→.054809°，非首帧4.851206°→4.641592°，瓶颈仍在跨帧位姿。1500→2000的AbsRel仅降.15%、相对旋转降.36%；最后250步相对旋转改善.016%。判断为当前退火配方下的平台，不能证明模型已充分优化，也没有典型验证持续恶化的过拟合曲线。
+- 名单未匹配76场景AbsRel仍为.377349，Ω为.305063；不能当作未见场景/SOTA证明。热身后99.89%step触发norm=1裁剪、末期aggregator LR约5e-7；有5个训练AbsRel>10极值，loss/梯度有限，原因本轮未逐样本重验。不要只看训练AbsRel均值；图明确使用滑动中位数，验证保留完整集合。
+- best/best_depth/best_pose/latest/final都指向 `checkpoints/step_00002000_11dbac17b933.pt`，5,098,936,598字节；本次只验证远端对象存在/大小，未下载重新哈希。独立读取个人OBS；双写成功依据集群回执。热身后中位step .443s、加权DI=111.13tokens/s/npu、峰值约7GiB，属于训练吞吐，非推理速度。
+- 复盘、原始指标、逐窗口校验与曲线在 `D:/workspace/FVTR-Omega-assets/validation/cluster-v7-review/REVIEW.md`。保留step2000基线；下一轮先诊断位姿损失/组更新量和有限解冻消融，不直接按原低LR延长，也不同时叠加高分辨率/SP。本次没有改训练配置或启动新实验。
+
 ## v7 implementation handoff, 2026-09-20
 
 - 用户确认开始有限解冻。新增 `train_partial_omega_v7.sh`、主实验/Camera-only 消融配置和独立输入配方。主实验解冻 aggregator 最后4对（20–23）、Camera Head 最后1个 trunk（3）及 camera_branch/token_norm/trunk_norm，连同 adapter 共154,845,193参数；消融不解冻 aggregator，共54,056,969。FastViTHD、Dense Head、prefix tokens 和其余 Ω 冻结。低分辨率双帧256×448、28tokens/view、SP=1、不启用HR memory，损失公式不变。
