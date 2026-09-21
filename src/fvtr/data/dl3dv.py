@@ -13,6 +13,7 @@ from torch.utils.data import Dataset
 
 from fvtr.io.storage import Storage, join
 from .sampling import InsufficientGeometryError, geometry_sampling_policy
+from .view_schedule import validate_view_counts
 
 
 MODALITIES = {
@@ -133,6 +134,7 @@ class DL3DVOnline(Dataset):
         min_valid_fraction=0.01,
         window_manifest=None,
         invalid_geometry=None,
+        view_counts=None,
     ):
         self.storage = Storage(backend)
         payload = self.storage.read_bytes(str(manifest), max_bytes=128 * 1024**2)
@@ -154,6 +156,14 @@ class DL3DVOnline(Dataset):
             seed,
             max_stride,
         )
+        self.view_counts = validate_view_counts(view_counts)
+        if self.view_counts:
+            if split != "train" or window_manifest:
+                raise ValueError("Mixed view counts are training-only")
+            if any(len(s["frames"]) < max(self.view_counts) for s in self.scenes):
+                raise ValueError(
+                    "Mixed views would exclude scenes from the pinned catalog"
+                )
         self.min_valid_fraction = min_valid_fraction
         self.geometry_sampling = geometry_sampling_policy(invalid_geometry)
         # Validation always uses the original window and fails on invalid geometry.
@@ -207,6 +217,17 @@ class DL3DVOnline(Dataset):
         return len(self.windows) if self.windows is not None else 2**31 - 1
 
     def __getitem__(self, index):
+        views = self.views
+        if isinstance(index, tuple):
+            if (
+                len(index) != 2
+                or not self.view_counts
+                or index[1] not in self.view_counts
+            ):
+                raise ValueError("Invalid mixed-view sample key")
+            index, views = index
+        elif self.view_counts:
+            raise ValueError("Mixed-view training requires (sample_index, views) keys")
         if self.windows is not None:
             window = self.windows[index]
             scene = self.by_scene[window["scene_id"]]
@@ -215,9 +236,7 @@ class DL3DVOnline(Dataset):
         rng = np.random.default_rng(np.random.SeedSequence([self.seed, int(index)]))
         scene = self.scenes[int(rng.integers(len(self.scenes)))]
         frames = scene["frames"]
-        limit = max(
-            1, min(self.max_stride, (len(frames) - 1) // max(1, self.views - 1))
-        )
+        limit = max(1, min(self.max_stride, (len(frames) - 1) // max(1, views - 1)))
         rejected = []
         attempts = (
             self.geometry_sampling["max_attempts"] if self.resample_geometry else 1
@@ -226,8 +245,8 @@ class DL3DVOnline(Dataset):
             # The first draw is identical to v5. Retry draws use the same index's
             # private RNG, so workers, prefetch and restart cannot change selection.
             stride = int(rng.integers(1, limit + 1))
-            start = int(rng.integers(len(frames) - (self.views - 1) * stride))
-            ids = [start + j * stride for j in range(self.views)]
+            start = int(rng.integers(len(frames) - (views - 1) * stride))
+            ids = [start + j * stride for j in range(views)]
             try:
                 sample = self._load_window(scene, ids, index)
             except InsufficientGeometryError as exc:

@@ -16,6 +16,7 @@ from torch.nn.parallel import DistributedDataParallel
 
 from fvtr.data.dl3dv import DL3DVOnline
 from fvtr.data.sampling import geometry_sampling_policy
+from fvtr.data.view_schedule import validate_view_counts, views_for_update
 from fvtr.io.artifacts import (
     Publisher,
     atomic_json,
@@ -34,13 +35,29 @@ from .sampling_log import record_geometry_sampling
 from .optimizer import build_optimizer, group_statistics
 from .evaluation_groups import load_groups
 from fvtr.models.initialization import adapter_metadata, initialize_adapter
+from fvtr.models.stage_initialization import stage_metadata, initialize_stage
 
 
 class IndexedBatches:
-    def __init__(self, start, total, batch, rank, world, sample_offset=0):
+    def __init__(
+        self,
+        start,
+        total,
+        batch,
+        rank,
+        world,
+        sample_offset=0,
+        view_counts=None,
+        view_seed=3407,
+        accumulation_steps=1,
+    ):
         if type(sample_offset) is not int or sample_offset < 0:
             raise ValueError("sample_offset must be a nonnegative integer")
         self.sample_offset = sample_offset
+        self.view_counts = validate_view_counts(view_counts)
+        self.view_seed, self.accumulation_steps = view_seed, accumulation_steps
+        if accumulation_steps < 1:
+            raise ValueError("accumulation_steps must be positive")
         self.start, self.total, self.batch, self.rank, self.world = (
             start,
             total,
@@ -52,7 +69,14 @@ class IndexedBatches:
     def __iter__(self):
         for micro in range(self.start, self.total):
             base = self.sample_offset + (micro * self.world + self.rank) * self.batch
-            yield list(range(base, base + self.batch))
+            indices = list(range(base, base + self.batch))
+            if self.view_counts:
+                views = views_for_update(
+                    micro // self.accumulation_steps, self.view_counts, self.view_seed
+                )
+                yield [(index, views) for index in indices]
+            else:
+                yield indices
 
     def __len__(self):
         return self.total - self.start
@@ -76,15 +100,31 @@ def train(config, stop_after=0):
         raise ValueError("Exactly two distinct output destinations are required")
     trainset = DL3DVOnline(split="train", **cfg["data"])
     eval_config = cfg.get("evaluation", {})
+    eval_data = {k: v for k, v in cfg["data"].items() if k != "view_counts"}
     evalset = DL3DVOnline(
         split="val",
-        **cfg["data"],
+        **eval_data,
         **(
             {"window_manifest": eval_config["windows"]}
             if eval_config.get("windows")
             else {}
         ),
     )
+    additional_evaluations = []
+    for item in eval_config.get("additional", []):
+        name = item["name"]
+        if name != "8v" or additional_evaluations or item.get("every", 0) < 1:
+            raise ValueError("Only one explicitly scheduled 8v evaluation is supported")
+        if item["views"] != 8:
+            raise ValueError("8v evaluation must use eight views")
+        dataset = DL3DVOnline(
+            split="val",
+            **dict(eval_data, views=item["views"]),
+            window_manifest=item["windows"],
+        )
+        extra_cfg = copy.deepcopy(cfg)
+        extra_cfg["evaluation"] = dict(label=name, preview_views=4, scene_preview=True)
+        additional_evaluations.append((item, dataset, extra_cfg))
     contract = {
         "schema": "fvtr-training-v1",
         "model": {
@@ -100,7 +140,15 @@ def train(config, stop_after=0):
         "encoder_sha256": sha256(cfg["model"]["encoder_checkpoint"]),
         "omega_sha256": sha256(cfg["model"]["omega_checkpoint"]),
     }
-    initialization = cfg.get("initialization", {}).get("adapter_metadata")
+    init_cfg = cfg.get("initialization", {})
+    stage_initialization = init_cfg.get("stage_metadata")
+    if stage_initialization and init_cfg.get("adapter_metadata"):
+        raise ValueError("Specify exactly one initialization kind")
+    initialization = stage_initialization or init_cfg.get("adapter_metadata")
+    read_initialization = stage_metadata if stage_initialization else adapter_metadata
+    apply_initialization = (
+        initialize_stage if stage_initialization else initialize_adapter
+    )
     if eval_config or initialization:
         contract["schema"] = "fvtr-training-v2"
         contract["evaluation"] = dict(
@@ -109,7 +157,7 @@ def train(config, stop_after=0):
         )
         contract["min_valid_fraction"] = cfg["data"].get("min_valid_fraction", 0.01)
         if initialization:
-            meta, _ = adapter_metadata(initialization, cfg["model"], contract)
+            meta, _ = read_initialization(initialization, cfg["model"], contract)
             contract["initialization"] = meta
     geometry_sampling = geometry_sampling_policy(cfg["data"].get("invalid_geometry"))
     resample_geometry = geometry_sampling["policy"] != "error"
@@ -145,6 +193,35 @@ def train(config, stop_after=0):
         ):
             if meta.get("source_consumed_samples") != cfg["train"]["sample_offset"]:
                 raise ValueError("Sample offset differs from source consumed samples")
+    if (
+        cfg["data"].get("view_counts")
+        or stage_initialization
+        or additional_evaluations
+        or cfg["train"]["loss_weights"].get("point", 0)
+    ):
+        if contract["schema"] != "fvtr-training-v4":
+            raise ValueError(
+                "Scene training requires explicit v4 optimizer/pose/sample contracts"
+            )
+        contract["schema"] = "fvtr-training-v5"
+        contract.update(
+            view_counts=list(
+                validate_view_counts(cfg["data"].get("view_counts")) or ()
+            ),
+            view_schedule_version=1,
+            scene_loss_version=1,
+        )
+        contract["evaluation"]["additional"] = [
+            dict(
+                name=item["name"],
+                views=ds.views,
+                window_sha256=ds.window_fingerprint,
+                every=item["every"],
+                samples=len(ds),
+                resolution=list(ds.resolution),
+            )
+            for item, ds, _ in additional_evaluations
+        ]
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     try:
         rt.require_consensus(digest, "Training contract")
@@ -228,7 +305,9 @@ def train(config, stop_after=0):
         )
         model = build_model(cfg["model"])
         if initialization and not resume:
-            receipt = initialize_adapter(model, initialization, cfg["model"], contract)
+            receipt = apply_initialization(
+                model, initialization, cfg["model"], contract
+            )
             atomic_json(local_root / "initialization_receipt.json", receipt)
         model = model.to(rt.device)
         params = [p for p in model.parameters() if p.requires_grad]
@@ -321,6 +400,9 @@ def train(config, stop_after=0):
             rt.rank,
             rt.world,
             sample_offset=cfg["train"].get("sample_offset", 0),
+            view_counts=cfg["data"].get("view_counts"),
+            view_seed=cfg["data"]["seed"],
+            accumulation_steps=accum,
         )
         workers = cfg["train"]["workers"]
         loader = DataLoader(
@@ -375,7 +457,7 @@ def train(config, stop_after=0):
                         contract=contract,
                         metrics_history=history,
                     )
-                    if contract["schema"] == "fvtr-training-v4":
+                    if contract["schema"] in ("fvtr-training-v4", "fvtr-training-v5"):
                         state.update(
                             best_pose=best_pose,
                             trainability_sha256=trainability["sha256"]
@@ -433,6 +515,16 @@ def train(config, stop_after=0):
                 for k, v in result.items():
                     tb.add_scalar("val/" + k, v, step)
                 print(json.dumps(dict(result, step=step, phase="val")), flush=True)
+            for item, dataset, extra_cfg in additional_evaluations:
+                if step % item["every"] != 0 and step != total:
+                    continue
+                extra = evaluate_model(model, dataset, extra_cfg, rt, pub, step, move)
+                if rt.rank == 0:
+                    phase = "val_" + item["name"]
+                    append_metrics(pub, dict(extra, step=step, phase=phase))
+                    for key, value in extra.items():
+                        tb.add_scalar(phase + "/" + key, value, step)
+                    print(json.dumps(dict(extra, step=step, phase=phase)), flush=True)
             return improved, pose_improved
 
         if eval_config.get("at_start", False) and not resume:
@@ -515,6 +607,8 @@ def train(config, stop_after=0):
                 learning_rate=scheduler.get_last_lr()[0],
                 patch_tokens_per_view=prediction["patch_tokens_per_view"],
             )
+            if cfg["data"].get("view_counts"):
+                record["views_per_scene"] = batch["images"].shape[1]
             record.update({k: float(rt.reduce(v)) for k, v in group_record.items()})
             record.update(
                 training_throughput(

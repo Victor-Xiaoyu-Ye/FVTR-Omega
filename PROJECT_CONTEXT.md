@@ -1,5 +1,15 @@
 # Project context
 
+## v8 scene training handoff, 2026-09-21
+
+- 用户要求先普通分辨率场景训练，再做高分辨率。已准备 `train_scene_v8.sh`、配置及独立输入配方：256×448、全部5718训练场景、2/4/8/16帧窗口，SP=1；冻结范围与v7相同154,845,193参数。前四步依次覆盖四个帧数，之后按update+seed确定性选择；所有rank/累积微批同步，worker数和精确恢复不改变采样。这里不是一次处理整段数百帧，也不是全参数解冻。
+- 核对Ω官方：论文1–24随机视图；当前416-Reproduction先2–16再2–32。v8用离散2/4/8/16和固定每卡1场景，便于先验证910B；不能称作完整官方训练配方复现。来源和完整设置见 `doc/EXPERIMENT_V8.md`。
+- 从v7 best/step2000、SHA `e89410a189ca7ea0cf310ff10e703130726bc26744b5328f26743d924e4cdde3` 初始化，必须继承所有已微调Ω模块，不能只提adapter。新stage导出包括模块参数与持久attention bias masks，约.62GB；节点0在集群从5.10GB完整源断点导出。其余冻结参数来自同两份v1模型依赖，optimizer/scheduler/RNG重置，sample_offset=120000。新协议 `fvtr-training-v5` 保留旧v1–v4路径和恢复。
+- 深度/相机/梯度旧权重1/1/.1，增加.5权重的共同参考坐标3D点L1；预测depth/K/w2c共同反投影，GT首帧坐标、全窗口尺度，梯度到深度/位姿/内参。记录scene_point_l1/l2；单位不是米，未加显式匹配或重投影约束。6000步、300warmup、LR组沿用v7。保留旧2592双帧窗口每250步及原选模规则，新增1296固定8帧窗口每500步，均在step0评估。
+- 输入builder2复用固定旧manifest/双帧windows，各节点分片检查新的8帧窗口；仅不足有效几何可在发布前有限同场景修复且保存拒绝记录，不能丢场景或吞IO错误。节点0汇总、双写、ready发布；完整输入可跨节点数复用且绕过旧准备plan。训练自身精确resume仍固定world size。继续所有卡准备期显存占用、训练前释放，无需本地上传或HF新增下载。
+- JSONL/TB/dashboard增加val_8v、实际帧数和点误差；DI使用实际patch token计数56/112/224/448每卡每步。每rank双帧/8帧评估分目录，预览NPZ保留全部视图，输出GT-valid/stride8彩色预测/目标PLY；不做ICP或mesh。默认结果 `fvtr_omega/runs/dl3dv_scene_v8/`，输入 `fvtr_omega/dependencies/experiments/dl3dv_scene_v8/`，另有当前OUTPUT_URL副本。
+- 本地78项完整测试通过，包括真实训练循环精确恢复、三节点准备/两节点复用、旧plan复用、参数/缓冲区覆盖和点损失梯度；一次Windows dashboard文件替换失败在完整复跑中未复现，未为此更改训练逻辑。真实本地两份预训练权重CPU FP32通过2/4/8/16帧前向和双帧反向/AdamW更新，四组梯度有限非零；合成RGB+随机adapter，只证明接口，未下载v7全checkpoint做数值复现。74个Python文件compile、9个shell语法、17个变更Python基础lint/格式与diff检查通过。日志 `D:/workspace/FVTR-Omega-assets/validation/v8-scene/`。未启动集群实验；所有节点更新同一main后先30步，检查step0复现v7、8帧覆盖、16帧显存与双写，再同一run RESUME=1续至6000步。研究分支未合并。
+
 ## v7 completed review, 2026-09-20
 
 - v7 `dl3dv_partial_omega_v7` 已完成真实3×8 910B/BF16、2000步：三个节点源码703331f，24 rank complete、3 launcher exit0、27发布回执synced。2000训练step无重复/遗漏；9次固定验证均覆盖相同2592窗口，step0与v6 step3000所有旧逐窗口指标完全一致。四个可训练组梯度有限且非零，实际trainability数量/指纹跨rank一致。

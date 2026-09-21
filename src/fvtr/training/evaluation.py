@@ -4,7 +4,7 @@ import time
 import torch
 
 from fvtr.io.artifacts import atomic_json
-from fvtr.losses import reconstruction_loss
+from fvtr.losses import reconstruction_loss, SCENE_METRICS
 from .observability import preview
 from .evaluation_groups import load_groups
 from fvtr.pose_metrics import METRICS as POSE_METRICS
@@ -37,6 +37,11 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
     was_training = model.training
     pose_metrics = config["train"].get("pose_metrics", False)
     metric_names = METRICS + (POSE_METRICS if pose_metrics else ())
+    if config["train"]["loss_weights"].get("point", 0):
+        metric_names += SCENE_METRICS
+    label = config.get("evaluation", {}).get("label")
+    if label not in (None, "8v"):
+        raise ValueError("Unsupported evaluation output label")
     groups, _ = load_groups(config.get("evaluation", {}), dataset)
     sums = torch.zeros(len(groups) + 1, len(metric_names) + 1, device=runtime.device)
     rows = []
@@ -80,7 +85,18 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                     )
                 )
                 if len(rows) == 1:
-                    preview(publisher, step, batch, prediction, target)
+                    preview(
+                        publisher,
+                        step,
+                        batch,
+                        prediction,
+                        target,
+                        max_views=config.get("evaluation", {}).get("preview_views", 2),
+                        label=label,
+                        scene_preview=config.get("evaluation", {}).get(
+                            "scene_preview", False
+                        ),
+                    )
         totals = runtime.reduce(sums, average=False)
         if (totals[:, -1] <= 0).any():
             raise ValueError("No evaluation samples")
@@ -89,6 +105,8 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
             for i, key in enumerate(metric_names)
         }
         result["eval_samples"] = int(totals[0, -1])
+        if config["train"]["loss_weights"].get("point", 0):
+            result["eval_views"] = dataset.views
         for j, name in enumerate(groups, 1):
             result.update(
                 {
@@ -99,7 +117,10 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
             result[name + "_eval_samples"] = int(totals[j, -1])
         with publisher.lock:
             atomic_json(
-                publisher.source / "evaluations" / f"step_{step:08d}.json",
+                publisher.source
+                / "evaluations"
+                / (label or "")
+                / f"step_{step:08d}.json",
                 dict(
                     step=step,
                     rank=runtime.rank,

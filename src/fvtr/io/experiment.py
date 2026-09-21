@@ -18,6 +18,17 @@ FILES = (
 )
 
 
+def input_files(recipe):
+    if recipe.get("builder_version") == 2:
+        return (
+            *FILES[:2],
+            "initialization/stage.safetensors",
+            "initialization/stage.json",
+            "manifests/dl3dv_eval_windows_8v.json",
+        )
+    return FILES
+
+
 def fingerprint(value):
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
@@ -26,9 +37,9 @@ def fingerprint(value):
 
 def read_recipe(path):
     recipe = json.loads(Path(path).read_text(encoding="utf-8"))
-    if (
-        recipe.get("schema") != "fvtr-input-recipe-v1"
-        or recipe.get("builder_version") != 1
+    if (recipe.get("schema"), recipe.get("builder_version")) not in (
+        ("fvtr-input-recipe-v1", 1),
+        ("fvtr-input-recipe-v2", 2),
     ):
         raise ValueError("Unsupported input recipe")
     return recipe, fingerprint(recipe)
@@ -82,6 +93,7 @@ def resolve_ready(storage, roots, recipe_hash):
 
 def validate_payload(local, recipe):
     local = Path(local)
+    files = input_files(recipe)
     if recipe.get("reuse_snapshot"):
         for name, key in ((FILES[0], "manifest_sha256"), (FILES[1], "window_sha256")):
             if sha256(local / name) != recipe["reuse_snapshot"][key]:
@@ -103,7 +115,7 @@ def validate_payload(local, recipe):
             raise ValueError(f"Validation protocol changed: {key}")
     if not windows.get("verification", {}).get("all_windows_decoded"):
         raise ValueError("Validation windows were not fully checked")
-    metadata = json.loads((local / FILES[3]).read_text(encoding="utf-8"))
+    metadata = json.loads((local / files[3]).read_text(encoding="utf-8"))
     if (
         "source_consumed_samples" in recipe
         and metadata.get("source_consumed_samples") != recipe["source_consumed_samples"]
@@ -112,12 +124,45 @@ def validate_payload(local, recipe):
     if (
         metadata["source_pointer"]["sha256"] != recipe["source_checkpoint_sha256"]
         or metadata["source_pointer"]["step"] != recipe["source_step"]
-        or metadata["sha256"] != sha256(local / FILES[2])
+        or metadata["sha256"] != sha256(local / files[2])
     ):
         raise ValueError("Adapter initialization source differs")
     for key in ("encoder_sha256", "omega_sha256"):
         if metadata[key] != recipe[key]:
             raise ValueError(f"Pretrained base differs: {key}")
+    if recipe.get("builder_version") == 2:
+        if metadata.get("schema") != "fvtr-stage-init-v1":
+            raise ValueError(
+                "Scene training requires full partial-stage initialization"
+            )
+        extra = json.loads((local / files[4]).read_text(encoding="utf-8"))
+        expected = recipe["multiview_evaluation"]
+        if (
+            extra.get("schema") != "fvtr-eval-windows-v1"
+            or extra["manifest_sha256"] != sha256(local / files[0])
+            or any(extra.get(k) != v for k, v in expected.items())
+            or not extra.get("verification", {}).get("all_windows_decoded")
+        ):
+            raise ValueError("Multiview evaluation protocol differs or is unverified")
+        scenes = {
+            s["id"]: set(s["frames"]) for s in manifest["scenes"] if s["split"] == "val"
+        }
+        seen = {}
+        for row in extra["windows"]:
+            frames = row["frame_ids"]
+            if (
+                row["scene_id"] not in scenes
+                or len(set(frames)) != expected["views"]
+                or len(frames) != expected["views"]
+                or not set(frames) <= scenes[row["scene_id"]]
+            ):
+                raise ValueError("Invalid multiview evaluation window")
+            seen.setdefault(row["scene_id"], []).append(tuple(frames))
+        if set(seen) != set(scenes) or any(
+            len(v) != expected["windows_per_scene"] or len(set(v)) != len(v)
+            for v in seen.values()
+        ):
+            raise ValueError("Multiview evaluation lost or duplicated scenes/windows")
 
 
 def stage_snapshot(local, roots, ready, recipe, backend="auto"):
@@ -125,7 +170,7 @@ def stage_snapshot(local, roots, ready, recipe, backend="auto"):
         local,
         [join(root, ready["snapshot"]) for root in roots],
         backend=backend,
-        required=FILES,
+        required=input_files(recipe),
         schema="fvtr-experiment-v1",
         bundle_sha256=ready["bundle_sha256"],
     )
@@ -153,7 +198,9 @@ def publish_snapshot(local, roots, recipe, storage=None):
     """
     local = Path(local)
     storage = storage or Storage()
-    bundle = read_bundle(local / "bundle.json", FILES, "fvtr-experiment-v1")
+    bundle = read_bundle(
+        local / "bundle.json", input_files(recipe), "fvtr-experiment-v1"
+    )
     verify_local(local, bundle)
     validate_payload(local, recipe)
     digest = sha256(local / "bundle.json")

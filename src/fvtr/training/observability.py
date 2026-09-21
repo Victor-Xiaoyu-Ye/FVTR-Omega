@@ -36,10 +36,20 @@ def append_metrics(publisher, record):
             )
 
 
-def preview(publisher, step, batch, prediction, target, max_views=2):
+def preview(
+    publisher,
+    step,
+    batch,
+    prediction,
+    target,
+    max_views=2,
+    *,
+    label=None,
+    scene_preview=False,
+):
     """Save numeric predictions plus a fixed-scale RGB/target/prediction preview."""
     with publisher.lock:
-        folder = publisher.source / "samples" / f"step_{step:08d}"
+        folder = publisher.source / "samples" / (label or "") / f"step_{step:08d}"
         folder.mkdir(parents=True, exist_ok=True)
         rgb = batch["images"][0, :max_views].detach().cpu().permute(0, 2, 3, 1).numpy()
         gt = target["depth"][0, :max_views].detach().cpu().numpy()
@@ -62,6 +72,35 @@ def preview(publisher, step, batch, prediction, target, max_views=2):
         Image.fromarray(np.concatenate(rows, axis=0)).save(
             folder / "rgb_target_prediction.png"
         )
+        if scene_preview:
+            # Numeric geometry retains every view, even when the PNG shows fewer.
+            gt = target["depth"][0].detach().cpu().numpy()
+            pred = prediction["depth"][0].detach().cpu().numpy()
+            valid = target["valid"][0].detach().cpu().numpy()
+            from fvtr.losses import scene_points
+
+            predicted_points = (
+                scene_points(
+                    prediction["depth"],
+                    prediction["extrinsics"],
+                    prediction["intrinsics"],
+                )[0]
+                .detach()
+                .cpu()
+                .numpy()
+            )
+            target_points = target["points"][0].detach().cpu().numpy()
+            colors = batch["images"][0].detach().cpu().permute(0, 2, 3, 1).numpy()
+            for name, points in (
+                ("predicted_scene", predicted_points),
+                ("target_scene", target_points),
+            ):
+                write_point_cloud(
+                    folder / (name + ".ply"),
+                    points[:, ::8, ::8],
+                    colors[:, ::8, ::8],
+                    valid[:, ::8, ::8],
+                )
         np.savez_compressed(
             folder / "geometry.npz",
             depth=pred,
@@ -81,8 +120,45 @@ def preview(publisher, step, batch, prediction, target, max_views=2):
                 reference_index=0,
                 depth_color_range=[float(near), float(far)],
                 supervision="DL3DV pseudo geometry; shared color scale; invalid pixels black",
+                **(
+                    dict(
+                        point_clouds="predicted/target scene in shared normalized reference coordinates; GT-valid mask; pixel stride 8; no alignment or meshing",
+                        numeric_views=len(pred),
+                        preview_views=len(rows),
+                    )
+                    if scene_preview
+                    else {}
+                ),
             ),
         )
+
+
+def write_point_cloud(path, points, colors, valid):
+    mask = valid & np.isfinite(points).all(-1)
+    vertices = np.empty(
+        int(mask.sum()),
+        dtype=[
+            ("x", "<f4"),
+            ("y", "<f4"),
+            ("z", "<f4"),
+            ("red", "u1"),
+            ("green", "u1"),
+            ("blue", "u1"),
+        ],
+    )
+    xyz, rgb = points[mask], (np.clip(colors[mask], 0, 1) * 255).astype(np.uint8)
+    for i, name in enumerate(("x", "y", "z")):
+        vertices[name] = xyz[:, i]
+    for i, name in enumerate(("red", "green", "blue")):
+        vertices[name] = rgb[:, i]
+    header = (
+        "ply\nformat binary_little_endian 1.0\nelement vertex "
+        + str(len(vertices))
+        + "\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n"
+    )
+    with path.open("wb") as stream:
+        stream.write(header.encode("ascii"))
+        stream.write(vertices.tobytes())
 
 
 def dashboard(output):
@@ -107,6 +183,9 @@ def dashboard(output):
         "data_seconds",
         "geometry_resampled_windows",
         "geometry_rejected_windows",
+        "scene_point_l1",
+        "scene_point_l2",
+        "views_per_scene",
     )
     keys += tuple(
         sorted(
@@ -135,7 +214,11 @@ def dashboard(output):
         lo, hi = min(ys), max(ys)
         xlo, xhi = min(xs), max(xs)
         lines, legends = [], []
-        for phase, color in (("train", "#41c7b9"), ("val", "#f1b45b")):
+        for phase, color in (
+            ("train", "#41c7b9"),
+            ("val", "#f1b45b"),
+            ("val_8v", "#93a4ff"),
+        ):
             series = [r for r in values if r.get("phase", "train") == phase]
             if not series:
                 continue
@@ -159,9 +242,12 @@ def dashboard(output):
         charts.append(
             f'<section><h2>{html.escape(label)}</h2><p>{" · ".join(legends)}</p><svg viewBox="0 0 500 180">{"".join(lines)}</svg><small>step {xlo}–{xhi} · range {lo:.4g}–{hi:.4g}</small></section>'
         )
-    samples = sorted((output / "samples").glob("step_*/rgb_target_prediction.png"))[-4:]
+    samples = sorted(
+        (output / "samples").rglob("rgb_target_prediction.png"),
+        key=lambda p: p.parent.name,
+    )[-6:]
     pictures = "".join(
-        f'<figure><img src="{x.relative_to(output).as_posix()}"><figcaption>{x.parent.name}: RGB / target / prediction</figcaption></figure>'
+        f'<figure><img src="{x.relative_to(output).as_posix()}"><figcaption>{x.parent.relative_to(output / "samples").as_posix()}: RGB / target / prediction</figcaption></figure>'
         for x in samples
     )
     page = (

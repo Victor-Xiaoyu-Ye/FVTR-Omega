@@ -2,9 +2,22 @@
 
 import torch
 from torch.nn import functional as F
-from .geometry import count_valid, normalize_targets
+from .geometry import count_valid, normalize_targets, unproject
 from .models import vendor  # noqa: F401 - registers pinned Omega import path
 from vggt_omega.utils.pose_enc import extri_intri_to_pose_encoding
+
+
+SCENE_METRICS = ("scene_point_l1", "scene_point_l2")
+
+
+def scene_points(depth, extrinsics, intrinsics):
+    """Differentiable camera-to-reference points; extrinsics are world-to-camera."""
+    camera = unproject(depth.float(), intrinsics.float())
+    rotation = extrinsics[..., :3, :3].float()
+    translation = extrinsics[..., :3, 3].float()
+    return torch.einsum(
+        "bvji,bvhwj->bvhwi", rotation, camera - translation[:, :, None, None, :]
+    )
 
 
 def reconstruction_loss(prediction, batch, weights=None, *, pose_metrics=False):
@@ -40,6 +53,17 @@ def reconstruction_loss(prediction, batch, weights=None, *, pose_metrics=False):
         + weights["camera"] * camera
         + weights.get("gradient", 0) * gradient
     )
+    scene_metrics = {}
+    if weights.get("point", 0):
+        points = scene_points(pred, prediction["extrinsics"], prediction["intrinsics"])
+        if not torch.isfinite(points).all():
+            raise FloatingPointError("Nonfinite predicted scene points")
+        error = points - target["points"]
+        point_l1 = ((error.abs().mean(-1) * valid).sum((1, 2, 3)) / count).mean()
+        loss = loss + weights["point"] * point_l1
+        with torch.no_grad():
+            point_l2 = ((error.norm(dim=-1) * valid).sum((1, 2, 3)) / count).mean()
+        scene_metrics = dict(scene_point_l1=point_l1.detach(), scene_point_l2=point_l2)
     with torch.no_grad():
         rel = (pred - gt).abs() / gt.clamp_min(1e-6)
         ratio = torch.maximum(pred / gt.clamp_min(1e-6), gt / pred.clamp_min(1e-6))
@@ -61,4 +85,5 @@ def reconstruction_loss(prediction, batch, weights=None, *, pose_metrics=False):
         from .pose_metrics import pose_diagnostics
 
         metrics.update(pose_diagnostics(pp, gt_pose))
+    metrics.update(scene_metrics)
     return loss, metrics, target

@@ -48,6 +48,17 @@ class PartialTuningTest(unittest.TestCase):
             partial_train_mode(model, policy, True)
             _, audit = build_optimizer(model, cfg["train"])
             self.assertEqual(audit["trainable_parameters"], count)
+            from fvtr.models.stage_initialization import stage_tensor_names
+
+            exported = set(stage_tensor_names(model.state_dict(), cfg["model"]))
+            buffers = set(dict(model.named_buffers()))
+            trainable = {
+                name for name, p in model.named_parameters() if p.requires_grad
+            }
+            self.assertEqual(exported - buffers, trainable)
+            self.assertEqual(
+                len(exported & buffers), 9 if variant == "partial_omega" else 1
+            )
             for i, block in enumerate(model.backend.aggregator.frame_blocks):
                 self.assertEqual(block.training, variant == "partial_omega" and i >= 20)
             self.assertFalse(model.backend.dense_head.training)

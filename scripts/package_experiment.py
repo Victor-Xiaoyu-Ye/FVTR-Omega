@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from fvtr.io.artifacts import atomic_json, sha256
 from fvtr.io.dependencies import read_bundle, verify_local
 from fvtr.io.storage import Storage, join
+from fvtr.io.experiment import input_files, read_recipe
 
 
 FILES = (
@@ -29,8 +30,10 @@ def main():
         help="When provided, upload listed artifacts then bundle.json, with full readback hashes",
     )
     p.add_argument("--backend", default="auto")
+    p.add_argument("--recipe", help="Explicit v2 input recipe for scene-stage bundles")
     a = p.parse_args()
     root = Path(a.local)
+    files = input_files(read_recipe(a.recipe)[0]) if a.recipe else FILES
     if not a.destination:
         bundle = dict(
             schema="fvtr-experiment-v1",
@@ -41,7 +44,7 @@ def main():
                     sha256=sha256(root / name),
                     bytes=(root / name).stat().st_size,
                 )
-                for name in FILES
+                for name in files
             ],
         )
         path = root / "bundle.json"
@@ -52,7 +55,7 @@ def main():
         atomic_json(path, bundle)
         print("Bundle SHA256:", sha256(path))
         return
-    bundle = read_bundle(root / "bundle.json", FILES, "fvtr-experiment-v1")
+    bundle = read_bundle(root / "bundle.json", files, "fvtr-experiment-v1")
     verify_local(root, bundle)
     storage = Storage(a.backend)
     entries = bundle["files"] + [

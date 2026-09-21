@@ -408,6 +408,23 @@ def ensure_inputs(
     status_root=None,
     nodes=1,
 ):
+    if recipe.get("builder_version") == 2:
+        from fvtr.io.scene_experiment import ensure_scene_inputs
+
+        return ensure_scene_inputs(
+            local,
+            roots,
+            recipe,
+            deps,
+            node_rank,
+            build,
+            backend,
+            workers,
+            timeout,
+            interval,
+            status_root,
+            nodes,
+        )
     if nodes > 1:
         return ensure_parallel_inputs(
             local,
