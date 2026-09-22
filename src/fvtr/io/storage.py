@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from contextlib import nullcontext
+import hashlib
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import shutil
 import threading
@@ -93,30 +94,58 @@ class Storage:
             raise IOError(f"OBS status={response.status}, code={response.errorCode}")
         return response.body
 
+    @contextmanager
+    def _open_read(self, uri: str):
+        if not uri.startswith("obs://"):
+            with open(uri, "rb") as stream:
+                yield stream
+            return
+        kind, client = self._client()
+        if kind == "mox":
+            with self._mox_guard(), client.File(uri, "rb") as stream:
+                yield stream
+        else:
+            body = self._checked(client.getObject(*obs_parts(uri)))
+            stream = body.response
+            try:
+                yield stream
+            finally:
+                stream.close()
+
     def read_bytes(self, uri: str, max_bytes: int = 128 * 1024**2) -> bytes:
         for attempt in range(self.retries):
             try:
-                if not uri.startswith("obs://"):
-                    with open(uri, "rb") as f:
-                        body = f.read(max_bytes + 1)
-                else:
-                    kind, client = self._client()
-                    if kind == "mox":
-                        with self._mox_guard(), client.File(uri, "rb") as f:
-                            body = f.read(max_bytes + 1)
-                    else:
-                        b, key = obs_parts(uri)
-                        response = self._checked(client.getObject(b, key))
-                        stream = response.response
-                        try:
-                            body = stream.read(max_bytes + 1)
-                        finally:
-                            stream.close()
+                with self._open_read(uri) as stream:
+                    body = stream.read(max_bytes + 1)
                 if len(body) > max_bytes:
                     raise ValueError(f"Object exceeds read limit: {uri}")
                 if not body:
                     raise ValueError(f"Empty object: {uri}")
                 return body
+            except Exception:
+                if attempt + 1 == self.retries:
+                    raise
+                time.sleep(0.25 * 2**attempt)
+        raise AssertionError("Unreachable")
+
+    def checksum(self, uri: str, chunk_bytes: int = 8 * 1024**2) -> dict:
+        """Read the complete object in bounded chunks, including large weights.
+
+        Byte-returning reads retain their size limit. A failed stream is closed
+        and reopened; each retry starts a new digest from byte zero.
+        """
+        if type(chunk_bytes) is not int or chunk_bytes < 1:
+            raise ValueError("chunk_bytes must be a positive integer")
+        for attempt in range(self.retries):
+            try:
+                digest, size = hashlib.sha256(), 0
+                with self._open_read(uri) as stream:
+                    while block := stream.read(chunk_bytes):
+                        digest.update(block)
+                        size += len(block)
+                if not size:
+                    raise ValueError(f"Empty object: {uri}")
+                return dict(sha256=digest.hexdigest(), bytes=size)
             except Exception:
                 if attempt + 1 == self.retries:
                     raise

@@ -85,6 +85,25 @@ bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_scene_v8.sh
 
 ## 保存与查看
 
+### 2026-09-22：修复准备期大文件回读上限
+
+首次集群运行已导出181个stage tensors并生成bundle，但双份发布后的校验误用了默认128 MiB上限的 `read_bytes`；约620 MB的 `stage.safetensors` 因此触发 `Object exceeds read limit`。这一步尚未启动训练。改为分块完整SHA256后，文件格式、bundle内容和训练契约保持不变。
+
+本次失败重跑保留原三节点、`RUN_NAME` 和 `RESUME=0`，不要删除 `/cache/yexiaoyu/fvtr_omega/experiments/dl3dv_scene_v8.building/`。若本地缓存还在，会校验后复用场景验证缓存和stage导出；已有上传对象重新校验，正确时不重传。若更换了无缓存的集群节点，仍需重新准备缺失文件。此次完成发布前保持 `NNODES=3`，避免 `.building/bundle.json` 已固定的 `prepared_by_nodes` 内容发生变化；成功发布后的输入可跨节点数复用。
+
+默认准备状态目录包含master地址，同一地址重跑可能读到其他节点上一轮的failed状态。因此这次为所有节点指定同一个新的状态目录（后续再次失败重试需再换后缀），不用删除旧日志：
+
+```bash
+git -C /cache/yexiaoyu/FVTR-Omega pull --ff-only origin main
+export EXPERIMENT_STATUS_URL=obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448/fvtr_omega/runs/dl3dv_scene_v8/launcher/input-preparation/publish-retry-20260922
+
+RUN_NAME=dl3dv_scene_v8 RESUME=0 STOP_AFTER=30 \
+NNODES=3 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_scene_v8.sh
+```
+
+等30步及双写检查通过，再按前文使用 `RESUME=1 STOP_AFTER=0` 续训。成功发布的ready会绕过旧准备计划。
+
 个人结果目录：
 
 ```text

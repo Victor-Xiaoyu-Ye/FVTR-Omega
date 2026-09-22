@@ -45,6 +45,8 @@ v6 显式启用 `invalid_geometry.policy=resample_same_scene`，恢复契约升�
 
 本地 `/cache` 暂存文件使用原子重命名；输出目的地即使是文件系统路径，也可能是禁止 rename 的对象存储挂载。输入 ready 标记在本地完整生成，所有载荷回读校验后通过 Storage.copy 写入目的地，再回读确认标记内容；不得假设 `$OUTPUT_URL` 支持 POSIX 原子重命名。写入或回读失败必须阻止节点进入训练，另一目标仍独立尝试；读取方继续校验 ready、bundle 和文件 SHA256。
 
+权重等大对象的发布校验使用 `Storage.checksum`，本地/MoXing/OBS SDK 均按8 MiB块读取完整内容并计算SHA256，返回实际字节数；读取失败先关闭流，重新打开后从零计算。`read_bytes` 的128 MiB默认上限保留，供数组/元数据等需要返回完整bytes的调用使用，不能将权重发布重新接回该接口。只比较文件大小或ETag不能替代完整SHA。已有对象哈希正确时复用，损坏时按原发布规则修复；两目标独立尝试，ready最后发布。
+
 ## 几何输入输出
 
 v7 通过 `model.partial_unfreeze` 显式选择 aggregator 尾部成对 blocks 和 Camera Head trunk 尾部，固定解冻 camera_branch/token_norm/trunk_norm；要求 encoder 冻结、freeze_backend=false。模块选择及 train/eval 模式在 `models/trainability.py`，分组优化器和参数审计在 `training/optimizer.py`，位姿诊断在 `pose_metrics.py`，不得把训练策略混入 encoder 本体。冻结计算仍保留 adapter 所需反向路径。只对训练模式的解冻 aggregator block 启用 activation checkpointing。

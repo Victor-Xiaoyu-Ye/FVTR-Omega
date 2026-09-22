@@ -97,6 +97,81 @@ def fixture(root):
 
 
 class ClusterInputsTest(unittest.TestCase):
+    def test_publication_retries_existing_large_weights_without_byte_reads(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            built = root / "built"
+            recipe = fixture(built)
+            roots = [str(root / "a"), str(root / "b")]
+            weight_copies = []
+
+            class StreamOnlyStorage(Storage):
+                def read_bytes(self, uri, **kwargs):
+                    if uri.endswith(".safetensors"):
+                        raise ValueError("Object exceeds read limit: " + uri)
+                    return super().read_bytes(uri, **kwargs)
+
+                def copy(self, source, destination):
+                    if destination.endswith(".safetensors"):
+                        weight_copies.append(destination)
+                    return super().copy(source, destination)
+
+            class OldReadbackStorage(StreamOnlyStorage):
+                def checksum(self, uri, **kwargs):
+                    self.read_bytes(uri)  # Reproduce the old publication failure.
+                    return super().checksum(uri, **kwargs)
+
+            with self.assertRaisesRegex(IOError, "Object exceeds read limit"):
+                publish_snapshot(built, roots, recipe, OldReadbackStorage("local"))
+            self.assertEqual(len(weight_copies), 2)
+            self.assertFalse((root / "a/ready.json").exists())
+            self.assertFalse((root / "b/ready.json").exists())
+
+            storage = StreamOnlyStorage("local")
+            ready = publish_snapshot(built, roots, recipe, storage)
+            self.assertEqual(len(weight_copies), 2)  # Reused both uploaded objects.
+            for target in roots:
+                self.assertEqual(
+                    json.loads((Path(target) / "ready.json").read_text()), ready
+                )
+            corrupt = root / "a" / ready["snapshot"] / FILES[2]
+            corrupt.write_bytes(b"test damaged tail")
+            publish_snapshot(built, roots, recipe, storage)
+            self.assertEqual(len(weight_copies), 3)
+            self.assertEqual(sha256(corrupt), sha256(built / FILES[2]))
+
+    def test_package_upload_uses_complete_stream_checksum_and_reports_size(self):
+        module = script("package_experiment.py")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            built, remote = root / "built", root / "remote"
+            fixture(built)
+            remote.mkdir()
+
+            class StreamOnlyStorage(Storage):
+                def read_bytes(self, *args, **kwargs):
+                    raise AssertionError("Artifact verification must stream")
+
+            args = [
+                "package_experiment.py",
+                "--local",
+                str(built),
+                "--destination",
+                str(remote),
+                "--backend",
+                "local",
+            ]
+            with (
+                patch.object(module, "Storage", StreamOnlyStorage),
+                patch("sys.argv", args),
+            ):
+                module.main()
+            receipt = json.loads((built / "publication_receipt.json").read_text())
+            self.assertEqual(receipt["status"], "verified")
+            for entry in receipt["files"]:
+                self.assertEqual(entry["bytes"], (built / entry["path"]).stat().st_size)
+                self.assertEqual(entry["sha256"], sha256(remote / entry["path"]))
+
     def test_read_only_input_mode_does_not_start_a_new_audit(self):
         module = script("ensure_experiment.py")
         with tempfile.TemporaryDirectory() as temp:

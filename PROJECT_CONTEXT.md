@@ -1,5 +1,12 @@
 # Project context
 
+## v8 preparation publication fix, 2026-09-22
+
+- 用户集群日志确认源v7断点已下载，stage导出181 tensors / 154,875,913 elements成功，bundle SHA为 `a1ff1cd6285d9142320ddc6591e11e124cd7128554613fd5126e43b76f8dff26`。失败在双份发布后的完整回读校验，约620MB stage误走默认128MiB上限的`read_bytes`，两目标均报`Object exceeds read limit`，尚未进入训练。
+- 新增`Storage.checksum`：本地、MoXing File、OBS SDK流按8MiB块计算完整SHA和实际字节数，异常关闭并从字节0重试；`read_bytes`上限保留。`publish_snapshot`和`package_experiment`统一使用此接口，保留双目标独立尝试、坏副本修复、ready最后发布。数据、权重、bundle和训练契约均未变。
+- 重跑保持原`RUN_NAME=dl3dv_scene_v8 RESUME=0 NNODES=3`，保留`.building`目录；缓存存在时复用manifest、逐场景8帧检查和stage导出，已上传文件哈希正确则不重传。所有节点显式使用同一个新的`EXPERIMENT_STATUS_URL`，见`doc/EXPERIMENT_V8.md`的publish-retry-20260922命令，避免相同MASTER_ADDR下旧failed标记导致重跑连锁失败。输入尚未成功发布前不要改节点数，否则prepared_by_nodes改变会触发现有bundle不可变检查；发布成功后正常支持跨节点数复用输入。没有删除缓存或远端对象。
+- 86项完整CPU测试通过，新增覆盖超过128MiB后的尾部损坏、MoXing/SDK流关闭与重试归零、旧读取上限、双份失败后复用上传对象、损坏副本修复和独立打包CLI。D盘已有250,309,712字节FastViTHD权重用新接口核对SHA通过，Python tracemalloc峰值约16MiB；未下载新模型。75个Python compile、9个shell语法、变更基础lint/格式和diff检查通过。验证产物在`D:/workspace/FVTR-Omega-assets/validation/v8-publication/`，未执行集群MoXing/NPU复跑。
+
 ## v8 scene training handoff, 2026-09-21
 
 - 用户要求先普通分辨率场景训练，再做高分辨率。已准备 `train_scene_v8.sh`、配置及独立输入配方：256×448、全部5718训练场景、2/4/8/16帧窗口，SP=1；冻结范围与v7相同154,845,193参数。前四步依次覆盖四个帧数，之后按update+seed确定性选择；所有rank/累积微批同步，worker数和精确恢复不改变采样。这里不是一次处理整段数百帧，也不是全参数解冻。

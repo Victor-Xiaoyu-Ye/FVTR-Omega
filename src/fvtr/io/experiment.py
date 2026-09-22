@@ -232,16 +232,10 @@ def publish_snapshot(local, roots, recipe, storage=None):
                 uri = join(snapshot, item["path"])
                 if uri.replace("\\", "/") not in known:
                     storage.copy(str(local / item["path"]), uri)
-                if (
-                    hashlib.sha256(storage.read_bytes(uri)).hexdigest()
-                    != item["sha256"]
-                ):
+                if storage.checksum(uri)["sha256"] != item["sha256"]:
                     print(f"Repairing damaged input object: {uri}", flush=True)
                     storage.copy(str(local / item["path"]), uri)
-                    if (
-                        hashlib.sha256(storage.read_bytes(uri)).hexdigest()
-                        != item["sha256"]
-                    ):
+                    if storage.checksum(uri)["sha256"] != item["sha256"]:
                         raise ValueError(f"Remote input checksum differs: {uri}")
             # Never expose a partially uploaded payload via ready.json.
             if existing is None:

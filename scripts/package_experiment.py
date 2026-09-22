@@ -1,7 +1,6 @@
 """Build or upload an immutable experiment bundle; never overwrite different objects."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import sys
@@ -72,13 +71,13 @@ def main():
         uri = join(a.destination, item["path"])
         if uri not in existing:
             storage.copy(str(source), uri)
-        payload = storage.read_bytes(uri)
-        if hashlib.sha256(payload).hexdigest() != item["sha256"]:
+        checked = storage.checksum(uri)
+        if checked["sha256"] != item["sha256"]:
             raise ValueError(f"Remote object differs: {uri}; no overwrite attempted")
         receipts.append(
-            dict(path=item["path"], bytes=len(payload), sha256=item["sha256"])
+            dict(path=item["path"], bytes=checked["bytes"], sha256=item["sha256"])
         )
-        print("Verified", item["path"], len(payload), flush=True)
+        print("Verified", item["path"], checked["bytes"], flush=True)
     atomic_json(
         root / "publication_receipt.json",
         dict(status="verified", destination=a.destination, files=receipts),
