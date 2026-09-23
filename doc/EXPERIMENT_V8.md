@@ -4,6 +4,8 @@ v7 已预测深度、相机位姿和内参，并可反投影点云；它训练�
 
 这里的场景训练使用全部 5,718 个训练场景作为采样池，每次取一个多帧窗口；不是一次输入整段数百帧，也不表示解冻整个模型。6000 步按场景有放回采样，不保证每个原始帧都被遍历。
 
+按帧数使用对应的可用场景集合：2/4/8帧包含全部5718个场景，16帧包含5717个。清单中有1个场景仅12个可用帧，它继续参加2/4/8帧训练；不填充或重复帧，也不从manifest删除场景。该规则由 `data.view_scene_policy: eligible_by_views` 显式启用。
+
 ## 与 Ω 的帧数关系
 
 Ω [论文](https://arxiv.org/html/2605.15195v1) 的训练每次随机取 1–24 个视图并调整 batch size。我们使用的 [416-Reproduction 官方说明](https://github.com/facebookresearch/vggt-omega/blob/main/reproduction.md) 则是先 2–16 帧训练，再 2–32 帧微调；两种配方应区分。来源核对日期：2026-09-21。
@@ -51,6 +53,8 @@ P_pred = R_pred^T (unproject(depth_pred, K_pred) - t_pred)
 
 前四个 optimizer updates 依次使用 2/4/8/16 帧，让短检查覆盖所有输入形状；其后用 seed 和 update 编号的确定性哈希等概率选择四档。所有 rank 和同一次更新内的累积微批使用相同帧数。DataLoader worker 数与预取不影响选择，精确恢复继续原序列。3×8 时每步 24 个场景窗口，图像数随帧数为 48/96/192/384。不会为了增加帧数同时改变全局场景 batch。
 
+先确定全局帧数，再从至少拥有该数量可用帧的场景集合内均匀抽取场景，随后确定stride和帧窗口；不先抽一个过短场景再换场景。短场景可参与的帧数档位较少，因此整体曝光概率低于长场景，不能称为全场景等概率采样。任何场景连最小档位也不支持、或某个配置档位没有可用场景时仍报错。首次候选之后的几何重试继续严格留在已选场景内。
+
 固定双帧验证继续用于 `best`/`best_depth`（最低 AbsRel）、`best_pose`（AbsRel≤.2165 时最低相对首帧旋转误差），保留旧分组指标。新8帧结果独立记录为 `val_8v`，不替换原选模规则。比较跨版本时使用双帧协议；比较8帧表现时使用同一份新窗口快照。不同窗口的场景尺度不同，不应把双帧/8帧 point error 当作严格同协议结果相除。
 
 保留每个候选的 scene/frame/reference 身份。训练只对不足1%有效几何的窗口执行至多16次同场景确定性重采样，所有拒绝都记录；I/O/解码/相机错误仍失败。新8帧验证文件在发布前逐窗读取检查，构建期间允许至多32次同场景候选并保存拒绝记录，不移除场景；发布后验证窗口固定，不在评估时重新采样。
@@ -70,6 +74,8 @@ bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_scene_v8.sh
 ```
 
 确认 step0 双帧深度/相机指标复现 v7 step2000（AbsRel约 .203679、旋转约2.344°、相对旋转约4.641°，允许设备数值误差）；8帧评估覆盖1296窗口；前四步为2/4/8/16帧；各组梯度有限非零；无16帧OOM；24个rank和3个launcher正常退出，双份发布成功。该检查不证明收敛。`STOP_AFTER` 不改变6000步预算。
+
+启动时的 `view_sampling` 日志及 `view_sampling.json` 应显示 `eligible_scenes_by_views={"2":5718,"4":5718,"8":5718,"16":5717}`。2026-09-23的 `Mixed views would exclude scenes` 在构建训练集时退出，还没有训练断点；更新代码后按上面的 `RESUME=0` 命令重跑即可，保留已有输入及权重缓存。已发布输入可跳过准备阶段交换，不需要再创建新输入包。若其他实验已有旧采样策略的真实训练断点，必须另起run，不能把它当作新策略的精确续训。
 
 然后所有节点从同一 run 续跑：
 
@@ -113,11 +119,14 @@ obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448/fvtr_omega/
 另一份位于 `$OUTPUT_URL/fvtr_omega/dl3dv_scene_v8/`。本地位于 `/cache/yexiaoyu/fvtr_omega/runs/dl3dv_scene_v8/`。输入另存到个人 `fvtr_omega/dependencies/experiments/dl3dv_scene_v8/` 和 `$OUTPUT_URL/fvtr_omega/inputs/dl3dv_scene_v8/`，集群本地也有校验后的缓存。原模型依赖 v1 不变，没有新增 Hugging Face 模型下载。
 
 - `metrics.jsonl`、`tb/`、`dashboard.html`：train/val/val_8v，深度、位姿、点误差、组梯度和实际帧数。
+- `view_sampling.json`：manifest SHA、采样策略版本、每个帧数的可用场景数/有序ID集合SHA、短场景ID和可参与档位；各rank保存并双写，rank0也打印启动摘要。
 - `DI_throughput`：实际消费的 encoder patch tokens/s/npu，单卡每步为56/112/224/448 tokens；stdout、JSONL、TB精确标签和dashboard均保留。计时包含数据/前反向/更新，排除验证与保存，不是推理吞吐。
 - `evaluations/step_*.json`：旧双帧逐窗指标；`evaluations/8v/step_*.json`：8帧逐窗指标。其他rank文件在 `workers/rank*/` 对应目录。
 - `samples/step_*/` 与 `samples/8v/step_*/`：RGB/深度PNG，`geometry.npz` 保存所有视图，`predicted_scene.ply`/`target_scene.ply` 为共同参考坐标的彩色点云。PNG最多显示2/4帧，点云按像素stride8且使用GT有效mask，不经过ICP、mesh融合或逐帧尺度拟合。`sample.json` 明示口径。
-- 完整 checkpoint、latest/best/best_depth/best_pose/final 指针、发布状态及采样拒绝审计沿用原协议。v8 使用 `fvtr-training-v5`，固定新增帧数序列、点损失版本及8帧验证文件SHA。
+- 完整 checkpoint、latest/best/best_depth/best_pose/final 指针、发布状态及采样拒绝审计沿用原协议。当前v8使用 `fvtr-training-v6`，在v5的帧数序列、点损失版本及8帧验证文件SHA之外，固定按帧数选择场景的策略版本、场景数和集合SHA。未启用新策略的旧配置保留原契约与采样行为。
 
 本地检查与真实模型接口验证不等同于910B/BF16/HCCL/MoXing实测。本机没有提交 ModelArts 作业，集群结果以这轮实际输出为准。
 
 本地验证：78项完整测试通过，涵盖多worker/多rank/累积/续训的帧数身份、三维点监督与梯度、源阶段全部参数和缓冲区覆盖、真实训练循环中断/恢复、三节点分片构建及两节点复用（含旧准备计划）、双份保存及完整8帧数值/点云预览。已有两份真实预训练权重在CPU FP32上完成2/4/8/16帧前向及双帧反向/AdamW更新，四个训练组梯度有限非零。此检查使用合成RGB和固定随机adapter，并非v7精度复现，也未实测16帧NPU训练显存。日志在本机 `D:/workspace/FVTR-Omega-assets/validation/v8-scene/`。
+
+2026-09-23短场景修复后：90项完整CPU测试通过，包含按帧数分池、跨worker/rank采样身份、真实训练循环精确恢复和审计双写；与集群同SHA的真实manifest通过24rank×30步元数据采样回放，共720个窗口，未实读RGB/depth。76个Python compile、9个shell语法及变更lint/格式/diff检查通过。日志在 `D:/workspace/FVTR-Omega-assets/validation/v8-short-scenes/`，本次尚未在910B复跑。

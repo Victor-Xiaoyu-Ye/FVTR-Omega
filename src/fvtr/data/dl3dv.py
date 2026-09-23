@@ -13,7 +13,7 @@ from torch.utils.data import Dataset
 
 from fvtr.io.storage import Storage, join
 from .sampling import InsufficientGeometryError, geometry_sampling_policy
-from .view_schedule import validate_view_counts
+from .view_schedule import validate_view_counts, build_scene_pools
 
 
 MODALITIES = {
@@ -135,6 +135,7 @@ class DL3DVOnline(Dataset):
         window_manifest=None,
         invalid_geometry=None,
         view_counts=None,
+        view_scene_policy="require_all",
     ):
         self.storage = Storage(backend)
         payload = self.storage.read_bytes(str(manifest), max_bytes=128 * 1024**2)
@@ -157,13 +158,27 @@ class DL3DVOnline(Dataset):
             max_stride,
         )
         self.view_counts = validate_view_counts(view_counts)
+        if view_scene_policy not in ("require_all", "eligible_by_views"):
+            raise ValueError("Unknown view_scene_policy")
+        if not self.view_counts and view_scene_policy != "require_all":
+            raise ValueError("view_scene_policy requires mixed view_counts")
+        self.scene_pools, self.view_sampling_report = {}, None
         if self.view_counts:
             if split != "train" or window_manifest:
                 raise ValueError("Mixed view counts are training-only")
-            if any(len(s["frames"]) < max(self.view_counts) for s in self.scenes):
-                raise ValueError(
-                    "Mixed views would exclude scenes from the pinned catalog"
-                )
+            if view_scene_policy == "eligible_by_views":
+                if views != self.view_counts[0]:
+                    raise ValueError(
+                        "Base views must equal the minimum mixed view count"
+                    )
+                # Retain the full split, rejecting rather than dropping a scene
+                # that cannot participate even at the minimum view count.
+                self.scenes = [
+                    s for s in self.manifest["scenes"] if s["split"] == split
+                ]
+            self.scene_pools, self.view_sampling_report = build_scene_pools(
+                self.scenes, self.view_counts, view_scene_policy
+            )
         self.min_valid_fraction = min_valid_fraction
         self.geometry_sampling = geometry_sampling_policy(invalid_geometry)
         # Validation always uses the original window and fails on invalid geometry.
@@ -234,7 +249,8 @@ class DL3DVOnline(Dataset):
             ids = [scene["frames"].index(f) for f in window["frame_ids"]]
             return self._load_window(scene, ids, index)
         rng = np.random.default_rng(np.random.SeedSequence([self.seed, int(index)]))
-        scene = self.scenes[int(rng.integers(len(self.scenes)))]
+        pool = self.scene_pools[views] if self.view_counts else self.scenes
+        scene = pool[int(rng.integers(len(pool)))]
         frames = scene["frames"]
         limit = max(1, min(self.max_stride, (len(frames) - 1) // max(1, views - 1)))
         rejected = []
@@ -242,7 +258,7 @@ class DL3DVOnline(Dataset):
             self.geometry_sampling["max_attempts"] if self.resample_geometry else 1
         )
         for attempt in range(attempts):
-            # The first draw is identical to v5. Retry draws use the same index's
+            # Fixed-view first draws remain identical to v5. Retries use the index's
             # private RNG, so workers, prefetch and restart cannot change selection.
             stride = int(rng.integers(1, limit + 1))
             start = int(rng.integers(len(frames) - (views - 1) * stride))

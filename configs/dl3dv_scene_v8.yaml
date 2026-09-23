@@ -18,6 +18,7 @@ data:
   manifest: ${FVTR_EXPERIMENT}/manifests/dl3dv_full.json
   views: 2
   view_counts: [2, 4, 8, 16]
+  view_scene_policy: eligible_by_views
   resolution:
   - 256
   - 448

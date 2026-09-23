@@ -66,6 +66,8 @@ v7 恢复契约 `fvtr-training-v4` 固定 sample_offset、分组 LR/参数量、
 
 v8 使用独立配置进行普通分辨率多帧训练，见 [实验协议](EXPERIMENT_V8.md)。`data/view_schedule.py` 按optimizer update选择2/4/8/16帧，`IndexedBatches` 将 `(sample_index, views)` 传入数据集；不得依赖worker内可变状态或DDP各rank独立选帧数。`data.views=2` 保留主验证口径，新增8帧验证使用单独文件、路径和phase，不能覆盖旧窗口或选模规则。
 
+`data.view_scene_policy=eligible_by_views` 显式为各帧数构建有足够帧的场景集合，使用全局sample index的私有RNG在该集合内直接选场景；严禁补帧、改变各rank实际帧数或先选短场景再悄悄替换。完整train split必须能参与最小档位，所有档位必须非空；默认`require_all`保留旧严格行为。新恢复契约`fvtr-training-v6`固定策略version=1、每档场景数/有序ID集合SHA和短场景清单；`view_sampling.json`及rank0启动日志公开该分布，所有rank共识校验后才训练。固定双帧/8帧验证去掉这两个训练专用配置项，原窗口身份保持不变。
+
 `models/stage_initialization.py` 导出源partial policy涉及的全部参数与持久缓冲区，按模块布局/名称/形状/dtype检查后与固定base权重strict合并。此初始化独立于adapter初始化和完整resume；新阶段不得仅导出adapter而丢弃已微调Ω。`losses.scene_points` 通过预测depth/K/w2c得到共同参考坐标点，使用GT场景尺度监督，保持几何FP32和到depth/pose/K的梯度。当前是三维点监督，未实现跨视图对应损失。
 
 恢复契约 `fvtr-training-v5` 增加view_counts、view_schedule_version、scene_loss_version及额外验证window SHA/视图数/周期/样本数/分辨率，保留v4的trainability、样本偏移、组选模状态。新输入配方 `fvtr-input-recipe-v2` / builder2复用旧catalog/windows，通过`data/scene_windows.py`分片验证新8帧窗口，`io/scene_experiment.py`负责交换、汇总、阶段导出和双份发布。IO错误不能被当作无效几何重采样；任何场景丢失都拒绝发布。输入成功发布后读取ready可绕过旧准备计划，支持不同节点数复用；训练精确恢复仍固定world size。

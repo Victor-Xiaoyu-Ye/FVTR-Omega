@@ -1,5 +1,13 @@
 # Project context
 
+## v8 short-scene sampling fix, 2026-09-23
+
+- 用户集群在数据集初始化报 `Mixed views would exclude scenes from the pinned catalog`，尚未建立训练断点。核对本地与输入配方相同SHA的真实manifest：5718个训练场景全部支持2/4/8帧，仅 `1K/2e00e376bd0e32e6f10003c5a498d4e05ad3923ad7cbfdf601323ada6bcfe9cb` 有12个可用帧，16帧池为5717场景；648个验证场景全部支持16帧。上一版错误要求所有场景都支持最大帧数。
+- v8显式启用 `view_scene_policy: eligible_by_views`：先按原全rank一致的update序列确定2/4/8/16，再从该档的可用场景池均匀抽样。短场景继续参与2/4/8，不填充重复帧、不按rank降帧数、不在加载失败后换场景；不足最小帧数或某档无可用场景仍失败。整体并非所有场景等概率，长场景有额外16帧参与机会。旧配置默认严格策略，原采样行为保留。
+- `fvtr-training-v6` 在恢复契约中固定采样版本、每档场景数、有序ID集合SHA及短场景说明，并跨rank校验一致性；各rank保存并双写 `view_sampling.json`，rank0打印摘要。固定双帧/8帧验证去掉训练专用策略，验证窗口、loss、模型、DI吞吐口径、输入配方和权重不变。
+- 全部节点更新同一main后，以原 `RUN_NAME=dl3dv_scene_v8 RESUME=0 STOP_AFTER=30 NNODES=3 NPROC_PER_NODE=8` 重跑；此次已到训练入口，已发布ready输入直接复用，无需删除缓存或重新导出/上传权重。30步检查后 `RESUME=1 STOP_AFTER=0`。若另有旧采样契约下已训练的断点，不允许冒充精确续训。
+- 90项完整CPU测试通过，包括短场景各档覆盖、不重复帧、不同worker/rank/累积/恢复的样本身份、同场景几何重试、IO错误传播及真实训练循环精确恢复/审计双写。真实固定manifest另通过24rank×30步共720个元数据窗口回放，未实读这些窗口的RGB/depth。76个Python compile、9个shell语法、变更lint/格式与diff检查通过。验证产物在 `D:/workspace/FVTR-Omega-assets/validation/v8-short-scenes/`；未执行NPU/HCCL/MoXing集群复跑。
+
 ## v8 preparation publication fix, 2026-09-22
 
 - 用户集群日志确认源v7断点已下载，stage导出181 tensors / 154,875,913 elements成功，bundle SHA为 `a1ff1cd6285d9142320ddc6591e11e124cd7128554613fd5126e43b76f8dff26`。失败在双份发布后的完整回读校验，约620MB stage误走默认128MiB上限的`read_bytes`，两目标均报`Object exceeds read limit`，尚未进入训练。

@@ -100,7 +100,11 @@ def train(config, stop_after=0):
         raise ValueError("Exactly two distinct output destinations are required")
     trainset = DL3DVOnline(split="train", **cfg["data"])
     eval_config = cfg.get("evaluation", {})
-    eval_data = {k: v for k, v in cfg["data"].items() if k != "view_counts"}
+    eval_data = {
+        k: v
+        for k, v in cfg["data"].items()
+        if k not in ("view_counts", "view_scene_policy")
+    }
     evalset = DL3DVOnline(
         split="val",
         **eval_data,
@@ -222,6 +226,9 @@ def train(config, stop_after=0):
             )
             for item, ds, _ in additional_evaluations
         ]
+        if cfg["data"].get("view_scene_policy") == "eligible_by_views":
+            contract["schema"] = "fvtr-training-v6"
+            contract["training_view_scene_sampling"] = trainset.view_sampling_report
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     try:
         rt.require_consensus(digest, "Training contract")
@@ -303,6 +310,14 @@ def train(config, stop_after=0):
                 config=cfg,
             ),
         )
+        if "training_view_scene_sampling" in contract:
+            report = dict(
+                manifest_sha256=trainset.fingerprint,
+                **contract["training_view_scene_sampling"],
+            )
+            atomic_json(local_root / "view_sampling.json", report)
+            if rt.rank == 0:
+                print(json.dumps(dict(view_sampling=report)), flush=True)
         model = build_model(cfg["model"])
         if initialization and not resume:
             receipt = apply_initialization(
@@ -457,7 +472,11 @@ def train(config, stop_after=0):
                         contract=contract,
                         metrics_history=history,
                     )
-                    if contract["schema"] in ("fvtr-training-v4", "fvtr-training-v5"):
+                    if contract["schema"] in (
+                        "fvtr-training-v4",
+                        "fvtr-training-v5",
+                        "fvtr-training-v6",
+                    ):
                         state.update(
                             best_pose=best_pose,
                             trainability_sha256=trainability["sha256"]

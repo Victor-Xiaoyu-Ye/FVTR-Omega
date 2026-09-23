@@ -8,6 +8,8 @@ v5 曾遇到未被首/中/尾抽查覆盖的低有效几何窗口。[v6 入口](
 
 训练从两帧开始，让首个 baseline 就覆盖 Ω 的跨帧 attention 和第一帧参考坐标；单帧用于 encoder/输出接口检查。之后增加帧数，保持数据、分辨率与损失协议可比较。
 
+v8显式按帧数选择可用场景：2/4/8帧覆盖5718个，16帧使用5717个；唯一只有12个可用帧的场景保留在较短窗口训练中。启动日志和`view_sampling.json`记录该分布，恢复契约固定它；训练帧数仍在所有rank间一致。
+
 ## 已核对的数据
 
 OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1/DL3DV-ALL-480P-NEW/processed_dl3dv_ours`，depth/sky/outlier 在 `DL3DV_v1/processed_dl3dv_ours`，按同一个 `group/scene/dense/frame` 对齐。
