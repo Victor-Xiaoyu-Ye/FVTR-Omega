@@ -170,7 +170,25 @@ class Storage:
         elif dr and not sr:
             self._checked(client.putFile(*obs_parts(destination), file_path=source))
         else:
-            raise ValueError("Remote-to-remote copies are not part of this interface")
+            self._checked(
+                client.copyObject(*obs_parts(source), *obs_parts(destination))
+            )
+
+    def object_size(self, uri: str) -> int | None:
+        """Return object bytes, or None only for a missing object; errors propagate."""
+        if not uri.startswith("obs://"):
+            try:
+                return Path(uri).stat().st_size
+            except FileNotFoundError:
+                return None
+        kind, client = self._client()
+        if kind == "mox":
+            with self._mox_guard():
+                return int(client.get_size(uri)) if client.exists(uri) else None
+        response = client.getObjectMetadata(*obs_parts(uri))
+        if response.status == 404:
+            return None
+        return int(self._checked(response).contentLength)
 
     def list(self, prefix: str, delimiter: str = "/") -> list[dict]:
         if not prefix.startswith("obs://"):

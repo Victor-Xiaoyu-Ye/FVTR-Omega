@@ -49,6 +49,8 @@ v6 显式启用 `invalid_geometry.policy=resample_same_scene`，恢复契约升�
 
 ## 几何输入输出
 
+WAI载荷补齐是独立I/O流程：`io/wai_repair.py`核对固定索引、元数据身份及声明文件SHA，`io/wai_repair_sync.py`检查节点分片并同步结束，CLI只编排，不修改训练adapter。Storage增加OBS到OBS COPY和区分缺失/错误的大小查询，MoXing沿用平台copy。只写缺失/零字节载荷，非空冲突及元数据差异报错，不自动改坐标、标注来源或划分。全节点双份报告发布完成才退出，job ID不可复用；成功不等于训练manifest。见 [WAI_DATA_REPAIR.md](WAI_DATA_REPAIR.md)。
+
 v7 通过 `model.partial_unfreeze` 显式选择 aggregator 尾部成对 blocks 和 Camera Head trunk 尾部，固定解冻 camera_branch/token_norm/trunk_norm；要求 encoder 冻结、freeze_backend=false。模块选择及 train/eval 模式在 `models/trainability.py`，分组优化器和参数审计在 `training/optimizer.py`，位姿诊断在 `pose_metrics.py`，不得把训练策略混入 encoder 本体。冻结计算仍保留 adapter 所需反向路径。只对训练模式的解冻 aggregator block 启用 activation checkpointing。
 
 v7 恢复契约 `fvtr-training-v4` 固定 sample_offset、分组 LR/参数量、解冻策略、位姿诊断版本、验证分组 SHA 与模型选择规则；完整 checkpoint 还核对实际 trainability SHA。新阶段只初始化 v6 adapter，重置优化器；从全局样本72000接续数据流。`best.json/best_depth.json` 按 AbsRel；`best_pose.json` 在 AbsRel≤.2165 时按相对首帧旋转误差选取。新增别名同样最后发布。旧配置保留 v1–v3 行为与精确恢复。

@@ -1,5 +1,14 @@
 # Project context
 
+## Completed v8 and WAI repair handoff, 2026-09-24
+
+- v8完整结束：24rank complete/6000、3launcher exit0、27回执synced。25次双帧×2592窗口及13次8帧×1296窗口全部核对身份、覆盖和聚合；step0公共指标逐窗复现v7 step2000，新增loss差值由0.5×point L1解释。双帧最终AbsRel=.199340、旋转2.227°、相对旋转4.394°；8帧AbsRel=.275993→.224970、相对旋转17.012°→11.334°。后期收益变小，位姿未达到Ω水平；8帧原版Ω对照仍缺。详见doc/RESULT_V8.md及D:/workspace/FVTR-Omega-assets/validation/cluster-v8-review/。
+- 双帧best/best_pose在5750，SHA706656491672d975fb4697a875ced9d521959122950f9c0c6bdbccbe6e889355；latest/final在6000，SHAf8eadaa27f6029f19a9b2471c5d323e9c4d07b73aa2135ce18892704905cefc0。本次确认对象存在/大小，未下载重哈希。16帧最后1000步数据等待占82.12%，DI176.63tokens/s/npu，不能当推理速度。本轮未修改训练配置、启动新训练或合入HR/SP。
+- 新增WAI数据全量元数据存在性检查：12413目录、12244索引场景；非DL3DV完整列出15场景引用文件并实读60帧。ScanNet++ v2索引956、MVS-Synth120适合优先做adapter；仅抽样通过。DL3DV跨1K–11K抽查88场景，46缺首尾RGB，84缺监督载荷、4缺字段。PointOdyssey全量146场景273187帧中22场景35876帧有反射/非正交矩阵，暂不加入训练，不自动修正。
+- 用户确认迁移结束需要补齐。新增configs/wai_dl3dv_repair.json及scripts/cluster/repair_wai_dl3dv.sh，固定10462场景索引SHA和原WAI来源；按node分片，先核对源/目标元数据相同，只补缺失/空载荷并完整SHA校验，可校验已有文件，非空冲突不覆盖。双写逐对象/场景/节点/全局报告，全节点完成并双写后退出，所有卡默认占用256MiB直到结束；支持改节点数重试，每次须新共享REPAIR_JOB_ID。数据补齐不改scene_meta、split或当前训练数据源，不生成训练ready。
+- 实际OBS只读工具检查4K_c158d4251540275fd2b04310e0753d5a064d4e1099a07d66f114e6b6e751f9b0：源/目标metadata一致、1641声明载荷源端齐全非零而目标全缺。未执行远端复制；后续在集群运行，真实MoXing复制待验证。源RGB476×267、深度640×480；现有DL3DVOnline不能直接接WAI，需要后续adapter/几何验收。见doc/WAI_DATA_REPAIR.md。
+- 本地98项完整测试通过，含三节点/空分片/全局汇总、错误传播、换节点数重跑、job ID复用拒绝、空文件和校验失败、原训练回归；80个Python compile、10个shell语法及变更lint/格式/diff检查通过。日志在D:/workspace/FVTR-Omega-assets/validation/wai-repair-smoke/。本机CPU测试不替代NPU/MoXing集群验收。
+
 ## v8 short-scene sampling fix, 2026-09-23
 
 - 用户集群在数据集初始化报 `Mixed views would exclude scenes from the pinned catalog`，尚未建立训练断点。核对本地与输入配方相同SHA的真实manifest：5718个训练场景全部支持2/4/8帧，仅 `1K/2e00e376bd0e32e6f10003c5a498d4e05ad3923ad7cbfdf601323ada6bcfe9cb` 有12个可用帧，16帧池为5717场景；648个验证场景全部支持16帧。上一版错误要求所有场景都支持最大帧数。

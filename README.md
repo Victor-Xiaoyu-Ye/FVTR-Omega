@@ -2,7 +2,7 @@
 
 DL3DV 上的低分辨率重建 baseline：官方 FastViTHD S4 → 可训练适配器 → 预训练 VGGT-Ω Transformer → 相机与深度。
 
-当前关闭 High-Res Memory 和 Scene Parallel，配置明确限定 `SP=1`。DDP 可以使用多卡，每个 rank 处理完整场景窗口。[v7 有限解冻](doc/EXPERIMENT_V7.md) 已完成3×8 NPU、2000步，固定双帧验证 AbsRel=.203679、旋转2.344°；[原版 Ω 对照](doc/OMEGA_REFERENCE_V6.md) 为.203984和.189°，位姿仍有明显差距。下一阶段 [v8 多帧场景训练](doc/EXPERIMENT_V8.md) 保持256×448、同一解冻范围，继承v7全部已微调参数，使用2/4/8/16帧窗口、共同参考坐标的三维点监督及独立8帧验证。
+当前关闭 High-Res Memory 和 Scene Parallel，配置明确限定 `SP=1`。DDP 可以使用多卡，每个 rank 处理完整场景窗口。[v8 多帧场景训练](doc/EXPERIMENT_V8.md) 已完成3×8 NPU、6000步，保持256×448和有限解冻范围。最终双帧/8帧AbsRel分别为.199340/.224970，8帧相对旋转从17.01°降至11.33°；双帧选出的最佳断点在5750步。位姿仍有明显差距，见 [完整复盘](doc/RESULT_V8.md)。
 
 v5 曾遇到未被首/中/尾抽查覆盖的低有效几何窗口。[v6 入口](doc/EXPERIMENT_V6.md) 复用同一输入快照与固定验证集，在训练中显式启用有上限、可追溯的同场景重采样；本次72,000窗口仅23个触发重试。Ω公开训练名单与当前572/648验证场景重叠，因此这是域内压缩回归验证，不能当作zero-shot泛化结果。
 
@@ -12,6 +12,8 @@ v8显式按帧数选择可用场景：2/4/8帧覆盖5718个，16帧使用5717个
 
 ## 已核对的数据
 
+新增个人目录 `dataset/wai_dataset/` 已检查索引和元数据；ScanNet++ v2/MVS-Synth抽样通过，DL3DV副本有大量缺文件，PointOdyssey有位姿问题。独立的 [集群分片补齐入口](doc/WAI_DATA_REPAIR.md) 按匹配源补齐DL3DV并双写报告；尚未执行全量复制或接入WAI训练adapter。当前训练继续使用下面的旧DL3DV处理格式。
+
 OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1/DL3DV-ALL-480P-NEW/processed_dl3dv_ours`，depth/sky/outlier 在 `DL3DV_v1/processed_dl3dv_ours`，按同一个 `group/scene/dense/frame` 对齐。
 
 第一批 manifest 含 32 个场景、10,699 个完整帧，按场景哈希划分 28 train / 4 val。v5 对当前 OBS processed 目录中的可用场景扩大审计，并保留原场景的 train/val 归属；具体规模和检查范围见 [数据协议](doc/DATA.md)。每个验证场景的固定窗口独立于 world size。这是内部微调划分，不是官方泛化测试划分。
@@ -20,7 +22,7 @@ OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1
 
 ## 在集群启动
 
-当前下一步使用 [v8 入口与30步检查命令](doc/EXPERIMENT_V8.md#集群准备与启动)：`scripts/cluster/train_scene_v8.sh`。沿用两份已有模型依赖，在集群导出v7已微调模块，复用原数据/双帧窗口，并由各节点分片检查新增8帧窗口；无需本地上传。以下保留 v5/pilot 的准备说明，已有依赖无需重建。
+v8已完成，历史启动过程见 [v8 入口](doc/EXPERIMENT_V8.md#集群准备与启动)。当前数据补齐作业使用 [WAI入口](doc/WAI_DATA_REPAIR.md#集群启动)，不启动新训练。以下保留 v5/pilot 的准备说明，已有依赖无需重建。
 
 v5 本次使用 3 节点 × 8 NPU，节点数可随平台分配更改。直接运行 `scripts/cluster/train_full_adapter.sh`：三个节点分片审计场景和验证窗口，node 0 校验汇总、导出 adapter 并双写输入，然后一起进入训练。按用户要求，准备阶段所有节点的每张卡默认保留 256 MiB 显存缓冲区，训练前退出占用进程并确认释放。所有处理都在集群完成，无需本地上传输入压缩包。完整命令和 Ω 对照见 [v5 实验](doc/EXPERIMENT_V5.md)；以下旧 pilot 的模型依赖 v1 已有副本可直接复用。
 
