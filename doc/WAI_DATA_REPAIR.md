@@ -27,7 +27,7 @@ obs://yw-ads-training-gy1/data/external/personal/s00587161/data/g00833899/spatia
 
 真实OBS只读检查场景 `4K_c158d4251540275fd2b04310e0753d5a064d4e1099a07d66f114e6b6e751f9b0`：源/目标元数据内容一致，源端1641个声明对象均存在且非零，目标1641个均缺失。源RGB为476×267、MVSAnywhere深度为640×480，已实际解码。后续WAI adapter必须处理模态尺寸和内参，现有 `DL3DVOnline` 的旧NPY/NPZ布局不能直接换root使用。
 
-诊断在本机D盘 `FVTR-Omega-assets/validation/current-review-20260923/`，工具smoke在 `validation/wai-repair-smoke/`。本次没有执行远端数据复制，真实MoXing复制和全库补齐待集群运行。PointOdyssey不自动做SVD修正或加入训练。
+诊断在本机D盘 `FVTR-Omega-assets/validation/current-review-20260923/`，工具smoke在 `validation/wai-repair-smoke/`。后续集群已补齐129场景，但2026-09-24因利用率低于2%持续两小时被平台停止；全量未完成，修复后的保活与重跑命令见 [CPU_JOBS.md](CPU_JOBS.md)。PointOdyssey不自动做SVD修正或加入训练。
 
 ## 复制契约
 
@@ -55,7 +55,7 @@ bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/repair_wai_dl3dv.sh
 
 默认 `APPLY=0 VERIFY_EXISTING=0` 只列计划；上述命令显式开启补齐及已有文件校验。可先加 `REPAIR_SCENE=4K_c158d4251540275fd2b04310e0753d5a064d4e1099a07d66f114e6b6e751f9b0` 检查单场景权限/复制，之后全量作业换job ID并去掉此限制。
 
-默认全部节点每卡保留256MiB，等待其他节点时也保留，全部分片及双份报告完成后停止并释放。可用 `HOLD_NPU_MEMORY=0` 关闭或用 `HOLD_NPU_MIB` 改大小。每节点4个处理线程；MoXing调用有进程级串行保护，线程数不代表MoXing一定并发。该作业不训练模型，不输出伪DI；训练入口DI协议不变。
+默认全部节点每卡保留256MiB并独立持续执行4096矩阵GEMM，等待其他节点时继续计算；全部分片及双份报告完成后退出释放。实际利用率记录在launcher内，不能只用显存判断是否达到平台2%阈值。可用 `HOLD_NPU_MEMORY=0` 显式关闭；其他参数见 [CPU_JOBS.md](CPU_JOBS.md)。每节点4个处理线程；MoXing调用有进程级串行保护，线程数不代表MoXing一定并发。该作业不训练模型，不输出伪DI；训练入口DI协议不变。
 
 节点结束时通过共享OBS交换带SHA的run/summary，逐节点核对分片覆盖，双写 `global_summary.json` 并互相确认后才退出。异常节点发布失败状态；缺失节点受 `REPAIR_WAIT_SECONDS` 限制，默认每次等待最多86400秒。硬杀或平台回收可能留下部分结果，重试按实际对象重新校验，不信任旧成功标记。
 

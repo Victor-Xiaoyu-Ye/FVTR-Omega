@@ -38,31 +38,9 @@ if [[ "${NNODES}" == 1 ]]; then MASTER_ADDR="${MASTER_ADDR:-127.0.0.1}"; fi
 export ASCEND_PROCESS_LOG_PATH="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/npu"
 mkdir -p "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}"
 SYNC_PID=""
-MEMORY_HOLD_PID=""
-stop_memory_hold() {
-  if [[ -n "${MEMORY_HOLD_PID}" ]]; then
-    local hold_code=0
-    kill -TERM "${MEMORY_HOLD_PID}" 2>/dev/null || true
-    local release_deadline=$((SECONDS + 30))
-    while kill -0 "${MEMORY_HOLD_PID}" 2>/dev/null; do
-      if (( SECONDS >= release_deadline )); then
-        kill -KILL "${MEMORY_HOLD_PID}" 2>/dev/null || true
-        break
-      fi
-      sleep 1
-    done
-    wait "${MEMORY_HOLD_PID}" || hold_code=$?
-    MEMORY_HOLD_PID=""
-    if [[ "${hold_code}" != 0 ]]; then
-      echo "NPU memory holder exited with ${hold_code}; refusing to start training" >&2
-      return "${hold_code}"
-    fi
-  fi
-}
 finish() {
   code=$?
   trap - EXIT
-  stop_memory_hold || code=70
   if [[ -n "${SYNC_PID}" ]]; then kill "${SYNC_PID}" 2>/dev/null || true; wait "${SYNC_PID}" 2>/dev/null || true; fi
   "${PYTHON_BIN}" - "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}" "${code}" <<'PY'
 import sys,time
@@ -91,32 +69,24 @@ printf 'Launcher: %s\nSource revision: %s\n' "${SCRIPT_DIR}/train_baseline.sh" "
 SYNC_PID=$!
 HOLD_NPU_MEMORY="${HOLD_NPU_MEMORY:-1}"
 [[ "${HOLD_NPU_MEMORY}" == 0 || "${HOLD_NPU_MEMORY}" == 1 ]] || { echo 'HOLD_NPU_MEMORY must be 0 or 1' >&2; exit 2; }
-if [[ "${HOLD_NPU_MEMORY}" == 1 ]]; then
-  MEMORY_HOLD_DIR="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/memory-hold-${BASHPID}"
-  "${PYTHON_BIN}" "${PROJECT}/scripts/hold_npu_memory.py" \
-    --devices "${NPROC_PER_NODE}" --mib "${HOLD_NPU_MIB:-256}" \
-    --directory "${MEMORY_HOLD_DIR}" --parent-pid "$$" &
-  MEMORY_HOLD_PID=$!
-  HOLD_DEADLINE=$((SECONDS + 300))
-  while [[ ! -f "${MEMORY_HOLD_DIR}/ready.json" ]]; do
-    if ! kill -0 "${MEMORY_HOLD_PID}" 2>/dev/null; then
-      wait "${MEMORY_HOLD_PID}" || true
-      MEMORY_HOLD_PID=""
-      echo 'NPU memory reservation failed before preparation' >&2
-      exit 70
-    fi
-    if (( SECONDS >= HOLD_DEADLINE )); then
-      echo 'Timed out waiting for NPU memory reservation' >&2
-      exit 70
-    fi
-    sleep 1
-  done
-fi
+run_cpu_stage() {
+  if [[ "${HOLD_NPU_MEMORY}" == 0 ]]; then
+    "${PYTHON_BIN}" "$@"
+  else
+    "${PYTHON_BIN}" "${PROJECT}/scripts/run_cpu_job.py" \
+      --devices "${NPROC_PER_NODE}" --mib "${HOLD_NPU_MIB:-256}" \
+      --matrix-size "${HOLD_NPU_MATRIX_SIZE:-4096}" \
+      --active-seconds "${HOLD_NPU_ACTIVE_SECONDS:-2}" \
+      --period-seconds "${HOLD_NPU_PERIOD_SECONDS:-2}" \
+      --directory "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/cpu-stage-${BASHPID}-${RANDOM}" \
+      -- "${PYTHON_BIN}" "$@"
+  fi
+}
 STAGE_ARGS=(--root "${DEPS_URL}")
 printf 'Dependency source (%s): %s\nDependency cache (%s): %s\n' "${DEPS_URL_ORIGIN}" "${DEPS_URL}" "${DEPS_CACHE_ORIGIN}" "${FVTR_DEPS}"
 if [[ -n "${DEPS_MIRROR_URL:-}" ]]; then STAGE_ARGS+=(--root "${DEPS_MIRROR_URL}"); fi
 if [[ "${DEPS_REFRESH}" == 1 ]]; then STAGE_ARGS+=(--refresh); fi
-"${PYTHON_BIN}" "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --local "${FVTR_DEPS}"
+run_cpu_stage "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --local "${FVTR_DEPS}"
 if [[ -n "${EXPERIMENT_URL:-}" ]]; then
   : "${FVTR_EXPERIMENT:?Set FVTR_EXPERIMENT for the experiment bundle}"
   EXPERIMENT_ARGS=(--root "${EXPERIMENT_URL}")
@@ -127,15 +97,14 @@ if [[ -n "${EXPERIMENT_URL:-}" ]]; then
       --status-root "${EXPERIMENT_STATUS_URL:-${FVTR_MIRROR_OUTPUT}/launcher/input-preparation/${MASTER_ADDR}}"
       --workers "${INPUT_WORKERS:-16}" --timeout "${INPUT_WAIT_SECONDS:-21600}")
     if [[ "${EXPERIMENT_BUILD:-0}" == 1 && "${RESUME}" == 0 ]]; then EXPERIMENT_ARGS+=(--build); fi
-    "${PYTHON_BIN}" "${PROJECT}/scripts/ensure_experiment.py" "${EXPERIMENT_ARGS[@]}" --local "${FVTR_EXPERIMENT}"
+    run_cpu_stage "${PROJECT}/scripts/ensure_experiment.py" "${EXPERIMENT_ARGS[@]}" --local "${FVTR_EXPERIMENT}"
   else
     : "${EXPERIMENT_SHA256:?Pin EXPERIMENT_SHA256}"
     if [[ -n "${EXPERIMENT_MIRROR_URL:-}" ]]; then EXPERIMENT_ARGS+=(--root "${EXPERIMENT_MIRROR_URL}"); fi
-    "${PYTHON_BIN}" "${PROJECT}/scripts/prepare_experiment.py" "${EXPERIMENT_ARGS[@]}" \
+    run_cpu_stage "${PROJECT}/scripts/prepare_experiment.py" "${EXPERIMENT_ARGS[@]}" \
       --local "${FVTR_EXPERIMENT}" --sha256 "${EXPERIMENT_SHA256}"
   fi
 fi
-stop_memory_hold
 TASK_MODE="${TASK_MODE:-train}"
 if [[ "${TASK_MODE}" == prepare ]]; then
   printf 'Input preparation complete; no NPU training processes launched.\n'

@@ -21,39 +21,12 @@ VERIFY_EXISTING="${VERIFY_EXISTING:-0}"
 if [[ "${NNODES}" != 1 ]]; then
   : "${REPAIR_JOB_ID:?Set a new shared REPAIR_JOB_ID for every multi-node attempt}"
 fi
+if [[ -n "${REPAIR_JOB_ID:-}" ]]; then
+  [[ "${REPAIR_JOB_ID}" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
+fi
 for value in "${HOLD_NPU_MEMORY}" "${APPLY}" "${VERIFY_EXISTING}"; do
   [[ "${value}" == 0 || "${value}" == 1 ]] || exit 2
 done
-HOLDER=""
-finish() {
-  code=$?
-  trap - EXIT
-  if [[ -n "${HOLDER}" ]]; then
-    kill -TERM "${HOLDER}" 2>/dev/null || true
-    deadline=$((SECONDS + 30))
-    while kill -0 "${HOLDER}" 2>/dev/null; do
-      if (( SECONDS >= deadline )); then kill -KILL "${HOLDER}" 2>/dev/null || true; break; fi
-      sleep 1
-    done
-    wait "${HOLDER}" || code=70
-  fi
-  exit "${code}"
-}
-trap finish EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-if [[ "${HOLD_NPU_MEMORY}" == 1 ]]; then
-  HOLD_DIR="${LOCAL}/memory/node${NODE_RANK}-${BASHPID}"
-  "${PYTHON_BIN}" "${PROJECT}/scripts/hold_npu_memory.py" --devices "${NPROC_PER_NODE}" \
-    --mib "${HOLD_NPU_MIB:-256}" --directory "${HOLD_DIR}" --parent-pid "$$" &
-  HOLDER=$!
-  deadline=$((SECONDS + 300))
-  until [[ -f "${HOLD_DIR}/ready.json" ]]; do
-    kill -0 "${HOLDER}" 2>/dev/null || { echo 'NPU holder failed' >&2; exit 70; }
-    (( SECONDS < deadline )) || { echo 'NPU holder readiness timed out' >&2; exit 70; }
-    sleep 1
-  done
-fi
 ARGS=(--recipe "${PROJECT}/configs/wai_dl3dv_repair.json" --local "${LOCAL}"
   --nodes "${NNODES}" --node-rank "${NODE_RANK}" --workers "${REPAIR_WORKERS:-4}"
   --backend "${REPAIR_BACKEND:-auto}"
@@ -66,5 +39,13 @@ if [[ "${NNODES}" != 1 ]]; then
   ARGS+=(--job-id "${REPAIR_JOB_ID}"
     --exchange-root "${OWNER_ROOT}/fvtr_omega/data-repair/${RUN_NAME}/exchange"
     --wait-seconds "${REPAIR_WAIT_SECONDS:-86400}")
+fi
+if [[ "${HOLD_NPU_MEMORY}" == 1 ]]; then
+  export RUN_NAME NNODES NODE_RANK NPROC_PER_NODE
+  export CPU_JOB_LOG_DIR="${LOCAL}/launcher/node${NODE_RANK}/${REPAIR_JOB_ID:-single}-${BASHPID}"
+  export CPU_JOB_CURRENT_ROOT="${OUTPUT_URL%/}/fvtr_omega/data-repair/${RUN_NAME}"
+  export CPU_JOB_MIRROR_ROOT="${OWNER_ROOT}/fvtr_omega/data-repair/${RUN_NAME}"
+  exec bash "${SCRIPT_DIR}/run_cpu_job.sh" -- \
+    "${PYTHON_BIN}" "${PROJECT}/scripts/repair_wai_dataset.py" "${ARGS[@]}"
 fi
 "${PYTHON_BIN}" "${PROJECT}/scripts/repair_wai_dataset.py" "${ARGS[@]}"

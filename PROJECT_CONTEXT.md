@@ -1,5 +1,14 @@
 # Project context
 
+## CPU-job activity fix after platform reclamation, 2026-09-24
+
+- 用户询问补齐是否结束；实读wai_dl3dv_repair_v1：三个节点各43/3487或3488完成，合计129/10462（1.23%），12场景仍checking，没有全局完成回执。最后双写12:59，三个抽查中的复制对象最后更新13:00:02。用户确认平台因利用率低于2%持续两小时而停止，要求以后所有纯CPU集群工作占卡。旧脚本只保留256MiB然后sleep，未满足平台条件。
+- 已完成129场景全部fully_checksummed，报告计182530个新复制已校验对象和47986个已有已校验对象（含未完成场景的已处理部分）；对12个处理中场景重新LIST仍缺10792文件。独立读取每节点最近成功场景5种模态，共15个对象SHA与源相同。诊断保存在D:/workspace/FVTR-Omega-assets/validation/wai-repair-review/，没有修改远端数据，也没有启动新作业。
+- hold_npu_memory.py改为每逻辑NPU一个进程，默认连续4096×4096 FP16 GEMM，256MiB保留缓冲区加96MiB矩阵及框架开销；同步后记录迭代，全部卡完成计算才ready，每30秒打印npu-smi。真实设备利用率须集群实测，不把占空比或CPU测试当作达到2%的证明。
+- run_cpu_job.py监督主CPU命令、保活退出和陈旧心跳，异常停止子任务，结束/父进程退出清理子进程组。补齐与所有训练入口的依赖/实验输入准备已接入；新增cluster/run_cpu_job.sh供后续CPU作业统一使用，并写入AGENTS/CLUSTER协议。实际训练前释放，DI与模型恢复契约不变。通用任务不自动分片/跨节点屏障，补齐沿用既有业务协议。
+- 旧目标数据保留，以REPAIR_JOB_ID=wai_dl3dv_20260924_02重跑；已有正确文件重新校验后复用，新日志双写在补齐目录launcher/nodeN/attempt中。当前没有NPU复跑证据；启动命令与限制见doc/CPU_JOBS.md。
+- 107项完整CPU回归通过；随后补充进程自然退出与TERM之间的竞态处理，12项保活专项通过（包括该新增用例）。覆盖8卡计算/同步后ready、陈旧/异常心跳、真实CPU子进程随模拟保活退出而停止、Linux进程组清理的模拟检查、双份成功/失败日志。82个Python编译、11个shell语法及变更lint/格式/diff通过。日志在D:/workspace/FVTR-Omega-assets/validation/npu-keepalive/；未验证真实910B算子利用率或两小时平台窗口。
+
 ## Completed v8 and WAI repair handoff, 2026-09-24
 
 - v8完整结束：24rank complete/6000、3launcher exit0、27回执synced。25次双帧×2592窗口及13次8帧×1296窗口全部核对身份、覆盖和聚合；step0公共指标逐窗复现v7 step2000，新增loss差值由0.5×point L1解释。双帧最终AbsRel=.199340、旋转2.227°、相对旋转4.394°；8帧AbsRel=.275993→.224970、相对旋转17.012°→11.334°。后期收益变小，位姿未达到Ω水平；8帧原版Ω对照仍缺。详见doc/RESULT_V8.md及D:/workspace/FVTR-Omega-assets/validation/cluster-v8-review/。

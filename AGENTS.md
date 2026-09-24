@@ -11,6 +11,11 @@ SP=1, no High-Res Memory. Keep later experiments separate and explicit.
 - Preserve scene/reference/frame IDs in every data adapter.
 - No silent sample replacement, no silent fresh start on requested resume.
 - Maintain two independently attempted output destinations and checksummed reads.
+- Every long CPU-only cluster job on allocated NPUs must use the shared compute
+  keepalive on every node/card (scripts/cluster/run_cpu_job.sh); memory-only sleep
+  is insufficient. The platform reclaims jobs below 2% utilization for two hours.
+  Record per-card activity/device utilization and stop/join keepalive before any
+  real model training, evaluation or throughput measurement. See doc/CPU_JOBS.md.
 - Every training entry must emit raw per-device DI_throughput to stdout, metrics.jsonl,
   TensorBoard (exact tag DI_throughput) and dashboard; use the common training helper
   and the token/timing convention in doc/CLUSTER.md, including accumulation.

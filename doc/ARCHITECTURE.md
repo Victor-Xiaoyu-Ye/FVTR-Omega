@@ -33,6 +33,8 @@ LayerNorm → Linear(1536,1024) → LayerNorm 适配到 Ω。保留完整 24 组
 
 ## 完整数据阶段的状态契约
 
+分配NPU的长CPU阶段必须经 `scripts/run_cpu_job.py` 监督：每卡独立进程做同步GEMM，全部卡完成真实计算后才启动CPU子命令，心跳失败终止命令，模型启动前停止并等待释放。`hold_npu_memory.py`保留旧入口名，但不再只保留显存/sleep；用户平台阈值为利用率低于2%持续两小时。设备状态、stdout、npu-smi参与双写；业务分片/屏障仍由各数据任务负责。保活不进入训练指标，见 [CPU_JOBS.md](CPU_JOBS.md)。
+
 数据清单和固定验证窗口分别计算 SHA256。v5 的窗口文件逐项记录 scene/frame ID、分辨率及源 manifest 指纹；仅允许引用 val 场景。验证按全局 rank 无重复分片，用总和/总数汇总，不能平均不等长 rank 的均值。评估前后保存恢复 RNG；每 rank 记录实际窗口指标。
 
 `initialization.adapter_metadata` 只用于新实验的适配器权重初始化，严格检查 adapter SHA256、层形状和两份冻结预训练权重 SHA256。它不恢复优化器、RNG 或步数。启用此初始化或固定验证协议时使用 `fvtr-training-v2`；老 baseline 保留原 `v1` 契约以支持原有恢复。`resume` 始终恢复同一契约的完整状态，不得把扩大数据伪装为旧实验续训。

@@ -19,6 +19,8 @@
 
 ## 启动阶梯
 
+2026-09-24更新：平台会回收持续两小时利用率低于2%的任务，仅占显存未能避免此次回收。分配NPU的所有长CPU工作默认使用 [统一计算保活入口](CPU_JOBS.md)，每节点每卡独立持续GEMM、记录同步心跳和npu-smi；真实模型启动前退出并释放。补齐、依赖/实验输入准备及独立prepare入口已接入，下文较早“仅保留256MiB”描述以此更新为准。
+
 1. 在目标镜像检查匹配的 torch、torch_npu、torchvision、CANN、MoXing。安装脚本将已安装的三个核心 Python 包版本写入临时 pip constraints，依赖冲突时失败，避免替换平台配套版本。
 2. 单卡预训练接口 smoke：`python scripts/smoke_model.py --deps "$FVTR_DEPS" --device npu --bf16 --output smoke.json`。
 3. 单卡真实在线数据：`NPROC_PER_NODE=1 STOP_AFTER=2` 启动 baseline，检查 loss、梯度、预览与两处输出。
