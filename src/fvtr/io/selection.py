@@ -6,7 +6,7 @@ from .artifacts import atomic_json, sha256, stage_checked
 from .storage import join
 
 
-def restore_selections(storage, output, roots, state, latest):
+def restore_selections(storage, output, roots, state, latest, *, prepared_latest=None):
     output = Path(output)
     selections = {}
     for alias, saved in state["selection_checkpoints"].items():
@@ -31,6 +31,8 @@ def restore_selections(storage, output, roots, state, latest):
             candidates = [join(root, name) for root in roots]
             if pointer == latest:
                 candidates.insert(0, str(output / "resume/resume.pt"))
+                if prepared_latest is not None:
+                    candidates.insert(0, str(prepared_latest))
             stage_checked(storage, destination, candidates, pointer["sha256"])
         atomic_json(output / (alias + ".json"), pointer)
         if alias == "best_depth":

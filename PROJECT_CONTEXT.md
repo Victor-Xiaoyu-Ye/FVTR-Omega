@@ -1,5 +1,16 @@
 # Project context
 
+## Joint tuning prepared at a normal staged pace, 2026-10-08
+
+- 用户已取消三节点连续十五天空闲期的安排，要求按正常节奏继续检查。工作在独立 `feature/longrun-v9` / `D:/workspace/FVTR-Omega-longrun`，基于main `bcdb1ec`；没有把旧研究分支整体合入main，没有提交集群作业。默认仅64步pilot；后续显式 `START_STAGE=soak` 到1000步再停，复查后才可 `START_STAGE=train` 完成6000步。NNODES从平台读取、缺省1，NPROC可配；同一run精确恢复仍固定world size。旧60000步/15天草案没有运行，此次统一为6000步/300warmup。
+- v9从v8 best/5750（SHA `706656491672d975fb4697a875ced9d521959122950f9c0c6bdbccbe6e889355`）完整继承源partial训练参数/缓冲区，其余参数来自同一Apple/Ω基座。sample_offset=258000；数据仍用已跑通旧DL3DV 5718训练/648验证、256×448、2/4/8/16帧、eligible_by_views、SP1、原depth/camera/gradient/point损失。联合训练encoder/adapter/全24对Ω/camera/depth，共963735481参数；冻结4112个confidence参数及BN运行统计，BN affine继续训练。HR/FVTR改序/scene token/cache/SP不启用。
+- 科学目的先检验端到端适应是否缩小位姿差距，不把联合微调本身当论文创新。研究分支目前有混合帧数layout、96memory进入全部Ω层、refinement未读取场景交互memory、路由绕开checkpointing等问题；后续单独修复并做受控消融。详见doc/LONGRUN_RESEARCH_PLAN.md、EXPERIMENT_V9.md。新WAI修复状态仅有9月24日129/10462的历史证据，本次未重新查询OBS，不能宣称已补齐。
+- 新v7恢复契约记录科学源码SHA、数据/模型/分组/调度；全源码另外跨rank核对。断点全局固定同一SHA，每节点仅下载一次，后台CPU IO期间全部rank短轮询；历史best/best_pose冷恢复同样轮询，并优先复用latest缓存。Publisher在两份完整SHA及回执核对后才做本地历史保留，远端不删；双写健康失败与DataLoader错误在下一次forward前同步传播。关闭发布有总超时，失败不假报保存成功。所有CPU准备/验收继续每卡真实计算保活，训练前停止释放。
+- 64步检查覆盖全部帧数、梯度、实际内存、双写和源码；1000步检查完整恢复及固定2帧/8帧验证，默认再次停止。节点间交换同一checkpoint身份，数据等待/精度恶化/显存门槛失败直接阻止继续；时间预算只报告，不再假定9天或15天。没有启用未经HCCL验证的torchrun自动重启，也不承诺永不故障。
+- 9月24日真实本地官方权重CPU FP32双帧前反向通过，1484个trainable tensor均有有限梯度、五组norm非零、132个BN buffer不变；48个QKV bias梯度为零来自官方全零bias mask，不是新断梯度。没有分配完整CPU Adam状态；此检查不是v8精度复现或910B证明。产物均在D:/workspace/FVTR-Omega-assets/validation/longrun-v9/，没有往C盘下载大模型。
+- 10月8日两进程CPU/Gloo小模型检查通过（含选模恢复）：连续4步与2+2步恢复的模型/optimizer/scheduler/各rank RNG/sample stream完全一致、每节点1份缓存、4份rank双写回执完成；rank1注入DataLoader异常后两个rank共同明确失败。报告 `gloo/check-20261008-02/report.json`，41.53秒；不覆盖真实NPU、BF16、HCCL和OBS。复查同时保留旧协议错误提示，并处理本机反复出现的Windows dashboard原子替换临时占用，仅对winerror5/32短重试，持续或其他错误仍抛出。
+- 最终完整CPU回归147项通过（0 failures/0 errors），95个Python编译、12个shell语法、15个配置解析、22个变更Python基础lint/格式及diff检查通过；日志 `tests-20261008.log`，前两次失败记录独立保留。专项覆盖冷恢复轮询/超时/缓存同SHA回退、双写损坏/保留/关闭期限、启动器每次只走一阶段及pilot显式resume、原有训练协议恢复和Windows临时占用。尚未验证910B16帧联合训练峰值显存、实际优化器分配或平台保活判定；默认64步就是下一项集群验收。
+
 ## CPU-job activity fix after platform reclamation, 2026-09-24
 
 - 用户询问补齐是否结束；实读wai_dl3dv_repair_v1：三个节点各43/3487或3488完成，合计129/10462（1.23%），12场景仍checking，没有全局完成回执。最后双写12:59，三个抽查中的复制对象最后更新13:00:02。用户确认平台因利用率低于2%持续两小时而停止，要求以后所有纯CPU集群工作占卡。旧脚本只保留256MiB然后sleep，未满足平台条件。

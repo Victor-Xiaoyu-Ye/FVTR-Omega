@@ -1,14 +1,19 @@
 """Low-resolution/SP=1 baseline. High-resolution memory is a later experiment."""
 
 import torch
-from torch import nn
 import torch.nn.functional as F
+from torch import nn
 
-from .encoders.fastvithd import FastViTHDEncoder
-from .backend import GeometryBackend
-from .trainability import configure_partial, partial_train_mode
 from . import vendor  # noqa: F401 - registers pinned Omega import path
-from vggt_omega.utils.pose_enc import encoding_to_camera
+from .backend import GeometryBackend
+from .encoders.fastvithd import FastViTHDEncoder
+from .trainability import (
+    configure_joint,
+    configure_partial,
+    joint_train_mode,
+    partial_train_mode,
+)
+from vggt_omega.utils.pose_enc import encoding_to_camera  # isort: skip
 
 
 class FastViTHDOmega(nn.Module):
@@ -32,8 +37,13 @@ class FastViTHDOmega(nn.Module):
         # The pilot loss does not calibrate confidence; avoid unused DDP parameters.
         self.backend.dense_head.proj_conf.requires_grad_(False)
         self.partial_unfreeze = config.get("partial_unfreeze")
+        self.joint_finetune = config.get("joint_finetune")
+        if self.partial_unfreeze is not None and self.joint_finetune is not None:
+            raise ValueError("Partial and joint tuning policies are mutually exclusive")
         if self.partial_unfreeze is not None:
             configure_partial(self, self.partial_unfreeze)
+        if self.joint_finetune is not None:
+            configure_joint(self, self.joint_finetune)
         self.train()
 
     def train(self, mode=True):
@@ -44,6 +54,8 @@ class FastViTHDOmega(nn.Module):
             self.backend.eval()
         if self.partial_unfreeze is not None:
             partial_train_mode(self, self.partial_unfreeze, mode)
+        if self.joint_finetune is not None:
+            joint_train_mode(self, self.joint_finetune)
         return self
 
     def forward(self, images):
@@ -72,7 +84,7 @@ class FastViTHDOmega(nn.Module):
     @staticmethod
     def as_views(prediction):
         """List[dict] adapter compatible with the source repository's geometry I/O."""
-        from fvtr.geometry import unproject, invert_se3, matrix_to_quaternion
+        from fvtr.geometry import invert_se3, matrix_to_quaternion, unproject
 
         depth = prediction["depth"]
         k = prediction["intrinsics"]

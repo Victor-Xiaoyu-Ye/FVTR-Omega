@@ -136,8 +136,11 @@ class DL3DVOnline(Dataset):
         invalid_geometry=None,
         view_counts=None,
         view_scene_policy="require_all",
+        io_retries=3,
     ):
-        self.storage = Storage(backend)
+        if type(io_retries) is not int or not 1 <= io_retries <= 8:
+            raise ValueError("io_retries must be an integer from 1 to 8")
+        self.storage = Storage(backend, retries=io_retries)
         payload = self.storage.read_bytes(str(manifest), max_bytes=128 * 1024**2)
         self.fingerprint = hashlib.sha256(payload).hexdigest()
         self.manifest = json.loads(payload)

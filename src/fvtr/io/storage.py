@@ -33,6 +33,8 @@ class Storage:
     ):
         if backend not in ("auto", "mox", "obs", "local"):
             raise ValueError(backend)
+        if type(retries) is not int or not 1 <= retries <= 10:
+            raise ValueError("Storage retries must be an integer in [1, 10]")
         self.backend, self.retries = backend, retries
         # MoXing exposes a process-global file module, not a thread-local client.
         # Preparation threads share its metadata/cache state. SDK clients remain
@@ -153,6 +155,16 @@ class Storage:
         raise AssertionError("Unreachable")
 
     def copy(self, source: str, destination: str) -> None:
+        """Retry the same object, never a replacement sample or another key."""
+        for attempt in range(self.retries):
+            try:
+                return self._copy_once(source, destination)
+            except Exception:
+                if attempt + 1 == self.retries:
+                    raise
+                time.sleep(0.25 * 2**attempt)
+
+    def _copy_once(self, source: str, destination: str) -> None:
         sr, dr = source.startswith("obs://"), destination.startswith("obs://")
         if not dr:
             Path(destination).parent.mkdir(parents=True, exist_ok=True)

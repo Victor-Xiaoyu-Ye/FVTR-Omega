@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import signal
 import time
@@ -23,6 +24,7 @@ from fvtr.io.artifacts import (
     save_checkpoint,
     restore_checkpoint,
     sha256,
+    select_checkpoint_pointer,
 )
 from fvtr.io.storage import Storage
 from fvtr.io.selection import restore_selections
@@ -36,6 +38,15 @@ from .optimizer import build_optimizer, group_statistics
 from .evaluation_groups import load_groups
 from fvtr.models.initialization import adapter_metadata, initialize_adapter
 from fvtr.models.stage_initialization import stage_metadata, initialize_stage
+from .longrun import (
+    loader_options,
+    next_batch,
+    resource_report,
+    validate_longrun,
+    stage_node_checkpoint,
+    source_fingerprint,
+    run_cpu_task,
+)
 
 
 class IndexedBatches:
@@ -92,6 +103,11 @@ def move(batch, device):
 def train(config, stop_after=0):
     cfg = copy.deepcopy(config)
     rt = Runtime(cfg["runtime"]["device"])
+    longrun = cfg.get("longrun")
+    if longrun:
+        restarts = rt.all_objects(int(os.getenv("TORCHELASTIC_RESTART_COUNT", "0")))
+        # Elastic restart counts can differ between node agents. Decide together.
+        cfg["runtime"]["resume"] = bool(cfg["runtime"].get("resume") or any(restarts))
     rt.seed(cfg["train"]["seed"])
     output = Path(cfg["runtime"]["output_dir"])
     storage = Storage(cfg["data"].get("backend", "auto"))
@@ -229,9 +245,16 @@ def train(config, stop_after=0):
         if cfg["data"].get("view_scene_policy") == "eligible_by_views":
             contract["schema"] = "fvtr-training-v6"
             contract["training_view_scene_sampling"] = trainset.view_sampling_report
+    if longrun:
+        contract["longrun"] = validate_longrun(longrun)
+        contract["online_io_retries"] = cfg["data"].get("io_retries", 3)
+        contract["schema"] = "fvtr-training-v7"
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     try:
         rt.require_consensus(digest, "Training contract")
+        source_tree = source_fingerprint() if longrun else None
+        if source_tree:
+            rt.require_consensus(source_tree["sha256"], "Full source tree")
     except Exception:
         rt.close()
         raise
@@ -280,7 +303,15 @@ def train(config, stop_after=0):
         else [r.rstrip("/") + f"/workers/rank{rt.rank}" for r in roots]
     )
     pub = Publisher(
-        local_root, destinations, storage, cfg["runtime"].get("sync_seconds", 60)
+        local_root,
+        destinations,
+        storage,
+        cfg["runtime"].get("sync_seconds", 60),
+        **(
+            {"local_keep_last": longrun["local_keep_last"]}
+            if longrun and rt.rank == 0
+            else {}
+        ),
     )
     pub.start()
     tb = None
@@ -308,6 +339,8 @@ def train(config, stop_after=0):
                 contract_sha256=digest,
                 contract=contract,
                 config=cfg,
+                session_started_unix=time.time(),
+                **({"source_tree": source_tree} if longrun else {}),
             ),
         )
         if "training_view_scene_sampling" in contract:
@@ -319,6 +352,19 @@ def train(config, stop_after=0):
             if rt.rank == 0:
                 print(json.dumps(dict(view_sampling=report)), flush=True)
         model = build_model(cfg["model"])
+        resources = None
+        if longrun:
+            error = None
+            try:
+                resources = resource_report(
+                    model, output, rt, longrun, cfg["data"], cfg["train"]
+                )
+                atomic_json(local_root / "resources.json", resources)
+            except Exception as exc:
+                error = str(exc)
+            errors = rt.all_objects(error)
+            if any(errors):
+                raise RuntimeError(f"Longrun resource check failed: {errors}")
         if initialization and not resume:
             receipt = apply_initialization(
                 model, initialization, cfg["model"], contract
@@ -352,12 +398,38 @@ def train(config, stop_after=0):
         )
         scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, schedule)
         if resume:
+            resume_kwargs = {}
+            if longrun:
+                pointer, error = None, None
+                resume_roots = cfg["runtime"].get("resume_roots", roots)
+                if rt.rank == 0:
+                    try:
+                        pointer = select_checkpoint_pointer(
+                            storage, resume_roots, digest
+                        )
+                    except Exception as exc:
+                        error = str(exc)
+                decisions = rt.all_objects(dict(pointer=pointer, error=error))
+                if decisions[0]["error"]:
+                    raise IOError(
+                        f"Resume pointer selection failed: {decisions[0]['error']}"
+                    )
+                pointer = decisions[0]["pointer"]
+                shared = output / ".checkpoint-cache" / (pointer["sha256"] + ".pt")
+                stage_node_checkpoint(rt, storage, shared, pointer, resume_roots)
+                resume_kwargs = dict(pinned_pointer=pointer, prepared_path=shared)
             state, source = restore_checkpoint(
                 storage,
                 local_root / "resume",
                 cfg["runtime"].get("resume_roots", roots),
                 digest,
+                **resume_kwargs,
             )
+            if longrun:
+                rt.require_consensus(
+                    (state["step"], state["contract_sha256"], pointer["sha256"]),
+                    "Restored checkpoint",
+                )
             if (
                 trainability
                 and state.get("trainability_sha256") != trainability["sha256"]
@@ -369,19 +441,34 @@ def train(config, stop_after=0):
             step = state["step"]
             best = state["best"]
             best_pose = state.get("best_pose", float("inf"))
-            if selection and rt.rank == 0:
-                with pub.lock:
-                    selection_checkpoints = restore_selections(
-                        storage,
-                        output,
-                        cfg["runtime"].get("resume_roots", roots),
-                        state,
-                        json.loads(
-                            (local_root / "resume/pointer.json").read_text(
-                                encoding="utf-8"
-                            )
-                        ),
+            if selection:
+
+                def restore_selected():
+                    with pub.lock:
+                        return restore_selections(
+                            storage,
+                            output,
+                            cfg["runtime"].get("resume_roots", roots),
+                            state,
+                            json.loads(
+                                (local_root / "resume/pointer.json").read_text(
+                                    encoding="utf-8"
+                                )
+                            ),
+                            **({"prepared_latest": shared} if longrun else {}),
+                        )
+
+                if longrun:
+                    restored = run_cpu_task(
+                        rt,
+                        restore_selected,
+                        active=rt.rank == 0,
+                        label="Selection checkpoint restore",
                     )
+                    if rt.rank == 0:
+                        selection_checkpoints = restored
+                elif rt.rank == 0:
+                    selection_checkpoints = restore_selected()
             rt.restore_rng(state["rng_by_rank"][rt.rank])
             # Checkpoint-resident history prevents duplicated or future log rows on resume.
             if rt.rank == 0:
@@ -391,7 +478,19 @@ def train(config, stop_after=0):
                 old.write_text(state["metrics_history"], encoding="utf-8")
             atomic_json(
                 local_root / "resume_receipt.json",
-                dict(source=source, step=step, contract_sha256=digest),
+                dict(
+                    source=source,
+                    step=step,
+                    contract_sha256=digest,
+                    **(
+                        {
+                            "checkpoint_sha256": pointer["sha256"],
+                            "elastic_restarts": restarts,
+                        }
+                        if longrun
+                        else {}
+                    ),
+                ),
             )
             del state
         if rt.world > 1:
@@ -425,9 +524,8 @@ def train(config, stop_after=0):
             batch_sampler=sampler,
             num_workers=workers,
             generator=torch.Generator().manual_seed(cfg["train"]["seed"] + rt.rank),
-            **({"prefetch_factor": 2, "persistent_workers": True} if workers else {}),
+            **loader_options(cfg["train"]),
         )
-        batches = iter(loader)
 
         last_saved_step = -1
 
@@ -471,11 +569,13 @@ def train(config, stop_after=0):
                         contract_sha256=digest,
                         contract=contract,
                         metrics_history=history,
+                        **({"source_tree": source_tree} if longrun else {}),
                     )
                     if contract["schema"] in (
                         "fvtr-training-v4",
                         "fvtr-training-v5",
                         "fvtr-training-v6",
+                        "fvtr-training-v7",
                     ):
                         state.update(
                             best_pose=best_pose,
@@ -550,7 +650,10 @@ def train(config, stop_after=0):
             improved, pose_improved = validation()
             checkpoint(is_best=improved, is_best_pose=pose_improved)
 
-        while step < total:
+        # Start prefetch after step-0 validation, avoiding competing OBS requests.
+        batches = iter(loader)
+
+        while step < total and (not stop_after or step < stop_after):
             model.train()
             optimizer.zero_grad(set_to_none=True)
             rt.sync()
@@ -563,7 +666,7 @@ def train(config, stop_after=0):
             resampled_windows = rejected_windows = 0
             for micro in range(accum):
                 tick = time.perf_counter()
-                cpu_batch = next(batches)
+                cpu_batch = next_batch(batches, rt) if longrun else next(batches)
                 if resample_geometry:
                     resampled, rejected = record_geometry_sampling(
                         pub,
@@ -652,6 +755,33 @@ def train(config, stop_after=0):
                         maximum=True,
                     )
                 )
+                if longrun:
+                    fraction = (
+                        getattr(torch, rt.device.type).max_memory_reserved()
+                        / resources["device_total_bytes"]
+                    )
+                    record["peak_reserved_fraction"] = float(
+                        rt.reduce(fraction, maximum=True)
+                    )
+                    if (
+                        record["peak_reserved_fraction"]
+                        > longrun["max_device_memory_fraction"]
+                    ):
+                        raise RuntimeError(
+                            "Longrun memory safety margin exceeded; choose a new explicit experiment configuration"
+                        )
+            if longrun:
+                error = None
+                try:
+                    pub.raise_if_unhealthy(
+                        max_pending_seconds=longrun["publication_timeout_seconds"]
+                    )
+                except Exception as exc:
+                    error = f"rank={rt.rank}: {exc}"
+                if rt.reduce(int(error is not None), maximum=True).item():
+                    raise RuntimeError(
+                        f"Checkpoint publication stalled: {rt.all_objects(error)}"
+                    )
             if rt.rank == 0:
                 append_metrics(pub, record)
                 for k, v in record.items():
@@ -701,6 +831,12 @@ def train(config, stop_after=0):
         for sig, handler in previous.items():
             signal.signal(sig, handler)
         try:
-            pub.close()
+            pub.close(
+                **(
+                    {"timeout_seconds": longrun["publication_timeout_seconds"]}
+                    if longrun
+                    else {}
+                )
+            )
         finally:
             rt.close()

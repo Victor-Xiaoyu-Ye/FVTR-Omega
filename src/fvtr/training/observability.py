@@ -258,4 +258,13 @@ def dashboard(output):
     )
     tmp = output / "dashboard.html.partial"
     tmp.write_text(page, encoding="utf-8")
-    tmp.replace(output / "dashboard.html")
+    # Windows readers/scanners can briefly deny an otherwise valid atomic
+    # replace. Keep the old page intact; retry only those sharing/access errors.
+    for delay in (0.1, 0.2, 0.4, 0.8, None):
+        try:
+            tmp.replace(output / "dashboard.html")
+            break
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32) or delay is None:
+                raise
+            time.sleep(delay)

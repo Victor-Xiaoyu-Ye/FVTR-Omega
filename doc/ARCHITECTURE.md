@@ -1,5 +1,13 @@
 # 架构与修改规范
 
+## v9独立分支补充
+
+`model.joint_finetune={encoder_norm:frozen_stats}`与partial互斥，训练完整FastViTHD/adapter/Ω/camera/depth，confidence projection及全部BN运行统计冻结。旧配置不受影响。v8阶段初始化仍按源partial policy准确覆盖已微调参数；v9→后续阶段不能继续使用partial-only导出器丢弃新的encoder/head状态。
+
+`training/longrun.py`负责代码一致性、资源/共享内存与DataLoader约束和节点共享恢复；`training/campaign.py`负责双写后全部rank晋级验收与跨节点交换。`fvtr-training-v7`在v6上增加longrun约束和科学代码SHA。完整代码树另记审计并在启动共识，IO/launcher可测试后修复而不改变模型/采样契约；不在运行期间更新源码。
+
+checkpoint恢复必须全局固定同一pointer，节点只下载一次，再逐rank验证。下载线程不接触设备，主线程持续短collective汇总进度。Publisher可选本地retention，仅管理显式登记且双份SHA/回执通过的checkpoint，保留选模引用；远端不删。全rank检查发布健康，longrun close使用同一个有界时间预算。详细边界和集群门槛见 [v9协议](EXPERIMENT_V9.md)。
+
 沿用源 Spatial4R 的分层原则：encoder 本体、后端、适配器、数据读取、训练和评测分开；统一几何输出；模型工厂按需导入。首版是独立仓库，不复制 ADS 混训、语义或 LLM 任务。
 
 ```text

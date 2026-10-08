@@ -1,5 +1,7 @@
 # FVTR-Omega
 
+当前分支 `feature/longrun-v9` 提供 [v9联合微调与分阶段入口](doc/EXPERIMENT_V9.md)：从v8 best继承，解冻完整几何链路，默认只跑64步后停；检查后分别启动1000步验证或6000步训练。main和旧研究分支保持独立；HR/SP/FVTR/cache尚未进入本轮长任务。逐阶段研究路线及相关工作见 [实验计划](doc/LONGRUN_RESEARCH_PLAN.md)。
+
 DL3DV 上的低分辨率重建 baseline：官方 FastViTHD S4 → 可训练适配器 → 预训练 VGGT-Ω Transformer → 相机与深度。
 
 当前关闭 High-Res Memory 和 Scene Parallel，配置明确限定 `SP=1`。DDP 可以使用多卡，每个 rank 处理完整场景窗口。[v8 多帧场景训练](doc/EXPERIMENT_V8.md) 已完成3×8 NPU、6000步，保持256×448和有限解冻范围。最终双帧/8帧AbsRel分别为.199340/.224970，8帧相对旋转从17.01°降至11.33°；双帧选出的最佳断点在5750步。位姿仍有明显差距，见 [完整复盘](doc/RESULT_V8.md)。
