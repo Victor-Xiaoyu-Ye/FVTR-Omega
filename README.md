@@ -12,7 +12,7 @@ v8显式按帧数选择可用场景：2/4/8帧覆盖5718个，16帧使用5717个
 
 ## 已核对的数据
 
-新增个人目录 `dataset/wai_dataset/` 已检查索引和元数据；ScanNet++ v2/MVS-Synth抽样通过，DL3DV副本有大量缺文件，PointOdyssey有位姿问题。独立的 [集群分片补齐入口](doc/WAI_DATA_REPAIR.md) 按匹配源补齐DL3DV并双写报告；尚未执行全量复制或接入WAI训练adapter。当前训练继续使用下面的旧DL3DV处理格式。
+新增个人目录 `dataset/wai_dataset/` 已检查索引和元数据；ScanNet++ v2/MVS-Synth抽样通过，PointOdyssey有位姿问题。DL3DV的 [集群补齐](doc/WAI_DATA_REPAIR.md) 已结束：10462场景全部处理，10031个载荷完整，431个源元数据缺监督字段。已补齐的数据仍有NaN及深度尺度异常，本分支新增 [可恢复的逐帧内容审计](doc/WAI_LABEL_AUDIT.md)，先在集群运行33场景pilot。内容审计不等于几何对齐验收；尚未接入WAI训练adapter。当前训练继续使用下面的旧DL3DV处理格式。
 
 OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1/DL3DV-ALL-480P-NEW/processed_dl3dv_ours`，depth/sky/outlier 在 `DL3DV_v1/processed_dl3dv_ours`，按同一个 `group/scene/dense/frame` 对齐。
 

@@ -1,0 +1,7 @@
+{
+  "schema": "fvtr-wai-audit-recipe-v1",
+  "source": "obs://yw-ads-training-gy1/data/external/personal/s00587161/data/g00833899/spatialAI/202512/wai_dataset/DL3DV",
+  "target": "obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448/dataset/wai_dataset/DL3DV",
+  "sequence_sha256": "4521a1197918e2e6901a785076526dd9723afbd3b8073fbce225f5cfffbee9d8",
+  "input_revision": "repair-wai_dl3dv_20260924_02-completed-20261001"
+}

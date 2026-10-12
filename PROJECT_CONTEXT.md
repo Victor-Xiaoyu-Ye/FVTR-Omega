@@ -1,5 +1,14 @@
 # Project context
 
+## WAI content audit branch, 2026-10-12
+
+- 用户确认开始检查补齐后的标签内容。Oct9实读证明修复job wai_dl3dv_20260924_02于Oct1结束，10462全覆盖、10031文件完整且已校验、431源元数据缺监督；不是再次空卡回收。三节点最终summary/done/ack已核对，17,098,136个声明对象的校验以集群回执为依据；PC另实读99对象校验源/目标一致。
+- 本次对异常3K_966fe...场景全部324帧检查：frame_00146–00177共32帧异常，其中23全NaN、9帧中位深度约1e-7，相邻正常帧约3–6。全部9尺度异常帧及NaN区间边界都与源SHA相同；9帧经过参考confidence>0.25与MoGe mask过滤后有效点为0。另跨1K–11K检查55场景275帧，原始深度全为有限正值，但参考confidence/mask过滤后2帧有效点为0、8帧低于1%；不是随机总体统计，不能据此宣称全库有效。证据在D:/workspace/FVTR-Omega-assets/validation/wai-label-audit-20261012/，不修改OBS数据。
+- 参考reader使用全幅resize假设，depth640×480、confidence360×270、RGB/mask约470×260。相机4×4轴变换没有pixel crop来源，本地未找到标签生成器；真实几何对齐仍待验证。本次不引入WAI训练adapter，不改变旧DL3DV/v9数据与训练契约，不替换MoGe标签或自动重缩放。
+- 独立feature/wai-label-audit提供集群逐帧审计，默认33场景pilot，显式full才检查全索引。32帧提交、双读双写、SHA回读、可变节点数恢复、I/O失败重试、分片汇总与全部NPU计算保活；报告只是内容诊断，training_ready固定false。额外OpenEXR依赖独立在requirements-audit.txt，不升级训练包；已下载CPython3.11/aarch64/manylinux2_28的1.5MB wheel验证包镜像可用，未在910B运行。
+- 本轮131项CPU测试通过（新增23项），89个Python编译、12个shell语法及新增文件lint/format/diff通过。真实OBS再跑异常324帧+缺监督395帧，共719条诊断，冷恢复719条全部复用并核对新/旧两个本地报告副本全部对象链SHA；实际OBS报告写入、ARM64 decoder/NPU保活仍待集群pilot。异常场景参考过滤下39帧无有效点、58帧低于1%，其中7个零有效帧在32帧深度异常段以外。首次I/O错误提交进度并停止本次作业，未测部分标pending而非坏标签。
+- 尚未提交集群作业或进行全量逐帧审计。main与feature/longrun-v9保持独立。
+
 ## CPU-job activity fix after platform reclamation, 2026-09-24
 
 - 用户询问补齐是否结束；实读wai_dl3dv_repair_v1：三个节点各43/3487或3488完成，合计129/10462（1.23%），12场景仍checking，没有全局完成回执。最后双写12:59，三个抽查中的复制对象最后更新13:00:02。用户确认平台因利用率低于2%持续两小时而停止，要求以后所有纯CPU集群工作占卡。旧脚本只保留256MiB然后sleep，未满足平台条件。
