@@ -1,5 +1,14 @@
 # Project context
 
+## Research survey and revised plan, 2026-10-13
+
+- 本轮核对项目结果/原型边界并广泛查阅截至10月13日的基础模型、token/attention/蒸馏/量化、HR/query、流式/SP与数据协议，包括本周VASC/BC-attention/Zebra3D。新增 `doc/RESEARCH_SURVEY_20261013.md`，重写 `doc/LONGRUN_RESEARCH_PLAN.md`；文献数字均为带条件的作者报告，本轮没有新模型实测或权重下载。
+- 判断：FastViT替换、HR memory、scene tokens、SP/cache的组合尚不足以构成强方法贡献；CARVE/HD-VGGT、Spark3R/RegimeVGGT、Ω/VGG-T³/LoG-VGGT已有直接先例。主线建议离线8–24视图HR重建，先区分pose损失来自表示、token预算还是优化，再以oracle预算诊断决定是否研究跨视图几何证据选择/相机反馈。该机制是候选假设，不是已验证新颖性或SOTA。
+- 训练仍按v9原配置及64/1000/6000步分阶段，不自动晋级。本轮未启用HR/SP/cache、未改恢复契约、未提交集群作业。下一项是Ω同窗口8帧评价/profile及v9 64步NPU验收；同数据控制和真实HR reader并行推进。规划约4–6周是人员投入范围，不是训练耗时/论文成功承诺，不恢复已取消的15天空闲窗口。
+- 数据新证据取代下方历史状态：WAI补齐于10月1日全10462处理，10031声明载荷完整，431源缺监督；10月12日一个324帧场景有32帧源深度异常，参考过滤后39帧零有效。另55场景275帧分层诊断不能外推全库坏率，像素对齐仍未验证。独立审计分支 `feature/wai-label-audit` / `0e6265c` 已准备33场景pilot，全量内容审计与WAI训练adapter尚未验收。旧DL3DV继续作为可比基线，ScanNet++为待验收HR候选。
+- Ω论文来源包含DL3DV/MVS-Synth及早期ScanNet++，不能把这些数据家族称未见；416-Reproduction仍需其具体配方/名单/权重SHA区分，不将论文全部来源当该checkpoint的完整曝光清单。计划增加强Ω压缩与HR融合对照、GT pose/depth诊断、严格pose/边界/跨视图/表面指标和短视图同设备端到端曲线。
+- 本次只有文档变更；CPU/NPU测试能力不因新计划而提升。完整检索笔记放 `D:/workspace/FVTR-Omega-assets/validation/research-survey-20261013/`，模型和大文件没有写入C盘。历史实验结果与训练配置保持不变。
+
 ## Joint tuning prepared at a normal staged pace, 2026-10-08
 
 - 用户已取消三节点连续十五天空闲期的安排，要求按正常节奏继续检查。工作在独立 `feature/longrun-v9` / `D:/workspace/FVTR-Omega-longrun`，基于main `bcdb1ec`；没有把旧研究分支整体合入main，没有提交集群作业。默认仅64步pilot；后续显式 `START_STAGE=soak` 到1000步再停，复查后才可 `START_STAGE=train` 完成6000步。NNODES从平台读取、缺省1，NPROC可配；同一run精确恢复仍固定world size。旧60000步/15天草案没有运行，此次统一为6000步/300warmup。

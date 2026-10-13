@@ -1,6 +1,6 @@
 # FVTR-Omega
 
-当前分支 `feature/longrun-v9` 提供 [v9联合微调与分阶段入口](doc/EXPERIMENT_V9.md)：从v8 best继承，解冻完整几何链路，默认只跑64步后停；检查后分别启动1000步验证或6000步训练。main和旧研究分支保持独立；HR/SP/FVTR/cache尚未进入本轮长任务。逐阶段研究路线及相关工作见 [实验计划](doc/LONGRUN_RESEARCH_PLAN.md)。
+当前分支 `feature/longrun-v9` 提供 [v9联合微调与分阶段入口](doc/EXPERIMENT_V9.md)：从v8 best继承，解冻完整几何链路，默认只跑64步后停；检查后分别启动1000步验证或6000步训练。main和旧研究分支保持独立；HR/SP/FVTR/cache尚未进入本轮长任务。2026-10-13更新的 [研究调研](doc/RESEARCH_SURVEY_20261013.md) 与 [实验计划](doc/LONGRUN_RESEARCH_PLAN.md) 将重点收紧为短多视图HR几何质量与端到端时延，先诊断pose损失，再验证有界HR证据补充；这是待验证方案，不是已完成贡献。
 
 DL3DV 上的低分辨率重建 baseline：官方 FastViTHD S4 → 可训练适配器 → 预训练 VGGT-Ω Transformer → 相机与深度。
 
@@ -14,7 +14,7 @@ v8显式按帧数选择可用场景：2/4/8帧覆盖5718个，16帧使用5717个
 
 ## 已核对的数据
 
-新增个人目录 `dataset/wai_dataset/` 已检查索引和元数据；ScanNet++ v2/MVS-Synth抽样通过，DL3DV副本有大量缺文件，PointOdyssey有位姿问题。独立的 [集群分片补齐入口](doc/WAI_DATA_REPAIR.md) 按匹配源补齐DL3DV并双写报告；尚未执行全量复制或接入WAI训练adapter。当前训练继续使用下面的旧DL3DV处理格式。
+新增个人目录 `dataset/wai_dataset/` 的DL3DV补齐于2026-10-01结束：10462场景全部处理，10031声明载荷完整并校验，431源缺监督字段。10月12日进一步发现源标签NaN/尺度异常及尚未验证的RGB/depth像素对齐，不能直接用于训练。独立 `feature/wai-label-audit` 提供 [内容审计协议](https://github.com/Victor-Xiaoyu-Ye/FVTR-Omega/blob/0e6265c551916c7adaa432f2321737b0fec4b27b/doc/WAI_LABEL_AUDIT.md)。ScanNet++ v2/MVS-Synth只做过抽样，PointOdyssey有位姿问题；当前训练继续使用下面的旧DL3DV格式。
 
 OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1/DL3DV-ALL-480P-NEW/processed_dl3dv_ours`，depth/sky/outlier 在 `DL3DV_v1/processed_dl3dv_ours`，按同一个 `group/scene/dense/frame` 对齐。
 
