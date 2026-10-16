@@ -4,6 +4,7 @@ import hashlib
 import json
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 from .storage import join
@@ -44,6 +45,30 @@ class AuditReports:
         self.roots = [join(root, "contracts", self.contract_sha256) for root in roots]
         if len(set(self.roots)) != 2:
             raise ValueError("Exactly two distinct audit report roots are required")
+
+    def preflight(self, prefix):
+        """Exercise missing -> present -> overwritten on both real destinations.
+
+        Use a private probe, leaving prior attempts and resumable chunks intact.
+        This also catches metadata negative caching before a long input scan.
+        It does not replace SHA/readback checks on every subsequent publication.
+        """
+        safe_relative(prefix)
+        relative = f"{prefix}/io-probes/{uuid.uuid4().hex}.json"
+        if self.read(relative, require_both=True) is not None:
+            raise IOError("Audit I/O probe unexpectedly already exists")
+        for revision in (1, 2):
+            value = dict(probe_revision=revision, marker="x" * (revision * 1024))
+            pointer = self.write(relative, value)
+            checked = self.read(relative, value, require_both=True)
+            if checked is None or report_pointer(checked) != pointer:
+                raise IOError(
+                    f"Audit I/O probe failed: relative={relative}, revision={revision}"
+                )
+        print(
+            json.dumps(dict(event="audit_publication_preflight_passed", path=relative)),
+            flush=True,
+        )
 
     def read(self, relative, expected=None, *, require_both=False):
         """Return checked payload or None only when both pointers are absent.
@@ -140,11 +165,18 @@ class AuditReports:
                                 "Audit object publication SHA256/size mismatch"
                             )
                         self.storage.copy(str(marker), join(root, relative))
-                        if (
-                            self.storage.read_bytes(join(root, relative), 64 * 1024)
-                            != pointer_raw
-                        ):
-                            raise IOError("Audit pointer readback mismatch")
+                        observed = self.storage.read_bytes(
+                            join(root, relative), 64 * 1024
+                        )
+                        if observed != pointer_raw:
+                            raise IOError(
+                                f"Audit pointer readback mismatch: relative={relative}, "
+                                f"attempt={attempt + 1}/3, "
+                                f"expected_sha256={hashlib.sha256(pointer_raw).hexdigest()}, "
+                                f"observed_sha256={hashlib.sha256(observed).hexdigest()}, "
+                                f"expected_bytes={len(pointer_raw)}, "
+                                f"observed_bytes={len(observed)}"
+                            )
                         break
                     except Exception as error:
                         if attempt == 2:

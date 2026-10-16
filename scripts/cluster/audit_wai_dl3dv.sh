@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Audit label contents without modifying the dataset or training inputs.
 set -euo pipefail
+# Set before any Python/MoXing import, including the CPU-job supervisor.
+# Mutable audit summaries must not use the dataset read cache.
+export USE_MEMARTS=0
+export USE_MEMARTS_PROXY=0
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PROJECT=$(cd "${SCRIPT_DIR}/../.." && pwd)
 export PYTHONPATH="${PROJECT}/src:${PYTHONPATH:-}"

@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from fvtr.data.wai_audit import decoder_versions
-from fvtr.io.storage import Storage
+from fvtr.io.wai_audit_storage import audit_storage
 from fvtr.io.wai_audit import (
     audit_contract,
     audit_scene,
@@ -95,10 +95,11 @@ def main():
     recipe = json.loads(Path(args.recipe).read_text(encoding="utf-8"))
     target = validate_recipe(recipe)
     roots = validate_report_roots(target, args.report_root, args.local)
-    storage = Storage(args.backend, serialize_mox=True)
+    storage = audit_storage(args.backend)
     contract = audit_contract(recipe, target, chunk_frames=args.chunk_frames)
     reports = AuditReports(storage, Path(args.local) / "publication", roots, contract)
     prefix = f"attempts/{args.job_id}/node{args.node_rank}"
+    reports.preflight(prefix)
     # A new job ID can reuse all scene chunks, but cannot masquerade as an old
     # attempt whose final summary is already visible to another node.
     if (

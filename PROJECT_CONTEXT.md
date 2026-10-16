@@ -1,5 +1,12 @@
 # Project context
 
+## WAI audit pointer readback, 2026-10-16
+
+- 集群报错在主线程第二次覆盖节点summary，场景线程池尚未启动；持久MemArts式缓存可复现“origin成功更新但回读旧指针”、汇总等待旧running及metadata负缓存。真实MoXing根因尚未由回读内容证实，不将报告失败解释为标签损坏；NPU keepalive released是错误退出后的清理。
+- 审计shell及两个Python入口在MoXing导入前禁用MemArts，检查实际私有flag为False但不修改该flag；不支持的镜像在扫描前报错。整个审计进程采用此策略，训练Storage行为不变。两目标先做独立小探针验证缺失→创建→覆盖，再扫描输入；严格SHA、双副本检查、旧pointer-v1/contract/32帧块和全卡计算保活保留。mismatch日志新增路径、attempt和双方SHA/字节数。
+- feature/wai-label-audit更新后以新共享AUDIT_JOB_ID先重跑33场景pilot，保持RUN_NAME=wai_dl3dv_labels_v1、配方及input_revision；不删除旧进度，不重做数据补齐。真实MoXing 2.3.11标志及跨进程可见性仍需集群启动检查与pilot验收，见doc/WAI_LABEL_AUDIT.md。本地缓存替身与冷恢复验证材料在D:/workspace/FVTR-Omega-assets/validation/wai-audit-pointer-20261016/。
+- 本次142项CPU测试通过（新增11项），91个Python文件编译、12个shell语法及变更lint/format/diff检查通过；未运行集群MoXing/NPU或改动训练实验。
+
 ## WAI content audit branch, 2026-10-12
 
 - 用户确认开始检查补齐后的标签内容。Oct9实读证明修复job wai_dl3dv_20260924_02于Oct1结束，10462全覆盖、10031文件完整且已校验、431源元数据缺监督；不是再次空卡回收。三节点最终summary/done/ack已核对，17,098,136个声明对象的校验以集群回执为依据；PC另实读99对象校验源/目标一致。

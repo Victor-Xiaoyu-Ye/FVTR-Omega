@@ -2,6 +2,32 @@
 
 本入口读取个人 WAI 副本，输出逐帧诊断；不修改原始数据、生成新标签、改变训练 split 或启动训练。当前 v8/v9 仍使用旧 DL3DV 格式。
 
+## 报告回读失败修复（2026-10-16）
+
+集群在启动阶段第二次写入节点 `summary.json` 时出现 `Audit pointer readback mismatch`，当时尚未创建场景线程池；最后的 failed summary 写入同一路径，也失败了。错误说明指针回读字节与本次提交不一致，不能据此认定原始标签损坏。持久缓存旧指针可以完整复现该现象，但当前日志未包含实际回读内容，尚不能排除重复启动同一 job/rank 等写冲突。
+
+审计 launcher 在任何 Python/MoXing 导入前设置 `USE_MEMARTS=0`、`USE_MEMARTS_PROXY=0`；两个 Python 入口也设置相同策略，并检查所安装 `file_io._USE_MEMARTS` 实际为 `False`。这是启动时的能力检查，不在工作线程运行中修改 MoXing 的私有全局状态。已提前初始化缓存、或镜像不再提供该标志时，会在扫描前明确失败，不能静默继续。该策略作用于整个审计/汇总进程，原始载荷的单次读取也绕过该缓存；训练入口没有修改。
+
+每个审计与汇总进程在读取固定数据索引前，向两份报告根目录的独立 `io-probes/<uuid>.json` 写一个小探针：确认缺失、创建第一版、覆盖第二版，并逐次校验两份 SHA 和回读内容。探针也能拒绝“MemArts 已关但独立 metadata 负缓存仍在”的情况。它证明的是本进程、本次探针路径上的行为，不能替代真实集群的跨进程可见性验证，也不免除后续每次发布的 SHA 校验。指针不一致现在输出相对路径、重试次数和 expected/observed SHA/字节数，不输出报告正文或凭据。
+
+更新全部节点到同一 `feature/wai-label-audit` 提交，先跑 33 场景 pilot。保持原 `RUN_NAME` 和配方，只换新的共享 `AUDIT_JOB_ID`：
+
+```bash
+cd /cache/yexiaoyu/FVTR-Omega
+git fetch origin
+git switch feature/wai-label-audit
+git pull --ff-only origin feature/wai-label-audit
+
+RUN_NAME=wai_dl3dv_labels_v1 AUDIT_JOB_ID=wai_labels_pilot_20261016_02 \
+AUDIT_SCOPE=pilot AUDIT_MAX_SCENES=33 \
+NNODES=3 NPROC_PER_NODE=8 AUDIT_WORKERS=4 \
+bash scripts/cluster/audit_wai_dl3dv.sh
+```
+
+预期每个审计/汇总进程先出现 `audit_storage_policy` 与 `audit_publication_preflight_passed`，之后节点报告持续更新，最后三节点核对同一全局结果。不同节点的汇总进程实际读取其他节点报告，是本次必须观察的集群验收项；再以新 job ID 冷启动确认已完成块复用。通过后再换 job ID 做 full。无需删除已有本地/OBS 记录、重新补齐数据或修改 `input_revision`；契约哈希与 pointer-v1 格式未变。不要同时运行两个写同一 `RUN_NAME` 的独立作业。
+
+本次142项CPU测试通过，新增11项覆盖旧缓存回读、负缓存、状态轮询、远端真实损坏、模式检查与启动探针；91个Python文件编译及12个shell语法检查通过。验证采用模拟持久缓存及真实本地文件系统，未运行集群 MoXing/NPU。MoXing 2.3.11 未提供本地安装环境，私有标志及真实跨进程缓存行为仍由上述启动检查/pilot 验证；如果能力检查失败，需要根据该镜像实际接口调整，不能跳过检查。
+
 ## 已确认的问题（2026-10-12）
 
 2026-09-24 启动的第二次补齐于 10-01 结束：10462 场景全部处理，10031 个声明载荷完整并校验，431 个源元数据本身缺少监督字段。补齐成功只说明文件复制正确。

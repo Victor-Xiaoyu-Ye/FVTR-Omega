@@ -51,6 +51,8 @@ v6 显式启用 `invalid_geometry.policy=resample_same_scene`，恢复契约升�
 
 ## 几何输入输出
 
+WAI审计/汇总的可变报告不能依赖数据读取缓存。独立CLI通过 `io/wai_audit_storage.py` 在导入MoXing前关闭MemArts并检查实际模式，不允许运行中切换共享全局缓存标志；该策略也用于本审计进程的载荷读取，不影响训练入口。读取索引及旧job身份前先对两个报告目标做缺失→创建→覆盖的行为探针，失败即停止；每次实际发布继续完整SHA与字节回读校验。探针不代替跨进程可见性验收。仅改变I/O策略不升级数据契约或使旧32帧审计块失效。
+
 WAI内容审计独立于补齐和训练：`data/wai_audit.py`只做模态解码、相机与数值诊断；`io/wai_audit*.py`保存按契约/元数据/帧身份划分的32帧检查点。`input_revision`固定原始载荷版本，已完成帧可跨节点数复用；外部替换载荷后必须升级该版本。双份内容寻址对象校验完成后才发布指针，普通恢复允许另一副本回退，全局完成必须验证两份最终回执与完整分片覆盖。I/O异常可重试，不能变成永久坏标签。参考缩放假设下的有效点数和场景内尺度突变仅作审计，不修改训练mask、深度尺度或split；所有报告保留`alignment_verified=false`/`training_ready=false`。见[WAI_LABEL_AUDIT.md](WAI_LABEL_AUDIT.md)。
 
 WAI载荷补齐是独立I/O流程：`io/wai_repair.py`核对固定索引、元数据身份及声明文件SHA，`io/wai_repair_sync.py`检查节点分片并同步结束，CLI只编排，不修改训练adapter。Storage增加OBS到OBS COPY和区分缺失/错误的大小查询，MoXing沿用平台copy。只写缺失/零字节载荷，非空冲突及元数据差异报错，不自动改坐标、标注来源或划分。全节点双份报告发布完成才退出，job ID不可复用；成功不等于训练manifest。见 [WAI_DATA_REPAIR.md](WAI_DATA_REPAIR.md)。

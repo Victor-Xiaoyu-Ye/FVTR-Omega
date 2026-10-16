@@ -10,9 +10,15 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from fvtr.io.artifacts import atomic_json
-from fvtr.io.storage import Storage
-from fvtr.io.wai_audit import build_audit_context, select_shard, validate_report_roots
+from fvtr.io.wai_audit import (
+    audit_contract,
+    build_audit_context,
+    select_shard,
+    validate_recipe,
+    validate_report_roots,
+)
 from fvtr.io.wai_audit_reports import AuditReports, canonical_bytes
+from fvtr.io.wai_audit_storage import audit_storage
 from fvtr.io.wai_repair import fingerprint, safe_relative
 
 
@@ -329,18 +335,23 @@ def main():
     if args.wait_seconds < 1 or args.nodes < 1 or not 0 <= args.node_rank < args.nodes:
         parser.error("Require positive timeout/nodes and valid node rank")
     safe_relative(args.job_id, single=True)
-    storage = Storage(args.backend, serialize_mox=True)
+    storage = audit_storage(args.backend)
     recipe = json.loads(Path(args.recipe).read_text(encoding="utf-8"))
-    contract, names = build_audit_context(
+    target = validate_recipe(recipe)
+    contract = audit_contract(recipe, target, chunk_frames=args.chunk_frames)
+    local = Path(args.local) / f"summary-node{args.node_rank}"
+    roots = validate_report_roots(target, args.report_root, args.local)
+    reports = AuditReports(storage, local, roots, contract)
+    reports.preflight(f"attempts/{args.job_id}/node{args.node_rank}/summarizer")
+    actual, names = build_audit_context(
         recipe,
         storage,
         scenes=args.scene,
         max_scenes=args.max_scenes,
         chunk_frames=args.chunk_frames,
     )
-    local = Path(args.local) / f"summary-node{args.node_rank}"
-    roots = validate_report_roots(contract["target"], args.report_root, args.local)
-    reports = AuditReports(storage, local, roots, contract)
+    if actual != contract:
+        raise ValueError("Audit context changed during startup")
     result = aggregate(
         reports, names, args.nodes, args.job_id, args.node_rank, args.wait_seconds
     )
