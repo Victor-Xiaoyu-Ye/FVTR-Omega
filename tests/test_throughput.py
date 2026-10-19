@@ -11,7 +11,10 @@ import torch
 import torch.multiprocessing as mp
 
 from fvtr.io.artifacts import atomic_json
-from fvtr.training.observability import training_throughput
+from fvtr.training.observability import (
+    encoder_patch_tokens_per_view,
+    training_throughput,
+)
 from fvtr.training.runtime import Runtime
 
 
@@ -43,6 +46,18 @@ def throughput_worker(rank, world, port, root):
 
 
 class ThroughputTest(unittest.TestCase):
+    def test_pooling_counts_native_encoder_tokens_and_preserves_old_models(self):
+        # Both DINO controls compute 448 encoder patches; only one pools to 28.
+        for backend_tokens in (448, 28):
+            prediction = dict(
+                patch_tokens_per_view=backend_tokens,
+                native_encoder_patch_tokens_per_view=448,
+            )
+            self.assertEqual(encoder_patch_tokens_per_view(prediction), 448)
+        self.assertEqual(
+            encoder_patch_tokens_per_view({"patch_tokens_per_view": 28}), 28
+        )
+
     def test_three_ranks_use_mean_token_count_and_slowest_rank_time(self):
         with tempfile.TemporaryDirectory() as temp:
             with socket.socket() as listener:

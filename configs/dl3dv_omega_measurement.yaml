@@ -1,0 +1,30 @@
+model:
+  name: omega_reference
+  omega_checkpoint: ${FVTR_DEPS}/checkpoints/vggt_omega_1b_416_reproduce.pt
+data:
+  manifest: ${FVTR_EXPERIMENT}/manifests/dl3dv_full.json
+  views: 2
+  resolution: [256, 448]
+  seed: 3407
+  max_stride: 8
+  backend: auto
+  io_retries: 6
+  min_valid_fraction: 0.01
+evaluation:
+  windows: ${FVTR_EXPERIMENT}/manifests/dl3dv_eval_windows.json
+  scene_preview: true
+  additional:
+  - name: 8v
+    views: 8
+    windows: ${FVTR_EXPERIMENT}/manifests/dl3dv_eval_windows_8v.json
+train:
+  seed: 3407
+  bf16: true
+  pose_metrics: true
+  loss_weights: {depth: 1.0, camera: 1.0, gradient: 0.1, point: 0.5}
+runtime:
+  device: npu
+  output_dir: ${FVTR_RUN_DIR}
+  destinations: ["${FVTR_CURRENT_OUTPUT}", "${FVTR_MIRROR_OUTPUT}"]
+  require_dual_write: true
+  sync_seconds: 60

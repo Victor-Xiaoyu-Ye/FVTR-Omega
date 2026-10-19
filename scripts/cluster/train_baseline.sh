@@ -115,8 +115,29 @@ if [[ "${TASK_MODE}" == train ]]; then
 elif [[ "${TASK_MODE}" == evaluate ]]; then
   [[ "${RESUME}" == 0 ]] || { echo 'Evaluation requires a new run' >&2; exit 2; }
   TASK_ARGS=("${PROJECT}/scripts/evaluate.py" --config "${CONFIG:?Evaluation CONFIG is required}")
+elif [[ "${TASK_MODE}" == measure ]]; then
+  [[ "${RESUME}" == 0 ]] || { echo 'Measurement requires a new run' >&2; exit 2; }
+  TASK_ARGS=("${PROJECT}/scripts/measure_reconstruction.py" --config "${CONFIG:?Measurement CONFIG is required}"
+    --warmup "${MEASURE_WARMUP:-10}" --iterations "${MEASURE_ITERATIONS:-50}"
+    --windows-per-protocol "${MEASURE_WINDOWS:-3}" --cpu-threads "${MEASURE_CPU_THREADS:-4}"
+    --output-tasks "${MEASURE_OUTPUT_TASKS:-depth_camera_points}")
+  if [[ -n "${MEASURE_SOURCE_ROOT:-}" ]]; then
+    RECEIPT="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/inference-source.json"
+    SOURCE_ARGS=(--root "${MEASURE_SOURCE_ROOT}" --pointer "${SOURCE_POINTER:-best}"
+      --cache "${FVTR_RUN_DIR}/.checkpoint-cache" --receipt "${RECEIPT}")
+    if [[ -n "${MEASURE_SOURCE_MIRROR_ROOT:-}" ]]; then SOURCE_ARGS+=(--root "${MEASURE_SOURCE_MIRROR_ROOT}"); fi
+    if [[ -n "${SOURCE_SHA256:-}" ]]; then SOURCE_ARGS+=(--expected-sha256 "${SOURCE_SHA256}"); fi
+    run_cpu_stage "${PROJECT}/scripts/prepare_inference_checkpoint.py" "${SOURCE_ARGS[@]}"
+    TASK_ARGS+=(--source-receipt "${RECEIPT}")
+  fi
+  [[ "${MEASURE_TIMING_ONLY:-0}" == 0 || "${MEASURE_TIMING_ONLY:-0}" == 1 ]] || exit 2
+  if [[ "${MEASURE_TIMING_ONLY:-0}" == 1 ]]; then TASK_ARGS+=(--timing-only); fi
+  # Final exit still double-publishes logs; stop background traffic for timing.
+  kill "${SYNC_PID}" 2>/dev/null || true
+  wait "${SYNC_PID}" 2>/dev/null || true
+  SYNC_PID=""
 else
-  echo 'TASK_MODE must be train or evaluate' >&2; exit 2
+  echo 'TASK_MODE must be train, evaluate or measure' >&2; exit 2
 fi
 "${PYTHON_BIN}" "${PROJECT}/scripts/launch_distributed.py" \
   --nnodes "${NNODES}" --nproc_per_node "${NPROC_PER_NODE}" --node_rank "${NODE_RANK}" \

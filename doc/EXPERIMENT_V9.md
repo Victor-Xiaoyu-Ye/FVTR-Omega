@@ -1,6 +1,6 @@
 # v9：完整几何链路联合微调与分阶段验收
 
-实验分支 `feature/longrun-v9`，基于 main `bcdb1ec`；未合入 main，旧研究分支没有整体合并。2026-10-08按用户要求取消十五天空闲假设，默认只做64步检查。科学动机与后续路线见 [研究计划](LONGRUN_RESEARCH_PLAN.md)。本文件描述可执行入口，不代表已经在910B验收或提交作业。
+联合微调现属于main训练主线，最初在`feature/longrun-v9`隔离开发；旧HR/Scene Token/SP等研究原型没有整体合并。2026-10-19执行顺序明确为：固定旧DL3DV先联合适应，再做fresh-base encoder/token对照与精度—推理速度比较，结果后再决定新模块。本阶段不增加数据。2026-10-08已取消十五天空闲假设，仍默认只做64步检查。见[加速基线协议](ACCELERATION_BASELINE.md)与[研究计划](LONGRUN_RESEARCH_PLAN.md)；本文件不代表已在910B验收或提交作业。
 
 ## 本轮训练什么
 
@@ -20,9 +20,9 @@
 | 验证 | 原固定2帧2592窗口、8帧1296窗口，step0和每1000步完整评估 |
 | 保存 | 每1000步及暂停时完整断点；两输出独立发布、完整SHA验证 |
 
-这是完整几何链路联合适应，**HR Memory、FVTR attention改序、Scene Token、SP和推理cache仍关闭**。旧研究实现的96个memory token会进入Ω主序列；且refinement读取的是单帧原始memory，尚不构成场景几何条件下的细节恢复。先修复这一科学与工程问题，再以独立实验晋级。
+这是完整几何链路联合适应，**HR Memory、FVTR attention改序、Scene Token、SP和推理cache仍关闭**。已有原型保留独立，当前不以补齐参考repo或打开所有模块为目标。
 
-普通分辨率v9主要检查位姿差距能否通过端到端适应缩小，不把继续微调本身作为论文创新。后续必须包含同预算冻结策略控制组、HR无memory/有memory、原Ω同窗口对照及独立推理计时。新的高分辨率或数据配置不能直接resume v9。
+普通分辨率v9检查已有压缩模型能否通过端到端适应恢复重建质量，必须同时看深度、相机和共同坐标点。它继承v8训练历史，不能单独区分encoder迁移和token压缩。后续三个fresh-base控制组与独立推理计时见[加速基线协议](ACCELERATION_BASELINE.md)；同样不增加数据。新的结构或数据配置不能直接resume v9。
 
 ## 一次只执行一个阶段
 
@@ -42,13 +42,15 @@
 
 所有实际分配节点都使用相同代码commit、RUN_NAME、CAMPAIGN_ID和配置。节点数可以改变，但新拓扑应使用新实验名；同一断点的精确resume仍要求world size不变。CAMPAIGN_ID必须在节点间一致，用于本次准备和晋级交换；不要并发向同一个RUN_NAME启动两个作业。
 
+下面保留默认run名称示例；本轮首次使用main新代码时建议`RUN_NAME=dl3dv_joint_v9_20261019`，避开旧同名目录残留，后续测量SOURCE_RUN_NAME保持一致。完整推荐命令见[加速基线协议](ACCELERATION_BASELINE.md)。新代码新实验不能伪装成旧科学源码契约的精确续训；已有断点继续时需保留其完整契约。
+
 ```bash
 git -C /cache/yexiaoyu/FVTR-Omega fetch origin
-git -C /cache/yexiaoyu/FVTR-Omega switch feature/longrun-v9
-git -C /cache/yexiaoyu/FVTR-Omega pull --ff-only origin feature/longrun-v9
+git -C /cache/yexiaoyu/FVTR-Omega switch main
+git -C /cache/yexiaoyu/FVTR-Omega pull --ff-only origin main
 
-CAMPAIGN_ID=dl3dv_joint_v9_20261008_01 \
-RUN_NAME=dl3dv_joint_v9 NPROC_PER_NODE=8 \
+CAMPAIGN_ID=dl3dv_joint_v9_20261019_01 \
+RUN_NAME=dl3dv_joint_v9 NNODES=3 NPROC_PER_NODE=8 \
 bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_joint_v9.sh
 ```
 
@@ -71,8 +73,8 @@ NNODES默认从平台VC_WORKER_NUM读取，未提供时为1；实际卡数可显
 经确认继续6000步或1000步之后中断时，使用原CAMPAIGN_ID验证已通过的全节点soak记录后继续：
 
 ```bash
-CAMPAIGN_ID=dl3dv_joint_v9_20261008_01 \
-RUN_NAME=dl3dv_joint_v9 START_STAGE=train NPROC_PER_NODE=8 \
+CAMPAIGN_ID=dl3dv_joint_v9_20261019_01 \
+RUN_NAME=dl3dv_joint_v9 START_STAGE=train NNODES=3 NPROC_PER_NODE=8 \
 bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_joint_v9.sh
 ```
 

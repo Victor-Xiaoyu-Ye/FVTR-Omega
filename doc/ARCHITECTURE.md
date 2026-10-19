@@ -1,6 +1,8 @@
 # 架构与修改规范
 
-## v9独立分支补充
+## 联合微调与加速基线主线
+
+联合微调、DINO/FastViT归因对照和质量/推理测量属于main。当前固定旧DL3DV 5718训练/648验证、256×448和SP=1，不增加数据。HR、Scene Token、FVTR改序、SP与cache原型保留独立分支；Spatial4R是灵感来源，不是复现目标，不引入自驾多相机view-attention假设。执行顺序见[加速基线协议](ACCELERATION_BASELINE.md)。
 
 `model.joint_finetune={encoder_norm:frozen_stats}`与partial互斥，训练完整FastViTHD/adapter/Ω/camera/depth，confidence projection及全部BN运行统计冻结。旧配置不受影响。v8阶段初始化仍按源partial policy准确覆盖已微调参数；v9→后续阶段不能继续使用partial-only导出器丢弃新的encoder/head状态。
 
@@ -36,6 +38,14 @@ LayerNorm → Linear(1536,1024) → LayerNorm 适配到 Ω。保留完整 24 组
 原始结构和权重来自 Ω 416-Reproduction；不使用文本对齐。后续联合微调时 confidence 投影保持冻结，因为当前损失不训练 confidence。
 
 `omega_reference` 是独立的只评估模型：保留同份 checkpoint 的原始 DINO Aggregator、camera/dense heads，在相同输入下提供原版 Ω 对照。它走原生 stride-16 网格，不使用 hybrid 的 stride-64 适配；CPU FP32 与上游前向已核对一致。统一输出让两者共享几何损失和固定验证协议。
+
+`omega_token_control`是可训练对照：从同一Ω checkpoint严格读取`encoder.`与`backend.`，无adapter；`pool_factor=1`保留原生16×28=448 patch，`pool_factor=4`在完整DINO输出后规则平均池化到4×7=28 patch。池化不减少DINO前端计算，同时改变Ω的RoPE、交互序列和Dense Head输入网格，输出再恢复到同样256×448。DINO两臂从同一基座开始；FastViT控制臂从Apple/Ω基座和seed固定的adapter开始。三臂使用相同样本流与训练调度，不能套用v8热启动来宣称迁移/压缩归因。
+
+训练记录区分`native_encoder_patch_tokens_per_view`与后端`patch_tokens_per_view`。DI分子使用原始encoder输出，DINO池化臂为448而不是28；camera/register prefix另计。所有臂仍保留Ω的17个prefix，28/448只描述patch压缩。
+
+`benchmark.py`只负责驻设备RGB到指定几何输出的同步计时，无数据I/O或分布式collective；`measure_reconstruction.py`编排固定窗口、权重身份、质量与双写。计时仅将RGB驻设备，GT留CPU；默认输出depth/camera/全图共同坐标points，不能使用GT mask减少推理点数。记录首次前向、预热后原始时间/P50/P90、显存与token，指标计算和发布移出计时。SP1副本不包装DDP，不能把多卡图像吞吐解释为单场景加速；比较保持相同occupancy拓扑。当前PyTorch执行图尚未加入FastViT部署融合/export优化。
+
+`io/inference_checkpoint.py`固定用户自有run的pointer/文件SHA，支持同SHA镜像读取，校验模型配置、基座hash、step与contract后strict加载model；推理不恢复优化器、scheduler或RNG。质量评估可选`synchronized_errors=true`：不均匀窗口分片补空轮次，数据/模型/指标错误在每轮汇总并共同退出，不制造重复样本；默认旧评估行为不变。比较工具拒绝不匹配的硬件、窗口、精度或输出任务，未知值不能填零。
 
 独立评估支持 `evaluation.expected_protocol` 固定已完成实验的 manifest/window/Ω SHA256、窗口总数、分辨率、视图数、有效比例门槛、精度及损失配置。所有 rank 先核对实际/预期协议一致，再逐项检查预期值，失败不加载模型。`run.json` 和 `result.json` 记录完整协议；v6 对照固定当前已发布快照，旧评估入口可继续不指定额外预期值。名单重叠审计只生成报告，不改变场景划分或验证窗口。
 

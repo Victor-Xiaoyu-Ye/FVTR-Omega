@@ -1,0 +1,183 @@
+"""Keep fresh-base attribution controls aligned and isolated from historic runs."""
+
+import copy
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+CONTROLS = ("dino_native", "dino_pool4", "fastvit_s4")
+BASH = shutil.which("bash")
+if os.name == "nt" and Path(r"C:\Program Files\Git\bin\bash.exe").is_file():
+    BASH = r"C:\Program Files\Git\bin\bash.exe"
+
+
+class ControlConfigTest(unittest.TestCase):
+    def test_only_model_and_its_parameter_groups_differ(self):
+        configs = {}
+        for control in CONTROLS:
+            config = yaml.safe_load(
+                (ROOT / f"configs/dl3dv_control_{control}.yaml").read_text()
+            )
+            self.assertNotIn("initialization", config)
+            self.assertEqual(config["train"]["sample_offset"], 0)
+            self.assertEqual(config["train"]["steps"], 6000)
+            self.assertEqual(config["train"]["warmup_steps"], 300)
+            self.assertEqual(config["data"]["view_counts"], [2, 4, 8, 16])
+            self.assertEqual(config["data"]["resolution"], [256, 448])
+            self.assertEqual(config["model"]["scene_parallel_size"], 1)
+            self.assertFalse(config["model"]["high_res_memory"])
+            self.assertEqual(
+                config["model"]["joint_finetune"], {"encoder_norm": "frozen_stats"}
+            )
+            self.assertFalse(config["model"]["freeze_encoder"])
+            self.assertFalse(config["model"]["freeze_backend"])
+            self.assertTrue(config["runtime"]["require_dual_write"])
+            configs[control] = config
+
+        baseline = configs["fastvit_s4"]
+        shared = copy.deepcopy(baseline)
+        del shared["model"]
+        del shared["train"]["parameter_groups"]
+        baseline_groups = {
+            group["name"]: group for group in baseline["train"]["parameter_groups"]
+        }
+        for control, config in configs.items():
+            comparison = copy.deepcopy(config)
+            del comparison["model"]
+            groups = comparison["train"].pop("parameter_groups")
+            self.assertEqual(comparison, shared)
+            actual = {group["name"]: group for group in groups}
+            for name in ("aggregator", "camera", "depth"):
+                self.assertEqual(actual[name], baseline_groups[name])
+            self.assertEqual(actual["encoder"]["learning_rate"], 1e-6)
+            if control != "fastvit_s4":
+                self.assertEqual(
+                    set(actual), {"encoder", "aggregator", "camera", "depth"}
+                )
+                self.assertEqual(actual["encoder"]["expected_parameters"], 303154176)
+                self.assertEqual(config["model"]["name"], "omega_token_control")
+                self.assertEqual(
+                    config["model"]["encoder_checkpoint"],
+                    config["model"]["omega_checkpoint"],
+                )
+                self.assertEqual(
+                    config["model"]["pool_factor"], 1 if control == "dino_native" else 4
+                )
+            else:
+                self.assertEqual(config["model"]["name"], "fastvithd_omega")
+                self.assertEqual(
+                    sum(group["expected_parameters"] for group in groups), 963735481
+                )
+
+
+@unittest.skipUnless(BASH, "Bash is required for launcher routing")
+class ControlLauncherTest(unittest.TestCase):
+    def prepare(self, root):
+        cluster = root / "scripts/cluster"
+        cluster.mkdir(parents=True)
+        shutil.copyfile(
+            ROOT / "scripts/cluster/train_token_control.sh",
+            cluster / "train_token_control.sh",
+        )
+        (cluster / "train_baseline.sh").write_text(
+            'printf "train:%s:%s:%s:%s:%s\\n" "$RESUME" "$STOP_AFTER" '
+            '"$CONTROL" "$RUN_NAME" "${CONFIG##*/}" >> "$TEST_EVENTS"\n'
+            'printf "inputs:%s:%s\\n" "${EXPERIMENT_URL##*/}" '
+            '"${EXPERIMENT_RECIPE##*/}" >> "$TEST_EVENTS"\n',
+            encoding="utf-8",
+        )
+        for name, event in (
+            ("run_cpu_job.py", "gate"),
+            ("check_longrun_approval.py", "approved"),
+        ):
+            (root / "scripts" / name).write_text(
+                f'echo {event} >> "$TEST_EVENTS"\n', encoding="utf-8"
+            )
+        return cluster / "train_token_control.sh"
+
+    def environment(self, events, control):
+        env = dict(
+            os.environ,
+            PYTHON_BIN="/usr/bin/bash",
+            CAMPAIGN_ID="control_test",
+            CONTROL=control,
+            OUTPUT_URL="/tmp/output",
+            TEST_EVENTS=events.as_posix(),
+            NNODES="3",
+            NPROC_PER_NODE="8",
+            RESUME="0",
+        )
+        for name in ("RUN_NAME", "START_STAGE", "FVTR_RUN_DIR"):
+            env.pop(name, None)
+        return env
+
+    def run_launcher(self, script, env):
+        return subprocess.run(
+            [BASH, script.as_posix()],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+
+    def test_each_control_runs_only_the_selected_stage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = self.prepare(root)
+            for control in CONTROLS:
+                for stage, resume, stop, before, after in (
+                    (None, "0", 64, [], ["gate"]),
+                    ("pilot", "1", 64, [], ["gate"]),
+                    ("soak", "1", 1000, [], ["gate"]),
+                    ("train", "1", 0, ["approved"], []),
+                ):
+                    with self.subTest(control=control, stage=stage):
+                        events = root / f"{control}-{stage}.txt"
+                        env = self.environment(events, control)
+                        if stage:
+                            env["START_STAGE"] = stage
+                        if stage == "pilot":
+                            env["RESUME"] = "1"
+                        result = self.run_launcher(script, env)
+                        self.assertEqual(
+                            result.returncode, 0, result.stdout + result.stderr
+                        )
+                        expected = (
+                            before
+                            + [
+                                f"train:{resume}:{stop}:{control}:dl3dv_control_{control}_v1:"
+                                f"dl3dv_control_{control}.yaml",
+                                "inputs:dl3dv_joint_v9:dl3dv_joint_v9_inputs.json",
+                            ]
+                            + after
+                        )
+                        self.assertEqual(events.read_text().splitlines(), expected)
+
+    def test_rejects_unknown_model_and_historic_or_other_control_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = self.prepare(root)
+            for control, run in (
+                ("unknown", ""),
+                ("fastvit_s4", "dl3dv_joint_v9"),
+                ("fastvit_s4", "dl3dv_scene_v8"),
+                ("fastvit_s4", "dl3dv_control_dino_native_v1"),
+            ):
+                with self.subTest(control=control, run=run):
+                    events = root / "rejected.txt"
+                    env = self.environment(events, control)
+                    if run:
+                        env["RUN_NAME"] = run
+                    result = self.run_launcher(script, env)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(events.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

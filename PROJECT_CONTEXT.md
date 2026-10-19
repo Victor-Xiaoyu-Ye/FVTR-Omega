@@ -1,5 +1,17 @@
 # Project context
 
+## Reconstruction acceleration baseline, 2026-10-19
+
+- 验证：完整CPU回归215项通过；随后针对最终测量写盘、非rank0残留与清理，以及评估setup/report失败传播的36项专项再次通过（包含5项新增故障检查）。110个Python编译、14个shell语法、19个配置解析、20个变更Python格式/基础lint及diff检查通过。日志位于`D:/workspace/FVTR-Omega-assets/validation/acceleration-baseline-20261019/`。完整官方Ω权重的CPU FP32双帧64×128检查中，原生DINO控制与OmegaReference的depth/confidence/pose/K/T逐项最大差为0；不代替910B大分辨率或训练收敛验证。
+- 用户确认研究目标是重建加速：尽可能保持或超过Ω/DA3等强模型的重建质量，压缩16倍或更多patch tokens并获得实测推理收益。当前固定旧DL3DV 5718训练/648验证，不增加数据、reader或数据混合；后续模块必须由精度/速度瓶颈决定。
+- 联合微调、归因对照、质量/速度测量属于main主线；`feature/longrun-v9`是本轮集成工作树来源，不再作为使用这些能力的长期分支要求。旧HR/Scene Token/FVTR/SP/cache原型继续独立，未整体合入或启用。下方旧分支安排保留为当时记录，以本节为准。
+- 先用`train_joint_v9.sh`从v8 best5750热启动，完整几何链路联合适应；64/1000/6000门槛、样本偏移258000和原数据协议不变。随后用`train_token_control.sh`做DINO原生448/DINO池化28/FastViT28三个fresh-base控制，均sample_offset=0、相同seed/数据/损失/2–16帧/6000步与300warmup，不加载v8初始化。DINO共1,143,810,073 trainable参数，FastViT共963,735,481；不是等参数/等训练耗时对照。
+- DINO池化发生在完整encoder之后，前端仍计算448 patch；同时改变后端token/RoPE/解码网格，不能称纯attention裁减。DINO28与FastViT28还包含预训练来源、表示及adapter差异，不能当作完整2×2因果分解。新模型/参数组与本地前反向、恢复/错误同步专项已检查，尚无这轮910B验证结果。
+- 新增`measure_reconstruction.sh`/`measure_reconstruction.py`：相同固定2帧/8帧窗口、同设备与精度，RGB驻设备，计时包含完整模型及默认全图共同坐标点生成；不含OBS、解码、H2D、指标计算和发布。每次前后设备同步，独立记录首次前向、预热后P50/P90、原始样本和显存。多rank是SP1独立副本，不把DDP吞吐算作单场景时延。`compare_reconstruction.py`核对测量协议后生成JSON/HTML。
+- 训练DI仍为原始encoder patch tokens/s/npu；DINO池化臂按448计DI并另记后端28，不能以DI直接比较推理加速。权重从已授权本地/OBS依赖读取，训练checkpoint先固定pointer与SHA并严格加载model，不恢复optimizer用于推理。
+- 本轮未从本机提交NPU作业，未增加数据，未启用HR/Scene Token/SP。下一步与准确命令见`doc/ACCELERATION_BASELINE.md`；已有v8结果不冒充联合微调或新测量结果。
+- 数据状态补充取代下方10月13日未完成记录：10月19日回读`D:/workspace/FVTR-Omega-assets/validation/wai-audit-review-20261019/remote-status/completion-verified.json`确认WAI DL3DV内容审计已于10月18日完成，10462场景/3572561声明帧中3394999为内容候选，431场景缺监督；像素映射与reader仍未验收，`training_ready=false`。ScanNet++v2/MVS-Synth仅已有少量静态窗口几何实证，不代表全量训练就绪。用户明确先不增加数据，本轮不接入这些数据。
+
 ## Research survey and revised plan, 2026-10-13
 
 - 本轮核对项目结果/原型边界并广泛查阅截至10月13日的基础模型、token/attention/蒸馏/量化、HR/query、流式/SP与数据协议，包括本周VASC/BC-attention/Zebra3D。新增 `doc/RESEARCH_SURVEY_20261013.md`，重写 `doc/LONGRUN_RESEARCH_PLAN.md`；文献数字均为带条件的作者报告，本轮没有新模型实测或权重下载。

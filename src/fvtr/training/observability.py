@@ -9,6 +9,17 @@ from PIL import Image
 from fvtr.io.artifacts import atomic_json
 
 
+def encoder_patch_tokens_per_view(prediction):
+    """Count native encoder output, before any post-encoder token pooling.
+
+    Older models expose only the backend token count; it is also their encoder
+    count. DINO pool controls expose both to keep the two token budgets distinct.
+    """
+    return prediction.get(
+        "native_encoder_patch_tokens_per_view", prediction["patch_tokens_per_view"]
+    )
+
+
 def training_throughput(runtime, *, local_patch_tokens, local_images, seconds):
     """Raw encoder patch tokens/s/device for one completed optimizer update.
 

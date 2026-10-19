@@ -31,7 +31,12 @@ from fvtr.io.selection import restore_selections
 from fvtr.losses import reconstruction_loss
 from fvtr.models import build_model
 from .runtime import Runtime
-from .observability import append_metrics, dashboard, training_throughput
+from .observability import (
+    append_metrics,
+    dashboard,
+    encoder_patch_tokens_per_view,
+    training_throughput,
+)
 from .evaluation import evaluate as evaluate_model
 from .sampling_log import record_geometry_sampling
 from .optimizer import build_optimizer, group_statistics
@@ -695,7 +700,9 @@ def train(config, stop_after=0):
                         prediction = wrapped(batch["images"])
                     images = batch["images"].shape[0] * batch["images"].shape[1]
                     local_images += images
-                    local_patch_tokens += images * prediction["patch_tokens_per_view"]
+                    local_patch_tokens += images * encoder_patch_tokens_per_view(
+                        prediction
+                    )
                     loss, metrics, target = reconstruction_loss(
                         prediction,
                         batch,
@@ -729,6 +736,10 @@ def train(config, stop_after=0):
                 learning_rate=scheduler.get_last_lr()[0],
                 patch_tokens_per_view=prediction["patch_tokens_per_view"],
             )
+            if "native_encoder_patch_tokens_per_view" in prediction:
+                record["native_encoder_patch_tokens_per_view"] = (
+                    encoder_patch_tokens_per_view(prediction)
+                )
             if cfg["data"].get("view_counts"):
                 record["views_per_scene"] = batch["images"].shape[1]
             record.update({k: float(rt.reduce(v)) for k, v in group_record.items()})

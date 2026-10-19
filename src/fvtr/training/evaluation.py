@@ -1,14 +1,15 @@
 """One sample set across any world size; uneven shards use sum/count reduction."""
 
 import time
+
 import torch
 
 from fvtr.io.artifacts import atomic_json
-from fvtr.losses import reconstruction_loss, SCENE_METRICS
-from .observability import preview
-from .evaluation_groups import load_groups
+from fvtr.losses import SCENE_METRICS, reconstruction_loss
 from fvtr.pose_metrics import METRICS as POSE_METRICS
 
+from .evaluation_groups import load_groups
+from .observability import preview
 
 METRICS = (
     "loss",
@@ -31,6 +32,38 @@ def evaluation_indices(dataset, rank, world, legacy_per_rank=2):
     return range(rank, total, world)
 
 
+def evaluation_rounds(dataset, runtime, legacy_per_rank=2, synchronized_errors=False):
+    indices = evaluation_indices(dataset, runtime.rank, runtime.world, legacy_per_rank)
+    if not synchronized_errors:
+        return indices
+    total = (
+        len(dataset)
+        if getattr(dataset, "windows", None) is not None
+        else runtime.world * legacy_per_rank
+    )
+    return (
+        index if index < total else None
+        for index in range(
+            runtime.rank,
+            ((total + runtime.world - 1) // runtime.world) * runtime.world,
+            runtime.world,
+        )
+    )
+
+
+def synchronized_evaluation_action(runtime, phase, action):
+    """Finish rank-local setup or publication before peers enter collectives."""
+    result, error = None, None
+    try:
+        result = action()
+    except Exception as exc:  # noqa: BLE001 - propagate every rank-local failure to peers.
+        error = f"rank={runtime.rank}: {type(exc).__name__}: {exc}"
+    errors = runtime.all_objects(error)
+    if any(errors):
+        raise RuntimeError(f"Fixed-window evaluation {phase} failed: {errors}")
+    return result
+
+
 def evaluate(model, dataset, config, runtime, publisher, step, move):
     started = time.perf_counter()
     rng = runtime.rng_state()
@@ -42,61 +75,89 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
     label = config.get("evaluation", {}).get("label")
     if label not in (None, "8v"):
         raise ValueError("Unsupported evaluation output label")
-    groups, _ = load_groups(config.get("evaluation", {}), dataset)
-    sums = torch.zeros(len(groups) + 1, len(metric_names) + 1, device=runtime.device)
     rows = []
+    synchronized_errors = config.get("evaluation", {}).get("synchronized_errors", False)
+
+    def prepare():
+        groups, _ = load_groups(config.get("evaluation", {}), dataset)
+        sums = torch.zeros(
+            len(groups) + 1, len(metric_names) + 1, device=runtime.device
+        )
+        return groups, sums
+
+    # Preserve the legacy exception and collective order unless explicitly opted in.
+    if not synchronized_errors:
+        groups, sums = prepare()
     try:
+        if synchronized_errors:
+            groups, sums = synchronized_evaluation_action(runtime, "setup", prepare)
         model.eval()
         with torch.no_grad():
-            for index in evaluation_indices(
+            for index in evaluation_rounds(
                 dataset,
-                runtime.rank,
-                runtime.world,
+                runtime,
                 config["train"].get("eval_samples_per_rank", 2),
+                synchronized_errors,
             ):
-                batch = move(
-                    torch.utils.data.default_collate([dataset[index]]), runtime.device
-                )
-                with torch.autocast(
-                    device_type=runtime.device.type,
-                    dtype=torch.bfloat16,
-                    enabled=config["train"]["bf16"],
-                ):
-                    prediction = model(batch["images"])
-                _, metrics, target = reconstruction_loss(
-                    prediction,
-                    batch,
-                    config["train"]["loss_weights"],
-                    pose_metrics=pose_metrics,
-                )
-                values = torch.stack([metrics[k] for k in metric_names])
-                sums[0, :-1] += values
-                sums[0, -1] += 1
-                for i, scenes in enumerate(groups.values(), 1):
-                    if batch["scene_id"][0] in scenes:
-                        sums[i, :-1] += values
-                        sums[i, -1] += 1
-                rows.append(
-                    dict(
-                        sample_index=index,
-                        scene_id=batch["scene_id"][0],
-                        frame_ids=[x[0] for x in batch["frame_ids"]],
-                        metrics={k: float(metrics[k]) for k in metric_names},
-                    )
-                )
-                if len(rows) == 1:
-                    preview(
-                        publisher,
-                        step,
-                        batch,
-                        prediction,
-                        target,
-                        max_views=config.get("evaluation", {}).get("preview_views", 2),
-                        label=label,
-                        scene_preview=config.get("evaluation", {}).get(
-                            "scene_preview", False
-                        ),
-                    )
+                error = None
+                try:
+                    if index is not None:
+                        batch = move(
+                            torch.utils.data.default_collate([dataset[index]]),
+                            runtime.device,
+                        )
+                        with torch.autocast(
+                            device_type=runtime.device.type,
+                            dtype=torch.bfloat16,
+                            enabled=config["train"]["bf16"],
+                        ):
+                            prediction = model(batch["images"])
+                        _, metrics, target = reconstruction_loss(
+                            prediction,
+                            batch,
+                            config["train"]["loss_weights"],
+                            pose_metrics=pose_metrics,
+                        )
+                        values = torch.stack([metrics[k] for k in metric_names])
+                        if synchronized_errors and not torch.isfinite(values).all():
+                            raise ValueError("Non-finite fixed-window quality metrics")
+                        sums[0, :-1] += values
+                        sums[0, -1] += 1
+                        for i, scenes in enumerate(groups.values(), 1):
+                            if batch["scene_id"][0] in scenes:
+                                sums[i, :-1] += values
+                                sums[i, -1] += 1
+                        rows.append(
+                            {
+                                "sample_index": index,
+                                "scene_id": batch["scene_id"][0],
+                                "frame_ids": [x[0] for x in batch["frame_ids"]],
+                                "metrics": {k: float(metrics[k]) for k in metric_names},
+                            }
+                        )
+                        if len(rows) == 1:
+                            preview(
+                                publisher,
+                                step,
+                                batch,
+                                prediction,
+                                target,
+                                max_views=config.get("evaluation", {}).get(
+                                    "preview_views", 2
+                                ),
+                                label=label,
+                                scene_preview=config.get("evaluation", {}).get(
+                                    "scene_preview", False
+                                ),
+                            )
+                except Exception as exc:
+                    if not synchronized_errors:
+                        raise
+                    error = f"rank={runtime.rank}, window={index}: {type(exc).__name__}: {exc}"
+                if synchronized_errors:
+                    errors = runtime.all_objects(error)
+                    if any(errors):
+                        raise RuntimeError(f"Fixed-window evaluation failed: {errors}")
         totals = runtime.reduce(sums, average=False)
         if (totals[:, -1] <= 0).any():
             raise ValueError("No evaluation samples")
@@ -115,19 +176,28 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                 }
             )
             result[name + "_eval_samples"] = int(totals[j, -1])
-        with publisher.lock:
-            atomic_json(
-                publisher.source
-                / "evaluations"
-                / (label or "")
-                / f"step_{step:08d}.json",
-                dict(
-                    step=step,
-                    rank=runtime.rank,
-                    window_sha256=getattr(dataset, "window_fingerprint", None),
-                    samples=rows,
-                ),
+
+        def publish_windows():
+            with publisher.lock:
+                atomic_json(
+                    publisher.source
+                    / "evaluations"
+                    / (label or "")
+                    / f"step_{step:08d}.json",
+                    {
+                        "step": step,
+                        "rank": runtime.rank,
+                        "window_sha256": getattr(dataset, "window_fingerprint", None),
+                        "samples": rows,
+                    },
+                )
+
+        if synchronized_errors:
+            synchronized_evaluation_action(
+                runtime, "report publication", publish_windows
             )
+        else:
+            publish_windows()
         runtime.sync()
         result["eval_seconds"] = float(
             runtime.reduce(time.perf_counter() - started, maximum=True)

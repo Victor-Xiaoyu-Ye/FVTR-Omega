@@ -1,12 +1,16 @@
 # Working agreement
 
 Read README.md, PROJECT_CONTEXT.md and doc/ARCHITECTURE.md before changes.
-Current scope is low-resolution DL3DV, official FastViTHD + pretrained Omega,
-SP=1, no High-Res Memory. Keep later experiments separate and explicit.
+Current scope is reconstruction acceleration on the existing DL3DV split
+(5718 train / 648 val), official FastViTHD + pretrained Omega and matched DINO
+token controls, SP=1, no High-Res Memory. Do not add datasets in this stage.
 
-This isolated feature/longrun-v9 branch explicitly adds full geometry joint
-fine-tuning and long-run safeguards; main and the dormant research branch are
-not merged. Read doc/EXPERIMENT_V9.md before changing its training contract.
+Joint fine-tuning, attribution controls and accuracy/inference measurement belong
+to main. Only dormant HR/Scene Token/FVTR/SP/cache prototypes remain separate.
+Read doc/ACCELERATION_BASELINE.md for execution order and doc/EXPERIMENT_V9.md
+before changing the v9 training contract. First recover quality through v9 joint
+tuning, then compare fresh-base DINO native / DINO pooled / FastViT controls;
+decide further architecture changes after measured accuracy and inference costs.
 Do not bypass 64/1000-step promotion checks or describe CPU checks as NPU proof.
 
 - Never commit credentials, checkpoints, raw data, experiment outputs or logs.
@@ -24,6 +28,9 @@ Do not bypass 64/1000-step promotion checks or describe CPU checks as NPU proof.
 - Every training entry must emit raw per-device DI_throughput to stdout, metrics.jsonl,
   TensorBoard (exact tag DI_throughput) and dashboard; use the common training helper
   and the token/timing convention in doc/CLUSTER.md, including accumulation.
+- DI is not inference speed. Report native encoder patches, backend patches and
+  prefix tokens separately; DINO pooling retains the full encoder computation.
+  Compare synchronized, warmed inference at identical input/output tasks and hardware.
 - Update PROJECT_CONTEXT.md for changes to architecture, contracts and workflow.
 - Test changed behavior and run Python compile, shell syntax and git diff checks.
 - Local CPU checks do not prove NPU, HCCL or MoXing validation.

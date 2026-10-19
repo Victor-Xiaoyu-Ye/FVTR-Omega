@@ -1,0 +1,92 @@
+# Fresh-base token control; v9 input bundle supplies data only.
+# No v8 stage/adapter initialization is applied. Match seed and sample stream.
+model:
+  name: omega_token_control
+  pool_factor: 4
+  encoder_checkpoint: ${FVTR_DEPS}/checkpoints/vggt_omega_1b_416_reproduce.pt
+  omega_checkpoint: ${FVTR_DEPS}/checkpoints/vggt_omega_1b_416_reproduce.pt
+  scene_parallel_size: 1
+  high_res_memory: false
+  activation_checkpointing: true
+  freeze_encoder: false
+  freeze_backend: false
+  joint_finetune:
+    encoder_norm: frozen_stats
+data:
+  manifest: ${FVTR_EXPERIMENT}/manifests/dl3dv_full.json
+  views: 2
+  view_counts: [2, 4, 8, 16]
+  view_scene_policy: eligible_by_views
+  resolution: [256, 448]
+  seed: 3407
+  max_stride: 8
+  backend: auto
+  io_retries: 6
+  min_valid_fraction: 0.01
+  invalid_geometry:
+    policy: resample_same_scene
+    max_attempts: 16
+evaluation:
+  windows: ${FVTR_EXPERIMENT}/manifests/dl3dv_eval_windows.json
+  at_start: true
+  scene_preview: true
+  additional:
+  - name: 8v
+    views: 8
+    windows: ${FVTR_EXPERIMENT}/manifests/dl3dv_eval_windows_8v.json
+    every: 1000
+  pose_selection:
+    metric: camera_relative_rotation_deg
+    max_depth_absrel: 0.2165
+  scene_groups:
+    path: ${FVTR_PROJECT}/configs/dl3dv_v6_eval_groups.json
+    sha256: babf9f54bb0418b0c08329c6ca1970ed05fa4dbf66eb42c8dbccc590c0e17e87
+train:
+  seed: 3407
+  steps: 6000
+  warmup_steps: 300
+  learning_rate: 1.0e-05
+  weight_decay: 0.01
+  accumulation_steps: 1
+  scenes_per_rank: 1
+  workers: 4
+  loader_context: spawn
+  loader_timeout_seconds: 300
+  prefetch_factor: 2
+  bf16: true
+  gradient_clip: 1.0
+  save_every: 1000
+  eval_every: 1000
+  loss_weights: {depth: 1.0, camera: 1.0, gradient: 0.1, point: 0.5}
+  sample_offset: 0
+  pose_metrics: true
+  parameter_groups:
+  - name: encoder
+    prefixes: [encoder.]
+    learning_rate: 1.0e-06
+    expected_parameters: 303154176
+  - name: aggregator
+    prefixes: [backend.aggregator.]
+    learning_rate: 2.0e-06
+    expected_parameters: 604764160
+  - name: camera
+    prefixes: [backend.camera_head.]
+    learning_rate: 5.0e-06
+    expected_parameters: 203565065
+  - name: depth
+    prefixes: [backend.dense_head.]
+    learning_rate: 5.0e-06
+    expected_parameters: 32326672
+longrun:
+  version: 1
+  local_keep_last: 3
+  minimum_free_gib: 60
+  publication_timeout_seconds: 1800
+  max_device_memory_fraction: 0.85
+runtime:
+  device: npu
+  output_dir: ${FVTR_RUN_DIR}
+  destinations: ["${FVTR_CURRENT_OUTPUT}", "${FVTR_MIRROR_OUTPUT}"]
+  require_dual_write: true
+  sync_seconds: 60
+  resume: false

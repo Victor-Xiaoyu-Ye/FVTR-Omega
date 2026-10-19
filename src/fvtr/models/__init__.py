@@ -11,4 +11,8 @@ def build_model(config):
         from .omega_reference import OmegaReference
 
         return OmegaReference(config)
+    if name == "omega_token_control":
+        from .omega_token_control import OmegaTokenControl
+
+        return OmegaTokenControl(config)
     raise ValueError(f"Unknown model: {name}")
