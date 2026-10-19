@@ -47,6 +47,8 @@ bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_acceleration_suite.sh
 
 四组各自保留本地断点及两份远端输出，磁盘需求会累计；每组资源预检仍执行，不能把单组空间预算当全套预算。原生DINO最坏16帧反向峰值以真实pilot为准。训练内2帧/8帧验证自动运行；下文独立推理计时与离线对比入口仍需另外启动，不用训练DI代替推理性能。
 
+若退出时出现`Publisher.close → Publication failed`，先读失败rank的`rank_status.json`和`publication_status.json`及此前完整异常。非rank0只发布worker产物，这个堆栈不能单独证明checkpoint损坏或训练已完成。新代码打印具体文件/目标/操作，并对最终I/O发布做有界重试；持续失败仍阻止晋级。保留原SUITE_ID和run，按已验证checkpoint步数选择恢复阶段；64步或之前选pilot+SUITE_RESUME=1，64–1000步选soak，通过1000检查后选train，不用RESUME=0覆盖已有run。纯I/O修复须所有节点统一更新后恢复，科学契约保持不变。
+
 ## 只运行v9或人工分阶段
 
 所有实际分配节点使用相同commit和命令；在空闲checkout更新代码，不对运行中的checkout执行pull。平台继续提供OUTPUT_URL及节点发现变量。

@@ -1,5 +1,11 @@
 # Project context
 
+## Final-publication failure, 2026-10-19
+
+- 验证：38项发布故障、断点恢复及全节点完成检查通过；115个Python编译、15个shell语法、19个配置解析、2个变更Python格式/基础lint及diff检查通过。日志`D:/workspace/FVTR-Omega-assets/validation/publication-failure-20261019/tests.log`。远端失败回执尚未读到，不能把故障注入通过当实际根因已经查清。
+- 用户运行`SUITE_ID=accel_20261019_01 NNODES=3 NPROC_PER_NODE=8`，报告rank2在trainer finally的Publisher.close最终发布失败，异常只有“1 destination operations”。默认首组run为`dl3dv_joint_v9_accel_20261019_01`，实际失败member及步数待回执确认；rank2只发布worker产物，不能由末尾堆栈判定checkpoint损坏、训练正常结束或具体底层根因。已请求node0本地该rank的rank_status/publication_status，尚待读取；本机OBS旧endpoint读回502，备用连接超时，不将本机网络现象当作集群根因。
+- Publisher补充具体source/destination/path/operation/error_type到stdout、异常和本地回执；最终I/O发布最多3次退避重试，周期等待与所有重试共享原关闭期限。超时后阻止继续发布/重试/本地断点删除；双目标、SHA及回执回读仍严格验证。仅I/O模块、测试、文档调整，未改trainer/模型/数据科学源码；已有run可在确认真实步数后精确恢复，不改SUITE_ID或覆盖为新训练。本机未重启或提交集群作业。
+
 ## Automatic training sequence, 2026-10-19
 
 - 验证：33项CPU/真实Bash路由、阶段恢复、失败阻断、完整发布/节点交换检查通过；随后增加最终质量非有限值阻断，15项完成检查复跑通过。114个Python编译、15个shell语法、19个配置解析、6个变更Python格式/基础lint通过。日志在`D:/workspace/FVTR-Omega-assets/validation/automatic-suite-20261019/`。没有新增910B/HCCL或在线OBS验收结果。

@@ -72,6 +72,8 @@ class Publisher:
         self.lock = threading.RLock()
         self.publish_lock = threading.Lock()
         self.stop_event = threading.Event()
+        self._periodic_cancel = threading.Event()
+        self._publication_context = threading.local()
         self.thread = None
         self.ledger = {}
         self.last_errors = []
@@ -144,8 +146,17 @@ class Publisher:
         """Synchronously publish and verify both destinations or raise."""
         self.publish()
 
+    def _check_publication_cancelled(self):
+        cancel = getattr(self._publication_context, "cancel", None)
+        if cancel is not None and cancel.is_set():
+            raise TimeoutError(
+                "Publication shutdown timed out; final dual publication is NOT "
+                "confirmed. Exit this process."
+            )
+
     def _publish(self):
         errors = []
+        non_io_errors = []
         files = []
         staging = self.source / ".publication"
         staging.mkdir(exist_ok=True)
@@ -204,11 +215,16 @@ class Publisher:
                 )
             )
             for dest in self.destinations:
+                self._check_publication_cancelled()
                 saved = self.ledger.setdefault(dest, {})
+                operation, relative, target = "snapshot", None, dest
                 try:
                     for rel, path, stamp in files:
+                        self._check_publication_cancelled()
                         if saved.get(rel) == stamp:
                             continue
+                        relative, target = rel, join(dest, rel)
+                        operation = "local_checkpoint_verification"
                         expected = None
                         if rel.startswith("checkpoints/") and path.suffix == ".pt":
                             expected = dict(
@@ -226,9 +242,13 @@ class Publisher:
                                 raise IOError(
                                     f"Local immutable checkpoint changed: {rel}"
                                 )
-                        self.storage.copy(str(path), join(dest, rel))
+                        operation = "copy"
+                        self.storage.copy(str(path), target)
+                        self._check_publication_cancelled()
                         if expected is not None:
-                            actual = self.storage.checksum(join(dest, rel))
+                            operation = "checkpoint_readback"
+                            actual = self.storage.checksum(target)
+                            self._check_publication_cancelled()
                             if actual != expected:
                                 raise IOError(
                                     f"Published checkpoint checksum differs: {rel}"
@@ -238,7 +258,19 @@ class Publisher:
                             )
                         saved[rel] = stamp
                 except Exception as exc:
-                    errors.append(dict(destination=dest, error=str(exc)))
+                    errors.append(
+                        dict(
+                            destination=dest,
+                            source=str(self.source / relative) if relative else None,
+                            path=target,
+                            relative_path=relative,
+                            operation=operation,
+                            error_type=type(exc).__name__,
+                            error=str(exc),
+                        )
+                    )
+                    if not isinstance(exc, OSError):
+                        non_io_errors.append(exc)
             receipt = dict(
                 status="failed" if errors else "synced",
                 destinations=self.destinations,
@@ -248,31 +280,60 @@ class Publisher:
             )
             atomic_json(self.source / "publication_status.json", receipt)
             for dest in self.destinations:
+                self._check_publication_cancelled()
+                target = join(dest, "publication_status.json")
+                operation = "receipt_copy"
                 try:
                     self.storage.copy(
                         str(self.source / "publication_status.json"),
-                        join(dest, "publication_status.json"),
+                        target,
                     )
+                    self._check_publication_cancelled()
+                    operation = "receipt_readback"
                     if (
-                        self.storage.read_bytes(join(dest, "publication_status.json"))
+                        self.storage.read_bytes(target)
                         != (self.source / "publication_status.json").read_bytes()
                     ):
                         raise IOError("Publication receipt readback differs")
                 except Exception as exc:
-                    errors.append(dict(destination=dest, error=str(exc)))
+                    errors.append(
+                        dict(
+                            destination=dest,
+                            source=str(self.source / "publication_status.json"),
+                            path=target,
+                            relative_path="publication_status.json",
+                            operation=operation,
+                            error_type=type(exc).__name__,
+                            error=str(exc),
+                        )
+                    )
+                    if not isinstance(exc, OSError):
+                        non_io_errors.append(exc)
         self.last_errors = errors
         if errors:
             atomic_json(
                 self.source / "publication_status.json",
                 dict(receipt, status="failed", errors=errors),
             )
-            raise IOError(f"Publication failed to {len(errors)} destination operations")
+            message = (
+                f"Publication failed to {len(errors)} destination operations: "
+                + json.dumps(errors, ensure_ascii=False)
+            )
+            print("[publication failed]", message, flush=True)
+            if non_io_errors:
+                if hasattr(non_io_errors[0], "add_note"):
+                    non_io_errors[0].add_note(message)
+                raise non_io_errors[0]
+            raise IOError(message)
+        self._check_publication_cancelled()
         if self.retention:
             with self.lock:
+                self._check_publication_cancelled()
                 self.retention.prune(self.verified_checkpoints, self.destinations)
 
     def start(self):
         def loop():
+            self._publication_context.cancel = self._periodic_cancel
             while not self.stop_event.wait(self.interval):
                 try:
                     self.publish()
@@ -281,6 +342,46 @@ class Publisher:
 
         self.thread = threading.Thread(target=loop, daemon=True)
         self.thread.start()
+
+    def _final_publish(self, deadline=None, cancel=None):
+        """Retry I/O failures only, using the caller's remaining close budget."""
+        if cancel is not None:
+            self._publication_context.cancel = cancel
+        try:
+            for attempt in range(3):
+                self._check_publication_cancelled()
+                try:
+                    self.publish()
+                    return
+                except OSError:
+                    self._check_publication_cancelled()
+                    if attempt == 2:
+                        raise
+                    delay = 0.25 * 2**attempt
+                    if deadline is not None and deadline - time.monotonic() <= delay:
+                        raise self._close_timeout("final publication retry", cancel)
+                    print(
+                        f"[publication retry] final attempt {attempt + 2}/3 "
+                        f"after {delay:g}s",
+                        flush=True,
+                    )
+                    if cancel is None:
+                        time.sleep(delay)
+                    elif cancel.wait(delay):
+                        self._check_publication_cancelled()
+        finally:
+            if cancel is not None:
+                del self._publication_context.cancel
+
+    def _close_timeout(self, operation, cancel):
+        if cancel is not None:
+            cancel.set()
+        message = (
+            f"Publication shutdown timed out during {operation}; "
+            "final dual publication is NOT confirmed. Exit this process."
+        )
+        self._health_update(close_error=message)
+        return TimeoutError(message)
 
     def close(self, timeout_seconds=None):
         """Stop the periodic worker and perform the final publication.
@@ -300,34 +401,30 @@ class Publisher:
         if timeout_seconds is None:
             if self.thread:
                 self.thread.join()
-            self.publish()
+            self._final_publish()
             return
 
         deadline = time.monotonic() + timeout_seconds
 
-        def wait(thread, operation):
+        def wait(thread, operation, cancel):
             thread.join(max(0, deadline - time.monotonic()))
             if thread.is_alive():
-                message = (
-                    f"Publication shutdown timed out during {operation}; "
-                    "final dual publication is NOT confirmed. Exit this process."
-                )
-                self._health_update(close_error=message)
-                raise TimeoutError(message)
+                raise self._close_timeout(operation, cancel)
 
         if self.thread:
-            wait(self.thread, "periodic publication")
+            wait(self.thread, "periodic publication", self._periodic_cancel)
         result = []
+        cancel = threading.Event()
 
         def final_publish():
             try:
-                self.publish()
+                self._final_publish(deadline, cancel)
             except BaseException as exc:
                 result.append(exc)
 
         final_thread = threading.Thread(target=final_publish, daemon=True)
         final_thread.start()
-        wait(final_thread, "final publication")
+        wait(final_thread, "final publication", cancel)
         if result:
             raise result[0]
 
