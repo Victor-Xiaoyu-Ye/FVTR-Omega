@@ -4,7 +4,7 @@
 
 ## 执行顺序
 
-1. **联合适应**：v8 best5750热启动v9，训练encoder/adapter/完整Ω/camera/depth，先回答现有压缩模型的质量能否恢复。按64→1000→6000分别检查，不自动晋级。
+1. **联合适应**：v8 best5750热启动v9，训练encoder/adapter/完整Ω/camera/depth，先回答现有压缩模型的质量能否恢复。按64→1000→6000分别检查；用户已授权检查通过后自动继续。
 2. **归因对照**：三个fresh-base模型从共同预训练基座出发，固定数据、样本流、损失和调度，区分压缩路径的影响与跨encoder适应的影响。
 3. **精度与推理成本**：对原Ω、v8/v9和控制组使用相同固定窗口及计时协议。先得到质量—时延曲线，再讨论HR、Scene Token、FVTR与SP分别解决哪个瓶颈。
 
@@ -20,7 +20,34 @@ v9继承v8训练历史，不能与fresh-base控制直接作单因素因果比较
 
 三臂均无`initialization`，sample_offset=0、seed=3407、同2/4/8/16帧调度、每rank一场景、6000步/300warmup、相同几何损失。共享模块LR相同；DINO四组共1,143,810,073 trainable参数，FastViT五组共963,735,481。相同更新/窗口预算不等于相同训练耗时，需同时报告图像数及NPU小时。confidence无监督，保持冻结。
 
-## 首个作业：v9联合微调
+## 一次启动：联合微调与三组对照
+
+所有节点更新同一main提交后执行同一条命令，平台继续提供OUTPUT_URL及节点发现变量：
+
+```bash
+SUITE_ID=accel_20261019_01 NNODES=3 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_acceleration_suite.sh
+```
+
+顺序为`joint → fastvit_s4 → dino_pool4 → dino_native`，每组独立6000步，全部使用3×8卡。v9输出`dl3dv_joint_v9_<SUITE_ID>`；控制组输出`dl3dv_control_<CONTROL>_<SUITE_ID>`。每组先64步检查，自动完整恢复到1000步再检查，通过后自动恢复至6000步。64/1000时训练进程仍正常退出和重启以验证恢复，但平台作业不因等待人工操作而结束。任何训练或检查失败都停止后续组，不自动改LR、帧数或精度。
+
+切换模型前核对两份输出的latest/final、实际总步数、全部rank的complete状态和发布回执，以及所有节点launcher成功退出，节点交换确认后才启动下一组。仅存在final.json不算完成，因为pilot也会写此别名。CPU准备、检查及节点等待仍用每卡计算保活，模型运行前释放。
+
+初始化只依赖已有两份基座：FastViT使用`fastvithd_apple.safetensors`，DINO原生/池化两组都直接使用`vggt_omega_1b_416_reproduce.pt`内的encoder与后端。默认缓存`/cache/yexiaoyu/fvtr_omega/dependencies/v1/checkpoints/`；每节点检查SHA，缺失时从已有个人OBS `fvtr_omega/dependencies/v1/`补齐，无新增HF下载。v9额外使用已发布v8 best5750的固定SHA，集群准备阶段自动下载/导出。三组**微调后的**checkpoint是本轮训练产物，目前没有预先训练好的对应权重。
+
+首次必须用唯一SUITE_ID；不要用新ID冒充续训。中断后修复原因，所有节点使用相同原ID、实际失败模型和阶段，例如：
+
+```bash
+SUITE_ID=accel_20261019_01 SUITE_START_MODEL=dino_pool4 \
+SUITE_START_STAGE=soak NNODES=3 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_acceleration_suite.sh
+```
+
+`SUITE_START_STAGE=pilot SUITE_RESUME=1`恢复未完成的64步阶段；`soak`恢复至1000；`train`须已有1000检查后继续；已训练结束且只需重验发布时用`verify`。这些参数只影响首个选中模型，后面的模型仍从各自基座fresh启动。只运行三组控制可设`SUITE_START_MODEL=fastvit_s4`。不自动推断恢复点，也不静默覆盖旧run。
+
+四组各自保留本地断点及两份远端输出，磁盘需求会累计；每组资源预检仍执行，不能把单组空间预算当全套预算。原生DINO最坏16帧反向峰值以真实pilot为准。训练内2帧/8帧验证自动运行；下文独立推理计时与离线对比入口仍需另外启动，不用训练DI代替推理性能。
+
+## 只运行v9或人工分阶段
 
 所有实际分配节点使用相同commit和命令；在空闲checkout更新代码，不对运行中的checkout执行pull。平台继续提供OUTPUT_URL及节点发现变量。
 
@@ -39,7 +66,7 @@ bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_joint_v9.sh
 
 ## 后续归因控制
 
-每次选择一个CONTROL，独立RUN_NAME/CAMPAIGN_ID；不要自动串跑三条6000步任务。先获得v9检查结果，再按资源启动对照。
+独立入口每次选择一个CONTROL，使用独立RUN_NAME/CAMPAIGN_ID。默认保留人工分阶段模式；若需该组自动检查并续至6000步，增加`AUTO_CONTINUE=1`。上面的suite入口会自动依次运行三组，不需要分别提交三个作业。
 
 ```bash
 CONTROL=dino_native \

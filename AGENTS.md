@@ -12,6 +12,10 @@ before changing the v9 training contract. First recover quality through v9 joint
 tuning, then compare fresh-base DINO native / DINO pooled / FastViT controls;
 decide further architecture changes after measured accuracy and inference costs.
 Do not bypass 64/1000-step promotion checks or describe CPU checks as NPU proof.
+The user authorized automatic continuation after these checks. Use
+train_acceleration_suite.sh for v9 followed by all three controls; checks passing
+do not require a manual pause. Each experiment keeps the full allocation and
+must finish all-rank dual publication before the next model starts.
 
 - Never commit credentials, checkpoints, raw data, experiment outputs or logs.
 - On this Windows host, store large models/download caches under D:\workspace\FVTR-Omega-assets, never on C:.

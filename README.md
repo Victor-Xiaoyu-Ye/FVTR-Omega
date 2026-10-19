@@ -2,7 +2,7 @@
 
 目标是在重建精度不输或优于Ω/DA3等强模型的前提下，通过FastViT、16倍或更多的patch token压缩及后续场景切分降低推理时延。当前先固定旧DL3DV **5718 train / 648 val**，不增加数据。main主线包含[v9联合微调](doc/EXPERIMENT_V9.md)、三个fresh-base归因对照，以及同口径精度和真实推理测量；执行顺序、命令与比较边界见[加速基线协议](doc/ACCELERATION_BASELINE.md)。HR、Scene Token、FVTR路由、SP和cache原型继续独立保留，暂不启用。
 
-先从v8 best进行联合适应，按64→1000→6000步分别检查；再比较DINO原生448 token、DINO池化28 token、FastViT 28 token的相同数据预算训练。已有局部深度提升不代表整体重建达到Ω，16倍patch压缩也不代表16倍推理加速。新结构在精度—速度结果明确后再讨论，[研究计划](doc/LONGRUN_RESEARCH_PLAN.md)保留历史候选但不将它们当作当前必做项。
+先从v8 best进行联合适应，按64→1000→6000步分别检查；再比较DINO原生448 token、DINO池化28 token、FastViT 28 token的相同数据预算训练。`train_acceleration_suite.sh`一次启动后自动依次完成这四组，检查通过自动继续，异常才停；每组使用全部节点，不将三个节点各分给一组。已有局部深度提升不代表整体重建达到Ω，16倍patch压缩也不代表16倍推理加速。新结构在精度—速度结果明确后再讨论，[研究计划](doc/LONGRUN_RESEARCH_PLAN.md)保留历史候选但不将它们当作当前必做项。
 
 DL3DV 上的低分辨率重建 baseline：官方 FastViTHD S4 → 可训练适配器 → 预训练 VGGT-Ω Transformer → 相机与深度。
 
@@ -28,7 +28,7 @@ OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1
 
 平台会回收持续两小时利用率低于2%的作业。分配NPU的长CPU处理默认使用 [统一计算保活入口](doc/CPU_JOBS.md)，覆盖补齐和训练前准备，每卡持续GEMM并记录实际利用率；正式模型运行前停止释放。仅占显存已确认不能满足此条件。
 
-当前首个训练入口是main上的 `scripts/cluster/train_joint_v9.sh`，3×8 NPU命令见[加速基线协议](doc/ACCELERATION_BASELINE.md)。默认只执行64步pilot，不自动晋级；暂无这轮真实NPU联合微调或推理测量结果。WAI补齐/审计属于数据历史工作，本阶段不增加reader或混训。v8已完成，历史启动过程见 [v8入口](doc/EXPERIMENT_V8.md#集群准备与启动)；以下保留v5/pilot的准备说明，已有依赖无需重建。
+当前推荐入口是main上的 `scripts/cluster/train_acceleration_suite.sh`，3×8 NPU一键顺序训练命令见[加速基线协议](doc/ACCELERATION_BASELINE.md)。独立`train_joint_v9.sh`及`train_token_control.sh`仍默认只跑所选阶段；设置`AUTO_CONTINUE=1`可自动通过64/1000检查后完成该模型6000步。暂无这轮真实NPU联合微调或推理测量结果。WAI补齐/审计属于数据历史工作，本阶段不增加reader或混训。v8已完成，历史启动过程见 [v8入口](doc/EXPERIMENT_V8.md#集群准备与启动)；以下保留v5/pilot的准备说明，已有依赖无需重建。
 
 v5 本次使用 3 节点 × 8 NPU，节点数可随平台分配更改。直接运行 `scripts/cluster/train_full_adapter.sh`：三个节点分片审计场景和验证窗口，node 0 校验汇总、导出 adapter 并双写输入，然后一起进入训练。按用户要求，准备阶段所有节点的每张卡默认保留 256 MiB 显存缓冲区，训练前退出占用进程并确认释放。所有处理都在集群完成，无需本地上传输入压缩包。完整命令和 Ω 对照见 [v5 实验](doc/EXPERIMENT_V5.md)；以下旧 pilot 的模型依赖 v1 已有副本可直接复用。
 

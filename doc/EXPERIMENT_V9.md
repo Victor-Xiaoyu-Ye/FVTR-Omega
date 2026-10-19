@@ -40,6 +40,8 @@
 
 ## 集群启动
 
+用户已授权自动检查后继续：单组命令增加`AUTO_CONTINUE=1`即可依次执行64→1000→6000，不再等待人工；默认未设置时仍保留下面的分阶段方式。`scripts/cluster/train_acceleration_suite.sh`会先完成v9再自动运行三个fresh-base控制，详见[加速基线协议](ACCELERATION_BASELINE.md)。自动续训仍执行原检查和完整断点恢复，失败才停止，不跳过检查。
+
 所有实际分配节点都使用相同代码commit、RUN_NAME、CAMPAIGN_ID和配置。节点数可以改变，但新拓扑应使用新实验名；同一断点的精确resume仍要求world size不变。CAMPAIGN_ID必须在节点间一致，用于本次准备和晋级交换；不要并发向同一个RUN_NAME启动两个作业。
 
 下面保留默认run名称示例；本轮首次使用main新代码时建议`RUN_NAME=dl3dv_joint_v9_20261019`，避开旧同名目录残留，后续测量SOURCE_RUN_NAME保持一致。完整推荐命令见[加速基线协议](ACCELERATION_BASELINE.md)。新代码新实验不能伪装成旧科学源码契约的精确续训；已有断点继续时需保留其完整契约。

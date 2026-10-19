@@ -2,11 +2,11 @@
 
 import copy
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 import yaml
 
@@ -89,16 +89,27 @@ class ControlLauncherTest(unittest.TestCase):
             'printf "train:%s:%s:%s:%s:%s\\n" "$RESUME" "$STOP_AFTER" '
             '"$CONTROL" "$RUN_NAME" "${CONFIG##*/}" >> "$TEST_EVENTS"\n'
             'printf "inputs:%s:%s\\n" "${EXPERIMENT_URL##*/}" '
-            '"${EXPERIMENT_RECIPE##*/}" >> "$TEST_EVENTS"\n',
+            '"${EXPERIMENT_RECIPE##*/}" >> "$TEST_EVENTS"\n'
+            '[[ "$CAMPAIGN_ID" == control_test ]] || exit 33\n'
+            'if [[ "${FAIL_EVENT:-}" == "train:${STOP_AFTER}" ]]; then exit 9; fi\n',
             encoding="utf-8",
         )
-        for name, event in (
-            ("run_cpu_job.py", "gate"),
-            ("check_longrun_approval.py", "approved"),
-        ):
-            (root / "scripts" / name).write_text(
-                f'echo {event} >> "$TEST_EVENTS"\n', encoding="utf-8"
-            )
+        (root / "scripts/run_cpu_job.py").write_text(
+            'step=""; previous=""\n'
+            'for arg in "$@"; do\n'
+            '  if [[ "$previous" == --step ]]; then step="$arg"; fi\n'
+            '  previous="$arg"\n'
+            "done\n"
+            'event="gate:${step}"\n'
+            'echo "$event" >> "$TEST_EVENTS"\n'
+            'if [[ "${FAIL_EVENT:-}" == "$event" ]]; then exit 9; fi\n',
+            encoding="utf-8",
+        )
+        (root / "scripts/check_longrun_approval.py").write_text(
+            'echo approved >> "$TEST_EVENTS"\n'
+            'if [[ "${FAIL_EVENT:-}" == approved ]]; then exit 9; fi\n',
+            encoding="utf-8",
+        )
         return cluster / "train_token_control.sh"
 
     def environment(self, events, control):
@@ -113,7 +124,13 @@ class ControlLauncherTest(unittest.TestCase):
             NPROC_PER_NODE="8",
             RESUME="0",
         )
-        for name in ("RUN_NAME", "START_STAGE", "FVTR_RUN_DIR"):
+        for name in (
+            "RUN_NAME",
+            "START_STAGE",
+            "FVTR_RUN_DIR",
+            "AUTO_CONTINUE",
+            "FAIL_EVENT",
+        ):
             env.pop(name, None)
         return env
 
@@ -124,6 +141,7 @@ class ControlLauncherTest(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=15,
+            check=False,
         )
 
     def test_each_control_runs_only_the_selected_stage(self):
@@ -132,9 +150,9 @@ class ControlLauncherTest(unittest.TestCase):
             script = self.prepare(root)
             for control in CONTROLS:
                 for stage, resume, stop, before, after in (
-                    (None, "0", 64, [], ["gate"]),
-                    ("pilot", "1", 64, [], ["gate"]),
-                    ("soak", "1", 1000, [], ["gate"]),
+                    (None, "0", 64, [], ["gate:64"]),
+                    ("pilot", "1", 64, [], ["gate:64"]),
+                    ("soak", "1", 1000, [], ["gate:1000"]),
                     ("train", "1", 0, ["approved"], []),
                 ):
                     with self.subTest(control=control, stage=stage):
@@ -151,13 +169,101 @@ class ControlLauncherTest(unittest.TestCase):
                         expected = (
                             before
                             + [
-                                f"train:{resume}:{stop}:{control}:dl3dv_control_{control}_v1:"
-                                f"dl3dv_control_{control}.yaml",
+                                (
+                                    f"train:{resume}:{stop}:{control}:dl3dv_control_{control}_v1:"
+                                    f"dl3dv_control_{control}.yaml"
+                                ),
                                 "inputs:dl3dv_joint_v9:dl3dv_joint_v9_inputs.json",
                             ]
                             + after
                         )
                         self.assertEqual(events.read_text().splitlines(), expected)
+
+    def training_events(self, control, resume, stop):
+        return [
+            (
+                f"train:{resume}:{stop}:{control}:dl3dv_control_{control}_v1:"
+                f"dl3dv_control_{control}.yaml"
+            ),
+            "inputs:dl3dv_joint_v9:dl3dv_joint_v9_inputs.json",
+        ]
+
+    def test_all_controls_automatically_continue_from_requested_stage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = self.prepare(root)
+            for control in CONTROLS:
+                final = ["approved"] + self.training_events(control, "1", 0)
+                soak = self.training_events(control, "1", 1000) + ["gate:1000"] + final
+                for stage, resume, expected in (
+                    (
+                        None,
+                        "0",
+                        self.training_events(control, "0", 64) + ["gate:64"] + soak,
+                    ),
+                    (
+                        "pilot",
+                        "1",
+                        self.training_events(control, "1", 64) + ["gate:64"] + soak,
+                    ),
+                    ("soak", "0", soak),
+                    ("train", "0", final),
+                ):
+                    with self.subTest(control=control, stage=stage):
+                        events = root / f"auto-{control}-{stage}.txt"
+                        env = self.environment(events, control)
+                        env.update(AUTO_CONTINUE="1", RESUME=resume)
+                        if stage:
+                            env["START_STAGE"] = stage
+                        result = self.run_launcher(script, env)
+                        self.assertEqual(
+                            result.returncode, 0, result.stdout + result.stderr
+                        )
+                        self.assertEqual(events.read_text().splitlines(), expected)
+
+    def test_auto_stops_on_training_gate_or_approval_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = self.prepare(root)
+            for control in CONTROLS:
+                chunks = [
+                    ("train:64", self.training_events(control, "0", 64)),
+                    ("gate:64", ["gate:64"]),
+                    ("train:1000", self.training_events(control, "1", 1000)),
+                    ("gate:1000", ["gate:1000"]),
+                    ("approved", ["approved"]),
+                    ("train:0", self.training_events(control, "1", 0)),
+                ]
+                expected = []
+                for index, (failure, chunk) in enumerate(chunks):
+                    expected += chunk
+                    with self.subTest(control=control, failure=failure):
+                        events = root / f"failure-{control}-{index}.txt"
+                        env = self.environment(events, control)
+                        env.update(AUTO_CONTINUE="1", FAIL_EVENT=failure)
+                        result = self.run_launcher(script, env)
+                        self.assertEqual(
+                            result.returncode, 9, result.stdout + result.stderr
+                        )
+                        self.assertEqual(events.read_text().splitlines(), expected)
+
+    def test_rejects_malformed_auto_flag_and_stage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = self.prepare(root)
+            for key, value in (
+                ("AUTO_CONTINUE", "true"),
+                ("AUTO_CONTINUE", "2"),
+                ("START_STAGE", "skip"),
+            ):
+                with self.subTest(key=key, value=value):
+                    events = root / f"invalid-{value}.txt"
+                    env = self.environment(events, "fastvit_s4")
+                    env["AUTO_CONTINUE"] = "1"
+                    env[key] = value
+                    result = self.run_launcher(script, env)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertFalse(events.exists())
 
     def test_rejects_unknown_model_and_historic_or_other_control_output(self):
         with tempfile.TemporaryDirectory() as directory:

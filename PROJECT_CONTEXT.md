@@ -1,5 +1,12 @@
 # Project context
 
+## Automatic training sequence, 2026-10-19
+
+- 验证：33项CPU/真实Bash路由、阶段恢复、失败阻断、完整发布/节点交换检查通过；随后增加最终质量非有限值阻断，15项完成检查复跑通过。114个Python编译、15个shell语法、19个配置解析、6个变更Python格式/基础lint通过。日志在`D:/workspace/FVTR-Omega-assets/validation/automatic-suite-20261019/`。没有新增910B/HCCL或在线OBS验收结果。
+- 用户希望直接启动并自动运行三组对照，不再正常等待人工停步。增加`AUTO_CONTINUE=1`自动依次执行同一模型64/1000/6000，保留原检查/完整恢复和失败退出；默认单组入口仍人工分阶段。
+- 新`train_acceleration_suite.sh`以唯一SUITE_ID派生每组run/campaign/local目录，默认v9热启动→FastViT28 fresh→DINO池化28 fresh→DINO448 fresh，每组6000步并使用全部节点。模型切换前完成双输出、全部rank、source/contract及节点launcher退出验证和节点交换；不将pilot的final.json误当完成。中断只通过显式起始模型/阶段恢复，后续模型仍fresh。
+- 初始化仍复用本地/OBS的FastViT和Ω官方权重，DINO直接从Ω取encoder；v9另继承已发布v8 best5750。没有新增HF依赖，三组微调后的checkpoint需本轮训练产生。固定旧DL3DV，不加数据或架构。四组保留本地/远端产物会累计占用空间；资源预检与64/1000检查失败均阻止继续。独立推理计时仍使用measure入口，不由训练DI代替。本机未提交集群作业或登录节点确认当前缓存。
+
 ## Reconstruction acceleration baseline, 2026-10-19
 
 - 验证：完整CPU回归215项通过；随后针对最终测量写盘、非rank0残留与清理，以及评估setup/report失败传播的36项专项再次通过（包含5项新增故障检查）。110个Python编译、14个shell语法、19个配置解析、20个变更Python格式/基础lint及diff检查通过。日志位于`D:/workspace/FVTR-Omega-assets/validation/acceleration-baseline-20261019/`。完整官方Ω权重的CPU FP32双帧64×128检查中，原生DINO控制与OmegaReference的depth/confidence/pose/K/T逐项最大差为0；不代替910B大分辨率或训练收敛验证。

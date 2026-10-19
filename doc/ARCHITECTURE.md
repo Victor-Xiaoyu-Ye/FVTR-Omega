@@ -1,5 +1,7 @@
 # 架构与修改规范
 
+自动训练编排与模型契约分离：`AUTO_CONTINUE=1`仅串联既有pilot/soak/train入口；`train_acceleration_suite.sh`为每组派生独立run/campaign/cache路径，按全分配拓扑顺序训练。`training/completion.py`在两目标验证configured total steps、all-rank complete/发布回执、source/contract及所有节点launcher退出，再经节点交换允许下一组。暂停阶段也会写final.json，因此不能只检查该文件存在。自动化不修改训练数学、采样、恢复契约或64/1000门槛。
+
 ## 联合微调与加速基线主线
 
 联合微调、DINO/FastViT归因对照和质量/推理测量属于main。当前固定旧DL3DV 5718训练/648验证、256×448和SP=1，不增加数据。HR、Scene Token、FVTR改序、SP与cache原型保留独立分支；Spatial4R是灵感来源，不是复现目标，不引入自驾多相机view-attention假设。执行顺序见[加速基线协议](ACCELERATION_BASELINE.md)。
