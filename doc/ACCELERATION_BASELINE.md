@@ -57,7 +57,9 @@ SUITE_ID=accel_20261019_01 NNODES=3 NPROC_PER_NODE=8 \
 bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/diagnose_publication.sh
 ```
 
-先更新到包含该入口的main。诊断读取四个固定run候选、rank0/rank2状态、两份指针、发布健康与三个节点launcher日志；仅在本地`/cache/yexiaoyu/fvtr_omega/diagnostics/`保存JSON，平台控制台记录诊断摘要。它不修改旧作业，不读取checkpoint载荷，不启动训练。日志读取有16MiB上限，超出时明确报告截断；打印窗口有限，无法替代未读取部分。元数据中的步数也不等于checkpoint已经重新做SHA验收。分配NPU的诊断仍经统一CPU监督器维持每卡计算，结束释放。
+先更新到包含该入口的main。诊断先列出目录，再读取已列出的四组候选run、rank0/rank2状态、两份指针、发布回执与三个节点launcher日志；未列出的文件记录为`not_listed`，不逐一GET。若LIST本身失败，保留该错误并尝试直接读取，不能将其判定为文件缺失。仅在本地`/cache/yexiaoyu/fvtr_omega/diagnostics/`保存JSON，平台控制台记录诊断摘要。它不修改旧作业，不读取checkpoint载荷，不启动训练。日志读取有16MiB上限，超出时明确报告截断；打印窗口有限，无法替代未读取部分。元数据中的步数也不等于checkpoint已经重新做SHA验收。分配NPU的诊断仍经统一CPU监督器维持每卡计算，结束释放。
+
+`publication_health.json`是Publisher的本地进程健康文件，不上传OBS；旧诊断对它发起的远端读取会产生无效404，现已移除。`rank_status.json`和`publication_status.json`属于发布产物：对其OBS路径的404只表示该对象当时未找到，不能推断集群本地目录、训练数据或checkpoint缺失。定位发布失败需读取实际回执的`errors`或launcher中的底层异常。
 
 ## 只运行v9或人工分阶段
 

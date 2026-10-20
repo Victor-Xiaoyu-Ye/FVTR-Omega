@@ -23,6 +23,7 @@ class ReadOnlyStorage(Storage):
     def __init__(self):
         super().__init__("local", retries=1)
         self.reads = []
+        self.lists = []
 
     @contextmanager
     def _open_read(self, uri):
@@ -35,8 +36,11 @@ class ReadOnlyStorage(Storage):
     def copy(self, *args, **kwargs):
         raise AssertionError("Diagnostics must not copy anything")
 
-    def list(self, *args, **kwargs):
-        raise AssertionError("Diagnostics must not list runs")
+    def list(self, prefix, delimiter="/"):
+        self.lists.append(prefix)
+        if delimiter != "/":
+            raise AssertionError("Diagnostics must not recursively list payloads")
+        return super().list(prefix, delimiter)
 
     def object_size(self, *args, **kwargs):
         raise AssertionError("Diagnostics must use direct reads")
@@ -139,33 +143,106 @@ class RunDiagnosticsTest(unittest.TestCase):
             run["receipts"]["workers/rank2/rank_status.json"]["status"], "paused"
         )
         self.assertFalse(any(".pt" in path for path in storage.reads))
+        self.assertFalse(
+            any(path.endswith("publication_health.json") for path in storage.reads)
+        )
+        self.assertIn("publication_health.json", run["local_only"])
         self.assertEqual(len(report["runs"]), 4)
 
-    def test_missing_metadata_keeps_bounded_launcher_fallback_reads(self):
+    def test_absent_metadata_nodes_and_unstarted_runs_do_not_issue_get(self):
         storage = ReadOnlyStorage()
         report = collect(storage, str(self.root), SUITE)
-        self.assertEqual(len(storage.reads), 40)
-        self.assertTrue(
-            all(
-                path.endswith("/run.json") or "/launcher/node" in path
-                for path in storage.reads
-            )
-        )
+        self.assertEqual(storage.reads, [])
+        self.assertEqual(len(storage.lists), 2)
+        self.assertEqual(len(set(storage.lists)), 2)
         self.assertTrue(
             all(
                 not run["metadata_available"]
                 and not run["log_evidence"]
-                and len(run["read_errors"]) == 10
+                and not run["read_errors"]
+                and run["missing_objects"]
                 for run in report["runs"]
             )
         )
-        self.assertIn("FileNotFoundError", json.dumps(report))
+        self.assertIn("not_listed", json.dumps(report))
+        self.assertEqual(report["listings"][0]["names"], [RUN + "/"])
         self.write("run.json", ["invalid metadata"])
         report = collect(storage, str(self.root), SUITE)
         self.assertFalse(report["runs"][0]["available"])
         self.assertEqual(
             report["runs"][0]["read_errors"][0]["error"], "Expected a JSON object"
         )
+
+    def test_missing_rank_status_is_observed_without_a_get_or_exception(self):
+        self.metadata()
+        self.write("workers/rank2/publication_status.json", dict(status="failed"))
+        storage = ReadOnlyStorage()
+        report = collect(storage, str(self.root), SUITE)
+        run = report["runs"][0]
+        self.assertEqual(run["read_errors"], [])
+        self.assertTrue(
+            any(
+                item["path"].endswith("workers/rank2/rank_status.json")
+                for item in run["missing_objects"]
+            )
+        )
+        self.assertFalse(
+            any(path.endswith("rank_status.json") for path in storage.reads)
+        )
+        self.assertTrue(
+            any(
+                row["path"].endswith("workers/rank2")
+                and row["names"] == ["publication_status.json"]
+                for row in report["listings"]
+            )
+        )
+
+    def test_list_permission_failure_is_an_error_and_keeps_direct_read_fallback(self):
+        self.metadata()
+        self.write("launcher/node0/exit.json", dict(exit_code=74))
+        storage = ReadOnlyStorage()
+        with patch.object(
+            storage, "list", side_effect=PermissionError("LIST status=403 AccessDenied")
+        ) as listing:
+            report = collect(storage, str(self.root), SUITE)
+        listing.assert_called_once()
+        self.assertEqual(report["listings"][0]["status"], "error")
+        self.assertIn("403", report["listings"][0]["error"])
+        self.assertTrue(report["runs"][0]["metadata_available"])
+        self.assertEqual(
+            report["runs"][0]["receipts"]["launcher/node0/exit.json"]["exit_code"], 74
+        )
+        self.assertTrue(all(not run["missing_objects"] for run in report["runs"]))
+        self.assertFalse(
+            any(path.endswith("publication_health.json") for path in storage.reads)
+        )
+
+    def test_run_list_failure_keeps_existing_launcher_evidence_and_root_inventory(self):
+        self.write("launcher/node1/exit.json", dict(exit_code=74))
+        unexpected = self.root / "a_different_suite"
+        unexpected.mkdir()
+        (unexpected / "weights.pt").write_bytes(b"never read")
+        storage = ReadOnlyStorage()
+        original = storage.list
+
+        def listing(prefix, delimiter="/"):
+            if Path(prefix) == self.run:
+                raise PermissionError("run LIST status=403 AccessDenied")
+            return original(prefix, delimiter)
+
+        with patch.object(storage, "list", side_effect=listing):
+            report = collect(storage, str(self.root), SUITE)
+        run = report["runs"][0]
+        self.assertFalse(run["metadata_available"])
+        self.assertEqual(run["missing_objects"], [])
+        self.assertEqual(run["receipts"]["launcher/node1/exit.json"]["exit_code"], 74)
+        self.assertIn("a_different_suite/", report["listings"][0]["names"])
+        self.assertEqual(report["listings"][1]["status"], "error")
+        self.assertFalse(any("a_different_suite" in uri for uri in storage.reads))
+        output = io.StringIO()
+        with patch("sys.stdout", output):
+            print_report(report)
+        self.assertIn("a_different_suite/", output.getvalue())
 
     def test_full_config_and_credentials_are_never_copied(self):
         self.metadata()
@@ -255,7 +332,8 @@ class RunDiagnosticsTest(unittest.TestCase):
             module.main()
         report = json.loads(output.read_text())
         self.assertEqual(len(report["runs"]), 4)
-        self.assertIn("FileNotFoundError", stdout.getvalue())
+        self.assertIn("not_listed", stdout.getvalue())
+        self.assertIn("run_diagnostic_listing", stdout.getvalue())
         self.assertEqual(
             json.loads(stdout.getvalue().splitlines()[-1])["path"],
             str(output.resolve()),

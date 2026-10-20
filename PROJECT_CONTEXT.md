@@ -2,10 +2,12 @@
 
 ## Read-only publication diagnosis, 2026-10-20
 
+- 用户补充的404来自OBS元数据查询，不是本地训练目录找不到。核对Publisher：`publication_health.json`仅本地写入并明确排除上传；之前诊断误查远端健康文件，现移除。采集先缓存非递归目录清单，仅GET已列出的产物；缺项记录not_listed，LIST失败保留真实错误并回退读取。诊断Storage单次尝试避免缺项重复刷屏，不改训练Storage/Publisher。`rank_status.json`远端缺项仍需结合实际回执/目录判断，不能据此认定checkpoint、数据或训练本身失败。
+- 本次修正验证：23项采集/launcher/发布故障回归通过；119个Python编译、16个shell语法、19个配置解析、3个变更Python格式/基础lint及diff检查通过。日志`D:/workspace/FVTR-Omega-assets/validation/diagnostic-404-20261020/`。未从本机读取到实际OBS回执或提交集群作业，原发布失败原因仍未确认。
 - 验证：13项只读采集/错误上下文/大小上限/launcher监督测试通过；119个Python编译、16个shell语法、19个配置解析、4个变更Python格式/基础lint及diff检查通过。日志`D:/workspace/FVTR-Omega-assets/validation/publication-review-20261020/tests.log`。未从本机提交集群诊断或读取到实际作业回执。
 - 用户补充日志显示实验bundle本地首次缺失后已经staging/SHA与scene-input验证成功；这不是当前退出原因。launcher和多个rank均反复发布失败，优先查共有双写输出链路；仅泛化计数不能区分挂载目录、个人OBS、权限/连接、覆盖写或回执读回。
 - 用户提供实际平台输出根：`obs://yw-ads-model-training-gy1/model-dev/pixelgeek/video-gen-ar/2026/10/19/7e607430219341a18faf9d0f969c7f13/output/fvtr_omega`。本机10月20日实际尝试LIST，内网79地址直连502，204直连超时；沿当前Windows系统代理访问内网两地址也504。公开区域地址直连超时，经系统代理可连接但已有内网AK返回InvalidAccessKeyId，不能将内网账户当公开OBS凭据。没有读取到该作业日志；不把本机网络/认证现象当作集群根因。
-- 增加只读`diagnose_publication.sh`/`diagnose_publication.py`与`io/run_diagnostics.py`，可由集群从上述旧输出读取四组候选的状态/指针/健康/launcher错误上下文，打印到平台日志并在本地诊断目录写JSON。无需交互式进入节点找文件，无模型或checkpoint载荷读取、无训练或远端发布；allocated NPU仍由统一CPU监督器保持每卡计算。训练、采样、科学恢复契约及旧SUITE_ID保持原样，具体失败member和已保存步数仍待实际回执确认。
+- 增加只读`diagnose_publication.sh`/`diagnose_publication.py`与`io/run_diagnostics.py`，可由集群从上述旧输出读取四组候选的状态/指针/回执/launcher错误上下文，打印到平台日志并在本地诊断目录写JSON。无需交互式进入节点找文件，无模型或checkpoint载荷读取、无训练或远端发布；allocated NPU仍由统一CPU监督器保持每卡计算。训练、采样、科学恢复契约及旧SUITE_ID保持原样，具体失败member和已保存步数仍待实际回执确认。
 
 ## Final-publication failure, 2026-10-19
 

@@ -24,7 +24,7 @@ def main():
     if "://" in args.output:
         parser.error("--output must be a local path")
     report = collect(
-        Storage(args.backend), args.root, args.suite_id, args.max_log_bytes
+        Storage(args.backend, retries=1), args.root, args.suite_id, args.max_log_bytes
     )
     print_report(report)
     atomic_json(args.output, report)
