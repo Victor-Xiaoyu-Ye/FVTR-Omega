@@ -49,6 +49,16 @@ bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_acceleration_suite.sh
 
 若退出时出现`Publisher.close → Publication failed`，先读失败rank的`rank_status.json`和`publication_status.json`及此前完整异常。非rank0只发布worker产物，这个堆栈不能单独证明checkpoint损坏或训练已完成。新代码打印具体文件/目标/操作，并对最终I/O发布做有界重试；持续失败仍阻止晋级。保留原SUITE_ID和run，按已验证checkpoint步数选择恢复阶段；64步或之前选pilot+SUITE_RESUME=1，64–1000步选soak，通过1000检查后选train，不用RESUME=0覆盖已有run。纯I/O修复须所有节点统一更新后恢复，科学契约保持不变。
 
+若只能查看平台作业日志，可以单独运行只读诊断入口，集群直接读取旧作业输出并将回执/错误上下文打印到控制台：
+
+```bash
+SOURCE_OUTPUT_ROOT=obs://yw-ads-model-training-gy1/model-dev/pixelgeek/video-gen-ar/2026/10/19/7e607430219341a18faf9d0f969c7f13/output/fvtr_omega \
+SUITE_ID=accel_20261019_01 NNODES=3 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/diagnose_publication.sh
+```
+
+先更新到包含该入口的main。诊断读取四个固定run候选、rank0/rank2状态、两份指针、发布健康与三个节点launcher日志；仅在本地`/cache/yexiaoyu/fvtr_omega/diagnostics/`保存JSON，平台控制台记录诊断摘要。它不修改旧作业，不读取checkpoint载荷，不启动训练。日志读取有16MiB上限，超出时明确报告截断；打印窗口有限，无法替代未读取部分。元数据中的步数也不等于checkpoint已经重新做SHA验收。分配NPU的诊断仍经统一CPU监督器维持每卡计算，结束释放。
+
 ## 只运行v9或人工分阶段
 
 所有实际分配节点使用相同commit和命令；在空闲checkout更新代码，不对运行中的checkout执行pull。平台继续提供OUTPUT_URL及节点发现变量。

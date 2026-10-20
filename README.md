@@ -64,6 +64,8 @@ RESUME=1 RUN_NAME=dl3dv_lowres_adapter_v1 NPROC_PER_NODE=1 \
 
 ## 输出与恢复
 
+发布失败时可使用`scripts/cluster/diagnose_publication.sh`从集群只读检查旧作业的状态、回执及launcher错误，并直接打印到平台日志；给定`SOURCE_OUTPUT_ROOT`与原`SUITE_ID`即可。具体命令见[加速基线协议](doc/ACCELERATION_BASELINE.md)，诊断不加载模型或重启训练。
+
 输出同时写入当前任务 `$OUTPUT_URL/fvtr_omega/$RUN_NAME` 和个人持久 OBS `fvtr_omega/runs/$RUN_NAME`。每 60 秒增量同步，结束再次同步；任何目标最终失败会非零退出。恢复从当前输出读取，失败后尝试个人镜像；验证 SHA256、步数和训练契约。
 
 - `metrics.jsonl`、TensorBoard `tb/`、`dashboard.html`：损失、几何指标、有效比例、读取耗时、`DI_throughput`（原始 patch tokens/s/npu）、全局图像吞吐、梯度和显存。
