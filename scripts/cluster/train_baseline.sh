@@ -105,6 +105,12 @@ if [[ -n "${EXPERIMENT_URL:-}" ]]; then
       --local "${FVTR_EXPERIMENT}" --sha256 "${EXPERIMENT_SHA256}"
   fi
 fi
+# Verify mutable metadata freshness with the actual credentials and destinations
+# before torchrun/model allocation. CPU preparation keeps every NPU active.
+run_cpu_stage "${PROJECT}/scripts/check_publication_storage.py" \
+  --local "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/control-preflight" \
+  --root "${FVTR_CURRENT_OUTPUT}/launcher/node${NODE_RANK}" \
+  --root "${FVTR_MIRROR_OUTPUT}/launcher/node${NODE_RANK}"
 TASK_MODE="${TASK_MODE:-train}"
 if [[ "${TASK_MODE}" == prepare ]]; then
   printf 'Input preparation complete; no NPU training processes launched.\n'

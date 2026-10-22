@@ -44,6 +44,23 @@ bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_acceleration_suite.sh
 
 本启动单仅用于此次首次启动。中断后保留SUITE_ID及实际失败模型，按[恢复规则](ACCELERATION_BASELINE.md)设置显式阶段和resume；不要再次使用上述fresh命令覆盖已有训练。新作业不会读取旧v9未确认的断点；v8初始化和同份输入bundle继续复用。
 
+### 本轮回执故障后的恢复
+
+10月22日日志已定位个人OBS回执覆盖写后的 `receipt_readback` 不一致。修复使用隔离的元数据读取，保留完整双写和SHA；每节点在模型加载前自动探测两个输出目标的缺失→创建、同长度覆盖和不同长度覆盖。本地CPU回归不代表实际MoXing已经验证，集群日志必须出现 `publication_preflight` 的 `status=passed`。
+
+在旧作业已退出后，三个节点更新到同一main。保留 `SUITE_ID=accel_20261022_01`，设置 `SUITE_RESUME=1`，不要再次用fresh命令。先按最后实际保存的阶段选择：不超过64步用 `pilot`；65–1000步用 `soak`；1000步门槛已经通过、正式训练中断才用 `train`。仅末尾发布堆栈不能确定保存步数；最终以恢复时全局固定且SHA校验通过的checkpoint为准。
+
+若此次仍是首个64步pilot退出发布失败：
+
+```bash
+SUITE_ID=accel_20261022_01 \
+SUITE_START_MODEL=joint SUITE_START_STAGE=pilot SUITE_RESUME=1 \
+NNODES=3 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_acceleration_suite.sh
+```
+
+这会恢复已有完整状态，补齐发布后重新检查64步门槛，再自动继续；没有有效完整断点时明确报错，不能自动从v8重新初始化冒充续训。元数据子进程只处理小文件，训练RGB/深度在线缓存和大权重读取路径保持原样；其额外I/O开销仍需由集群实测。
+
 ## 验收与效果预期
 
 64步检查完整前反向、四种帧数、所有参数组有限非零梯度、显存和双份保存；1000步检查同窗口质量变化、数据等待与完整状态恢复。现有工程门槛失败会停止，不自动改学习率/帧数/精度。此前旧代码的发布故障根因未确认；当前main已包含有界最终发布重试与具体错误输出，不把它当作远端故障已解决的证明。

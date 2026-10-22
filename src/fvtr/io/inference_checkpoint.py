@@ -18,7 +18,7 @@ def prepare_inference_checkpoint(storage, roots, alias, cache, expected_sha256=N
     pointer = None
     for root in roots:
         try:
-            candidate = json.loads(storage.read_bytes(join(root, alias + ".json")))
+            candidate = json.loads(storage.read_control(join(root, alias + ".json")))
             candidate = validate_checkpoint_pointer(
                 candidate, candidate.get("contract_sha256")
             )

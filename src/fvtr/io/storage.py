@@ -130,6 +130,30 @@ class Storage:
                 time.sleep(0.25 * 2**attempt)
         raise AssertionError("Unreachable")
 
+    def read_control(self, uri: str, max_bytes: int = 128 * 1024**2) -> bytes:
+        """Read mutable metadata without sharing the training data cache.
+
+        MoXing has no verified public per-read cache bypass in the cluster
+        version. Each control read uses a bounded, isolated process with a
+        checked cache policy. Dataset reads and immutable checkpoint streams
+        retain their existing behavior. Real remote overwrite probes must pass
+        before training; an environment setting alone is not freshness proof.
+        """
+        if type(max_bytes) is not int or max_bytes < 1:
+            raise ValueError("max_bytes must be a positive integer")
+        if not uri.startswith("obs://") or self._client()[0] != "mox":
+            return self.read_bytes(uri, max_bytes=max_bytes)
+        from .fresh_metadata import read_mox_fresh
+
+        for attempt in range(self.retries):
+            try:
+                return read_mox_fresh(uri, max_bytes)
+            except OSError:
+                if attempt + 1 == self.retries:
+                    raise
+                time.sleep(0.25 * 2**attempt)
+        raise AssertionError("Unreachable")
+
     def checksum(self, uri: str, chunk_bytes: int = 8 * 1024**2) -> dict:
         """Read the complete object in bounded chunks, including large weights.
 

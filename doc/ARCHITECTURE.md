@@ -14,6 +14,8 @@ checkpoint恢复必须全局固定同一pointer，节点只下载一次，再逐
 
 Publisher发布异常必须保留source/destination/path/relative_path/operation/error_type及原始错误，写入本地回执并打印到stdout/异常；不可只报告失败数量。关闭时I/O失败最多重试3次，退避0.25/0.5秒，共用周期线程等待和最终发布的同一超时预算。双目的地独立尝试，SHA及回执回读仍必须通过。超时不能中止已进入SDK的阻塞调用，但该调用返回后必须阻止后续目标、回执、重试和retention删除；进程仍应失败退出。只有Publisher/测试/文档改动不改变科学恢复契约。
 
+可变发布元数据使用 `Storage.read_control`：MoXing在独立的一次性CPU子进程中读取，每次启动前设置禁MemArts环境并只读核查安装版本的 `_USE_MEMARTS is False`；不能在训练进程动态切换缓存。该开关属于运行时核查的兼容策略，不是已证实的公开单次绕缓存API；不支持时明确失败。单次子进程120秒超时后kill/wait，不接受崩溃进程留下的成功回复。回执、resume/inference指针、输入ready、晋级/完成检查及指标历史均走此路径；RGB/depth、不可变权重、全量SHA流及本地/原生OBS读取保持原路径。每节点训练前经CPU保活入口，在两目标唯一探针上实际验证缺失→创建、等长覆盖、异长覆盖；失败不能进入torchrun。探针和本地报告保留审计，不能把本地模拟通过当真实OBS证明。Publisher上传固定的本次回执快照，比较同一份bytes；不一致报告两边SHA/长度，不能容忍旧回执或跳过双写。此修复有额外元数据进程开销，不改变模型、样本、优化器和科学恢复契约。
+
 `io/run_diagnostics.py`仅有界读取既有run的元数据与launcher日志；CLI打印实际错误和报告路径，cluster入口继续使用每卡CPU保活。目录LIST成功时仅GET已列出的文件，缺项报告为not_listed；LIST失败保留原错误并回退直接读取，不能冒充缺项。`publication_health.json`只在本地使用，不得作为OBS发布产物探测。诊断不依赖待诊断Publisher、不写远端或训练目录、不加载checkpoint；其单次读取重试设置不改变训练Storage策略。源配置采用白名单字段摘要，不执行日志/元数据内容；reported step不可冒充SHA验证后的恢复点。过大日志保留有界内容并标明截断，不能把前缀末尾描述成整个日志末尾。
 
 沿用源 Spatial4R 的分层原则：encoder 本体、后端、适配器、数据读取、训练和评测分开；统一几何输出；模型工厂按需导入。首版是独立仓库，不复制 ADS 混训、语义或 LLM 任务。

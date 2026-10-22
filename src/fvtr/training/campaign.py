@@ -125,7 +125,7 @@ def read_gate(storage, roots, step, world, elapsed_seconds):
         raise ValueError("Promotion requires two independent output destinations")
 
     def read(root, name):
-        return json.loads(storage.read_bytes(join(root, name)))
+        return json.loads(storage.read_control(join(root, name)))
 
     pointers, contracts, all_resources, metrics = [], [], [], None
     for root in roots:
@@ -167,7 +167,7 @@ def read_gate(storage, roots, step, world, elapsed_seconds):
                         f"Rank {rank} did not restore within the pilot/soak sequence"
                     )
             all_resources.append(read(root, prefix + "resources.json"))
-        raw_metrics = storage.read_bytes(join(root, "metrics.jsonl"))
+        raw_metrics = storage.read_control(join(root, "metrics.jsonl"))
         if metrics is not None and raw_metrics != metrics:
             raise ValueError("Output destinations have different metric histories")
         metrics = raw_metrics
@@ -210,7 +210,7 @@ def exchange_gate(storage, root, report, node_rank, nodes, local, timeout=1800):
     atomic_json(marker, dict(identity, node_rank=node_rank))
     uri = join(root, f"step{report['step']}", f"node{node_rank}.json")
     storage.copy(str(marker), uri)
-    if json.loads(storage.read_bytes(uri)) != dict(identity, node_rank=node_rank):
+    if json.loads(storage.read_control(uri)) != dict(identity, node_rank=node_rank):
         raise IOError("Gate exchange readback differs")
     deadline = time.monotonic() + timeout
     while True:
@@ -218,7 +218,7 @@ def exchange_gate(storage, root, report, node_rank, nodes, local, timeout=1800):
         for rank in range(nodes):
             try:
                 other = json.loads(
-                    storage.read_bytes(
+                    storage.read_control(
                         join(root, f"step{report['step']}", f"node{rank}.json")
                     )
                 )

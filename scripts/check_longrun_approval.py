@@ -17,11 +17,11 @@ def main():
     p.add_argument("--world", required=True, type=int)
     a = p.parse_args()
     storage = Storage()
-    pointer = json.loads(storage.read_bytes(join(a.run_root, "latest.json")))
+    pointer = json.loads(storage.read_control(join(a.run_root, "latest.json")))
     previous = None
     for node in range(a.nodes):
         gate = json.loads(
-            storage.read_bytes(join(a.root, "step1000", f"node{node}.json"))
+            storage.read_control(join(a.root, "step1000", f"node{node}.json"))
         )
         if (
             gate["nodes"] != a.nodes

@@ -279,22 +279,31 @@ class Publisher:
                 verification="checkpoint bytes and SHA256 verified after copy; pointers published last",
             )
             atomic_json(self.source / "publication_status.json", receipt)
+            # Keep upload and comparison tied to this exact publication, even
+            # if an external writer mistakenly reuses the local run directory.
+            receipt_snapshot = Path(temp) / ".receipt.json"
+            atomic_json(receipt_snapshot, receipt)
+            receipt_bytes = receipt_snapshot.read_bytes()
             for dest in self.destinations:
                 self._check_publication_cancelled()
                 target = join(dest, "publication_status.json")
                 operation = "receipt_copy"
                 try:
                     self.storage.copy(
-                        str(self.source / "publication_status.json"),
+                        str(receipt_snapshot),
                         target,
                     )
                     self._check_publication_cancelled()
                     operation = "receipt_readback"
-                    if (
-                        self.storage.read_bytes(target)
-                        != (self.source / "publication_status.json").read_bytes()
-                    ):
-                        raise IOError("Publication receipt readback differs")
+                    observed = self.storage.read_control(target)
+                    if observed != receipt_bytes:
+                        raise IOError(
+                            "Publication receipt readback differs: "
+                            f"expected_sha256={hashlib.sha256(receipt_bytes).hexdigest()} "
+                            f"observed_sha256={hashlib.sha256(observed).hexdigest()} "
+                            f"expected_bytes={len(receipt_bytes)} "
+                            f"observed_bytes={len(observed)}"
+                        )
                 except Exception as exc:
                     errors.append(
                         dict(
@@ -487,7 +496,7 @@ def select_checkpoint_pointer(storage, roots, contract_sha256):
         try:
             return validate_checkpoint_pointer(
                 json.loads(
-                    storage.read_bytes(join(root, "latest.json"), max_bytes=1024**2)
+                    storage.read_control(join(root, "latest.json"), max_bytes=1024**2)
                 ),
                 contract_sha256,
             )
@@ -542,7 +551,7 @@ def restore_checkpoint(
     for root in dict.fromkeys(filter(None, roots)):
         try:
             pointer = json.loads(
-                storage.read_bytes(join(root, "latest.json"), max_bytes=1024**2)
+                storage.read_control(join(root, "latest.json"), max_bytes=1024**2)
             )
             validate_checkpoint_pointer(pointer, contract_sha256)
             path = Path(local_dir) / "resume.pt"

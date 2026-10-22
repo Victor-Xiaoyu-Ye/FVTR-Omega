@@ -43,7 +43,7 @@ def read_complete(storage, roots, world, nodes):
         raise ValueError("Invalid completion topology")
 
     def read(root, name):
-        return json.loads(storage.read_bytes(join(root, name)))
+        return json.loads(storage.read_control(join(root, name)))
 
     identity, metrics = None, None
     for root in roots:
@@ -113,7 +113,7 @@ def read_complete(storage, roots, world, nodes):
                 < max(status_times[node * per_node : (node + 1) * per_node])
             ):
                 raise ValueError(f"Node {node} has no successful final launcher exit")
-        raw_metrics = storage.read_bytes(join(root, "metrics.jsonl"))
+        raw_metrics = storage.read_control(join(root, "metrics.jsonl"))
         if metrics is not None and raw_metrics != metrics:
             raise ValueError("Output destinations have different metric histories")
         metrics = raw_metrics

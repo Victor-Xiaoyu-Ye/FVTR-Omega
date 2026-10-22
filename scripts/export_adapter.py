@@ -25,7 +25,7 @@ def main():
     )
     a = p.parse_args()
     storage = Storage(a.backend)
-    pointer = json.loads(storage.read_bytes(join(a.run_root, a.pointer + ".json")))
+    pointer = json.loads(storage.read_control(join(a.run_root, a.pointer + ".json")))
     name = pointer["path"]
     if (
         pointer.get("schema") != "fvtr-checkpoint-v1"

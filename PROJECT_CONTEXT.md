@@ -1,5 +1,12 @@
 # Project context
 
+## Mutable publication metadata, 2026-10-22
+
+- 新作业 `dl3dv_joint_v9_accel_20261022_01` 的rank1/3/7明确报个人OBS `publication_status.json` 的 `receipt_readback` 字节不一致。正常路径的Publisher锁、全局rank子目录和launcher隔离未发现多写者；旧MoX读取缓存是最吻合的机制，但尚未拿到真实expected/observed正文，不能声称已排除外部重复作业或存储异常，也不能由末尾堆栈证明checkpoint已双份保存。
+- 新增隔离的可变元数据读取：每次MoX控制读取启动不带MemArts的一次性CPU进程，检查实际安装模块开关、限定大小和120秒超时；不改训练数据缓存，不猜公开接口，不把未知版本静默降级为普通缓存读取。回执上传改固定快照并输出SHA/长度差异；最新断点、晋级、完成检查及输入ready共用此读取路径。保留两目标独立尝试、全量checkpoint SHA、关闭总期限和失败禁止晋级/retention。
+- `train_baseline.sh` 在每节点的依赖准备后、torchrun前经每卡保活运行真实双目标覆盖探测；报告位于本地run的 `launcher/nodeN/control-preflight/publication_preflight.json`，探针位于输出launcher子目录的唯一 `.publication-preflight/<uuid>/probe.json`。此修复不改科学源码/训练契约，可在确认保存步数后保留原SUITE_ID显式resume，不重置为fresh启动。本机尚未运行真实MoXing/910B复验。
+- 验证：128项CPU回归及148项subtest通过；最后修正回执从本次内存直接写私有快照，补充并复跑16项发布/真实Bash路由测试及8项subtest通过。覆盖旧缓存、同长/异长覆盖、实际腐败、权限/404、未知运行时、子进程超时和崩溃、双写独立失败、禁止删除/晋级、断点恢复及suite。125个Python编译、16个shell语法、13个YAML解析、15个变更Python基础lint/格式及diff通过；科学源码SHA仍为 `bababa9d28501b7eef7acd1aed25a5dd6560ab006a007a6fd3f6df4458f24846`。证据在 `D:/workspace/FVTR-Omega-assets/validation/publication-fresh-read-20261022/`，没有集群成功复跑结论。
+
 ## Next acceleration experiment, 2026-10-22
 
 - 用户决定先不继续旧发布故障取证，准备下一轮实验。新启动单 `doc/EXPERIMENT_ACCEL_20261022.md` 固定 `SUITE_ID=accel_20261022_01`：v8 best5750热启动joint，然后自动FastViT28/DINO池化28/DINO原密度448三个fresh控制；仍用旧DL3DV、256×448、2/4/8/16帧、原损失、3×8卡，64/1000/6000验收与完整恢复不绕过。没有新增HR/Scene Token/SP/数据或修改科学训练契约。

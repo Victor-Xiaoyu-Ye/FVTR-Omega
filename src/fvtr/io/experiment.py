@@ -68,7 +68,7 @@ def read_optional_json(storage, root, name):
         r["uri"].replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] == name for r in rows
     ):
         return None
-    return json.loads(storage.read_bytes(join(root, name)))
+    return json.loads(storage.read_control(join(root, name)))
 
 
 def resolve_ready(storage, roots, recipe_hash):
@@ -246,7 +246,7 @@ def publish_snapshot(local, roots, recipe, storage=None):
                 # Stage atomically on local scratch, then copy the closed marker
                 # just like any OBS object. Readback below gates job release.
                 storage.copy(str(marker), join(root, "ready.json"))
-            if json.loads(storage.read_bytes(join(root, "ready.json"))) != ready:
+            if json.loads(storage.read_control(join(root, "ready.json"))) != ready:
                 raise ValueError("Published ready marker changed concurrently")
         except Exception as exc:
             errors.append(dict(root=root, error=str(exc)))
