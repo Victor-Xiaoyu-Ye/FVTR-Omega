@@ -1,5 +1,12 @@
 # Project context
 
+## Next acceleration experiment, 2026-10-22
+
+- 用户决定先不继续旧发布故障取证，准备下一轮实验。新启动单 `doc/EXPERIMENT_ACCEL_20261022.md` 固定 `SUITE_ID=accel_20261022_01`：v8 best5750热启动joint，然后自动FastViT28/DINO池化28/DINO原密度448三个fresh控制；仍用旧DL3DV、256×448、2/4/8/16帧、原损失、3×8卡，64/1000/6000验收与完整恢复不绕过。没有新增HR/Scene Token/SP/数据或修改科学训练契约。
+- 用户补充的旧诊断日志明确 `accel_20261019_01` 使用841f88e，联合训练出现step64指标和rank2 paused64；平台latest仍step0、无final、三节点exit1，三个后续控制目录未列出。旧Publisher先上传synced回执再回读，最终回执错误只留本地，因此远端synced不足以证明最终成功；具体底层原因与step64断点现存性仍未确认。不再以此阻塞新实验，也不宣称旧64步可恢复或联合训练已收敛。
+- 未完成的诊断扩展草稿保存在D盘 `validation/acceleration-round2-20261022/deferred-diagnostic.patch`，未加入main。本次复用现有训练入口及已提交的发布错误明细/有界重试；本机尚未启动集群作业。
+- 本轮准备验证：65项测试、90项subtest通过，涵盖suite/阶段路由、完整状态与完成检查、发布故障、联合训练策略和token控制；76个src/scripts Python编译、16个shell语法、13个YAML解析及初始化/控制条件检查通过。D盘两份官方基座共约4.83GB重新完整SHA校验通过，未新增下载。报告在 `D:/workspace/FVTR-Omega-assets/validation/acceleration-round2-20261022/`；未代替集群NPU、OBS及磁盘/共享内存实测。
+
 ## Read-only publication diagnosis, 2026-10-20
 
 - 用户补充的404来自OBS元数据查询，不是本地训练目录找不到。核对Publisher：`publication_health.json`仅本地写入并明确排除上传；之前诊断误查远端健康文件，现移除。采集先缓存非递归目录清单，仅GET已列出的产物；缺项记录not_listed，LIST失败保留真实错误并回退读取。诊断Storage单次尝试避免缺项重复刷屏，不改训练Storage/Publisher。`rank_status.json`远端缺项仍需结合实际回执/目录判断，不能据此认定checkpoint、数据或训练本身失败。

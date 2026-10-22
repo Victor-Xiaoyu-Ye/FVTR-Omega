@@ -4,6 +4,8 @@
 
 先从v8 best进行联合适应，按64→1000→6000步分别检查；再比较DINO原生448 token、DINO池化28 token、FastViT 28 token的相同数据预算训练。`train_acceleration_suite.sh`一次启动后自动依次完成这四组，检查通过自动继续，异常才停；每组使用全部节点，不将三个节点各分给一组。已有局部深度提升不代表整体重建达到Ω，16倍patch压缩也不代表16倍推理加速。新结构在精度—速度结果明确后再讨论，[研究计划](doc/LONGRUN_RESEARCH_PLAN.md)保留历史候选但不将它们当作当前必做项。
 
+2026-10-22本轮使用新 `SUITE_ID=accel_20261022_01`，从v8 best重新开始；四组实验安排、三节点启动命令及效果判断见[本轮启动单](doc/EXPERIMENT_ACCEL_20261022.md)。旧作业已出现联合训练64步记录，因收尾发布失败尚未完成验收；本轮不依赖其未确认断点。
+
 DL3DV 上的低分辨率重建 baseline：官方 FastViTHD S4 → 可训练适配器 → 预训练 VGGT-Ω Transformer → 相机与深度。
 
 当前关闭 High-Res Memory 和 Scene Parallel，配置明确限定 `SP=1`。DDP 可以使用多卡，每个 rank 处理完整场景窗口。[v8 多帧场景训练](doc/EXPERIMENT_V8.md) 已完成3×8 NPU、6000步，保持256×448和有限解冻范围。最终双帧/8帧AbsRel分别为.199340/.224970，8帧相对旋转从17.01°降至11.33°；双帧选出的最佳断点在5750步。位姿仍有明显差距，见 [完整复盘](doc/RESULT_V8.md)。
