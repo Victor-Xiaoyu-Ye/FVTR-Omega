@@ -18,6 +18,12 @@ from torch.nn.parallel import DistributedDataParallel
 from fvtr.data.dl3dv import DL3DVOnline
 from fvtr.data.sampling import geometry_sampling_policy
 from fvtr.data.view_schedule import validate_view_counts, views_for_update
+from fvtr.training.depth_detail import detail_policy
+from fvtr.training.evaluation_specs import (
+    config_for_evaluation,
+    evaluation_specs,
+    protocol_version,
+)
 from fvtr.io.artifacts import (
     Publisher,
     atomic_json,
@@ -121,6 +127,10 @@ def train(config, stop_after=0):
         raise ValueError("Exactly two distinct output destinations are required")
     trainset = DL3DVOnline(split="train", **cfg["data"])
     eval_config = cfg.get("evaluation", {})
+    eval_specs = evaluation_specs(cfg)
+    detail_config = detail_policy(eval_config.get("detail_metrics"))
+    if detail_config and protocol_version(cfg) != 2:
+        raise ValueError("Detail metrics require evaluation protocol_version=2")
     eval_data = {
         k: v
         for k, v in cfg["data"].items()
@@ -136,19 +146,13 @@ def train(config, stop_after=0):
         ),
     )
     additional_evaluations = []
-    for item in eval_config.get("additional", []):
-        name = item["name"]
-        if name != "8v" or additional_evaluations or item.get("every", 0) < 1:
-            raise ValueError("Only one explicitly scheduled 8v evaluation is supported")
-        if item["views"] != 8:
-            raise ValueError("8v evaluation must use eight views")
+    for item in eval_specs[1:]:
         dataset = DL3DVOnline(
             split="val",
             **dict(eval_data, views=item["views"]),
             window_manifest=item["windows"],
         )
-        extra_cfg = copy.deepcopy(cfg)
-        extra_cfg["evaluation"] = dict(label=name, preview_views=4, scene_preview=True)
+        extra_cfg = config_for_evaluation(cfg, item)
         additional_evaluations.append((item, dataset, extra_cfg))
     contract = {
         "schema": "fvtr-training-v1",
@@ -254,6 +258,18 @@ def train(config, stop_after=0):
         contract["longrun"] = validate_longrun(longrun)
         contract["online_io_retries"] = cfg["data"].get("io_retries", 3)
         contract["schema"] = "fvtr-training-v7"
+    if protocol_version(cfg) == 2:
+        if not longrun:
+            raise ValueError(
+                "Evaluation protocol_version=2 requires longrun safeguards"
+            )
+        contract["schema"] = "fvtr-training-v8"
+        contract["evaluation"]["protocol_version"] = 2
+        contract["evaluation"]["detail_metrics"] = detail_config
+        synchronized_errors = eval_config.get("synchronized_errors", False)
+        if type(synchronized_errors) is not bool:
+            raise ValueError("evaluation.synchronized_errors must be a boolean")
+        contract["evaluation"]["synchronized_errors"] = synchronized_errors
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     try:
         rt.require_consensus(digest, "Training contract")
@@ -581,6 +597,7 @@ def train(config, stop_after=0):
                         "fvtr-training-v5",
                         "fvtr-training-v6",
                         "fvtr-training-v7",
+                        "fvtr-training-v8",
                     ):
                         state.update(
                             best_pose=best_pose,
@@ -637,7 +654,8 @@ def train(config, stop_after=0):
             if rt.rank == 0:
                 append_metrics(pub, dict(result, step=step, phase="val"))
                 for k, v in result.items():
-                    tb.add_scalar("val/" + k, v, step)
+                    if v is not None:
+                        tb.add_scalar("val/" + k, v, step)
                 print(json.dumps(dict(result, step=step, phase="val")), flush=True)
             for item, dataset, extra_cfg in additional_evaluations:
                 if step % item["every"] != 0 and step != total:
@@ -647,7 +665,8 @@ def train(config, stop_after=0):
                     phase = "val_" + item["name"]
                     append_metrics(pub, dict(extra, step=step, phase=phase))
                     for key, value in extra.items():
-                        tb.add_scalar(phase + "/" + key, value, step)
+                        if value is not None:
+                            tb.add_scalar(phase + "/" + key, value, step)
                     print(json.dumps(dict(extra, step=step, phase=phase)), flush=True)
             return improved, pose_improved
 
@@ -740,7 +759,7 @@ def train(config, stop_after=0):
                 record["native_encoder_patch_tokens_per_view"] = (
                     encoder_patch_tokens_per_view(prediction)
                 )
-            if cfg["data"].get("view_counts"):
+            if cfg["data"].get("view_counts") or protocol_version(cfg) == 2:
                 record["views_per_scene"] = batch["images"].shape[1]
             record.update({k: float(rt.reduce(v)) for k, v in group_record.items()})
             record.update(

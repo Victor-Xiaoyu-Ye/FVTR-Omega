@@ -5,10 +5,19 @@ import math
 import time
 
 from fvtr.io.storage import join
+from .evaluation_specs import contract_evaluations, quality_metrics
 
 
 class PromotionRejected(ValueError):
     """A completed pilot is unsuitable for promotion; waiting cannot repair it."""
+
+
+def _finite(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 def assess_metrics(rows, step, contract, resources, elapsed_seconds):
@@ -22,20 +31,23 @@ def assess_metrics(rows, step, contract, resources, elapsed_seconds):
         "seconds",
         "data_seconds",
         "depth_absrel",
-        "camera_relative_rotation_deg",
-        "scene_point_l1",
     )
+    if contract.get("schema") == "fvtr-training-v8":
+        required += quality_metrics(contract["train"], contract["views"])[1:]
+    else:
+        required += ("camera_relative_rotation_deg", "scene_point_l1")
     group_names = [g["name"] for g in contract["train"]["parameter_groups"]]
     required += tuple("gradient_norm_" + name for name in group_names)
     for row in training:
-        if any(k not in row or not math.isfinite(row[k]) for k in required):
+        if any(not _finite(row.get(k)) for k in required):
             raise ValueError(
                 f"Missing or nonfinite pilot telemetry at step {row['step']}"
             )
         if row["seconds"] <= 0 or row["DI_throughput"] <= 0:
             raise ValueError("Invalid timing or throughput")
     seen_views = {r["views_per_scene"] for r in training}
-    if seen_views != set(contract["view_counts"]):
+    expected_views = contract.get("view_counts") or [contract.get("views", 2)]
+    if seen_views != set(expected_views):
         raise ValueError("Pilot did not exercise every configured view count")
     if any(
         not any(r["gradient_norm_" + name] > 0 for r in training)
@@ -67,32 +79,22 @@ def assess_metrics(rows, step, contract, resources, elapsed_seconds):
                 f"Online data wait exceeds 70%: {wait_fraction:.1%}; optimize input before the long run"
             )
         quality = {}
-        for phase in ("val", "val_8v"):
-            start = next(
-                (r for r in rows if r.get("phase") == phase and r["step"] == 0), None
-            )
-            end = next(
-                (r for r in rows if r.get("phase") == phase and r["step"] == step), None
-            )
-            if not start or not end:
+        for phase, quality_names in contract_evaluations(contract):
+            starts = [r for r in rows if r.get("phase") == phase and r["step"] == 0]
+            ends = [r for r in rows if r.get("phase") == phase and r["step"] == step]
+            if len(starts) != 1 or len(ends) != 1:
                 raise ValueError(f"Missing initial or soak evaluation: {phase}")
-            for metric in (
-                "depth_absrel",
-                "camera_relative_rotation_deg",
-                "scene_point_l1",
-            ):
-                if not math.isfinite(end[metric]) or end[metric] > 1.10 * start[metric]:
+            start, end = starts[0], ends[0]
+            for metric in quality_names:
+                if (
+                    not _finite(start.get(metric))
+                    or not _finite(end.get(metric))
+                    or end[metric] > 1.10 * start[metric]
+                ):
                     raise ValueError(
                         f"Soak quality regressed by over 10%: {phase}/{metric}"
                     )
-            quality[phase] = {
-                key: end[key]
-                for key in (
-                    "depth_absrel",
-                    "camera_relative_rotation_deg",
-                    "scene_point_l1",
-                )
-            }
+            quality[phase] = {key: end[key] for key in quality_names}
         remaining = contract["train"]["steps"] - step
         # Elapsed wall includes reload, validation and publication; use a 25% buffer.
         measured_seconds = sum(r["seconds"] for r in training[64:])
@@ -138,7 +140,10 @@ def read_gate(storage, roots, step, world, elapsed_seconds):
         run = read(root, "run.json")
         contracts.append(run["contract_sha256"])
         contract = run["contract"]
-        if contract["world_size"] != world or contract["schema"] != "fvtr-training-v7":
+        if contract["world_size"] != world or contract["schema"] not in (
+            "fvtr-training-v7",
+            "fvtr-training-v8",
+        ):
             raise ValueError("Pilot world size or longrun contract differs")
         for rank in range(world):
             prefix = "" if rank == 0 else f"workers/rank{rank}/"

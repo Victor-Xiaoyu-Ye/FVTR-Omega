@@ -84,4 +84,7 @@ def load_inference_weights(model, model_config, receipt, base_hashes):
         training_manifest_sha256=contract.get("manifest_sha256"),
         training_source=state.get("source_tree"),
         training_config=contract["train"],
+        training_data={
+            key: contract.get(key) for key in ("views", "view_counts", "resolution")
+        },
     )

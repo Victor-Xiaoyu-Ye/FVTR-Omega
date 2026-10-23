@@ -1,5 +1,16 @@
 # Project context
 
+## Learned decoder and resolution experiments, 2026-10-23
+
+- 用户要求低分辨率和高分辨率两条线都使用相同可学习上采样网络，完整训练DPT深度头；多帧最多16。新增main上v10四组：256×448的固定2帧/2、4、8、16混训，以及512×896的1帧/2帧。配置同模型、同基座、同v8 best5750初始化（SHA 70665649…e889355）、同优化器/损失，各自6000步，sample_offset=0，不互相串接训练结果。
+- 参考Spatial4R的feature-before-depth PixelShuffle位置，新模块用depthwise/pointwise可分离卷积学习×4恢复，再接Ω原depth projection/PixelShuffle得到全分辨率深度。新增1,123,584参数，初始化为特征复制+零残差；初始输出不等价旧深度后插值。原参数名/形状不变、基座严格加载后才注册新模块；v8阶段初始化准确恢复旧训练模块，新模块保留共同种子初始状态。不是旧run断点resume。全DPT深度路径继续训练，未监督confidence冻结；无S2/S3 Memory、Scene Token、SP或attention改序。
+- 输入recipe v3在集群按节点分片逐帧核查源图/深度头部、相机与主点裁剪；生成四组共用HR合格清单、原source证据和7份固定窗口。旧清单5718/648按已有尺寸至少排除37/6，5681/642仅是候选上限；本机未执行实际OBS全量新审计。512×896和256×448同裁剪视场、禁止源图放大。保留每个排除理由，IO故障不假装排除。数据在线读，CPU准备覆盖每卡计算保活；首次数百万小对象请求可能耗时数小时，完成场景缓存及ready可复用。
+- evaluation protocol2/new training-v8契约允许1/2/4/8/16帧。单帧不计算相对位姿，额外单帧自动关闭；新梯度/边缘指标排除无效mask边缘，保存有效数量与null语义。固定窗口、共同裁剪身份进入测量协议。64/1000/最终门槛按实际配置检查，旧v7默认协议保留；新科学源码不能与旧v9断点混用。
+- 入口：train_upsampling_suite.sh自动lr2→lr_multi→hr1→hr2，每组64/1000/6000并等待全rank双写完成。measure_upsampling_v10.sh独立测对应final；compare_upsampling.py输出质量—时延报告。同分辨率比较严格核对协议，跨分辨率不生成同输入加速倍率。DI与真实推理计时继续区分。完整启动、保存与判断见doc/EXPERIMENT_UPSAMPLING_V10.md。
+- 输入准备增加逐场景双份校验回执 `preparation-cache/<recipe SHA>/{metadata,windows}/<identity SHA>.json`，最终ready前也可跨作业/本地缓存/节点数恢复；单份有效缓存修复损坏镜像，两个合法冲突内容拒绝继续。各节点在保活内确认双份完整ready/bundle/payload才放行；失败广播到节点状态，准备失败重试用新的共享INPUT_ATTEMPT_ID隔离旧失败标记。
+- 本地真实官方FastViT/Ω严格加载和完整CPU前向通过：LR双帧、HR单帧/双帧尺寸与有限性正确。该检查用合成RGB，未加载本地没有的v8阶段资产；阶段初始化兼容由回归用例覆盖，实际stage SHA仍在集群准备时验证。没有新收敛/910B速度或真实OBS验收结果，尚未提交这轮集群训练。旧发布故障的MoX新鲜读取与启动探测保留。
+- 最终本地全回归342项、250项subtest通过（262.47秒）；137个Python编译、19个shell语法、24个配置解析、32个变更Python基础lint及31个非vendor格式检查通过。覆盖新模块前反向/旧权重初始化、低高分辨率与单多帧协议、精确恢复、输入缓存/双写/失败传播、启动器门槛和独立测量。证据在D:/workspace/FVTR-Omega-assets/validation/upsampling-v10-20261023/，不代替真实NPU/HCCL/MoXing验证。
+
 ## Mutable publication metadata, 2026-10-22
 
 - 新作业 `dl3dv_joint_v9_accel_20261022_01` 的rank1/3/7明确报个人OBS `publication_status.json` 的 `receipt_readback` 字节不一致。正常路径的Publisher锁、全局rank子目录和launcher隔离未发现多写者；旧MoX读取缓存是最吻合的机制，但尚未拿到真实expected/observed正文，不能声称已排除外部重复作业或存储异常，也不能由末尾堆栈证明checkpoint已双份保存。

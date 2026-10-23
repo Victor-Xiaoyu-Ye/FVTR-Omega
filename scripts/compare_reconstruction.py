@@ -42,6 +42,10 @@ QUALITY = (
     "depth_delta1",
     "camera_relative_rotation_deg",
     "scene_point_l1",
+    "depth_log_gradient_mae",
+    "depth_edge_absrel",
+    "depth_valid_neighbor_pairs",
+    "depth_edge_pixels",
 )
 TOKENS = (
     "native_encoder_patch_tokens_per_view",
@@ -93,7 +97,7 @@ def index_measurement(document):
         require_equal(environment["world_size"], world, "rank world_size")
         environments[rank] = {key: environment[key] for key in ENVIRONMENT}
         for case in record["timing"]:
-            if case["protocol"] not in {"2v", "8v"}:
+            if case["protocol"] not in {"1v", "2v", "4v", "8v", "16v"}:
                 raise ValueError("Unknown timing protocol")
             key = (rank, case["protocol"], case["sample_index"])
             if type(case["sample_index"]) is not int or case["sample_index"] < 0:
@@ -192,6 +196,9 @@ def quality_contract(quality):
             "loss_weights": train["loss_weights"],
             "pose_metrics": train.get("pose_metrics", False),
         },
+        "detail_metrics": protocol.get("detail_metrics"),
+        "scene_frame_ids_sha256": protocol.get("scene_frame_ids_sha256"),
+        "spatial_protocol": protocol.get("spatial_protocol"),
     }
 
 
@@ -326,6 +333,10 @@ def render_html(comparison):
         "δ1↑",
         "Relative rotation °↓",
         "Point L1↓",
+        "Log-depth gradient MAE↓",
+        "Depth-edge AbsRel↓",
+        "Valid neighboring pairs",
+        "Depth-edge pixels",
         "P50 ms",
         "P90 ms",
         "Speedup P50",

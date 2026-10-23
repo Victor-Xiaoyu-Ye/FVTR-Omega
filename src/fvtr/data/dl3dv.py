@@ -191,12 +191,22 @@ class DL3DVOnline(Dataset):
         )
         self.windows = None
         self.window_fingerprint = None
+        self.window_metadata = {}
         if window_manifest:
             if split != "val":
                 raise ValueError("Fixed evaluation windows may only use the val split")
             raw = self.storage.read_bytes(str(window_manifest))
             self.window_fingerprint = hashlib.sha256(raw).hexdigest()
             window_data = json.loads(raw)
+            self.window_metadata = {
+                key: window_data[key]
+                for key in (
+                    "paired_anchor_sha256",
+                    "crop_policy",
+                    "crop_aspect_ratio_hw",
+                )
+                if key in window_data
+            }
             if (
                 window_data.get("schema") != "fvtr-eval-windows-v1"
                 or window_data.get("manifest_sha256") != self.fingerprint

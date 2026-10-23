@@ -7,6 +7,7 @@ import time
 
 from fvtr.io.artifacts import validate_checkpoint_pointer
 from fvtr.io.storage import join
+from .evaluation_specs import contract_evaluations
 
 
 def _sha(value):
@@ -55,7 +56,7 @@ def read_complete(storage, roots, world, nodes):
         step = contract["train"]["steps"]
         source = run.get("source_tree", {})
         if (
-            contract.get("schema") != "fvtr-training-v7"
+            contract.get("schema") not in ("fvtr-training-v7", "fvtr-training-v8")
             or contract.get("world_size") != world
             or run.get("contract_sha256") != digest
             or type(step) is not int
@@ -122,15 +123,11 @@ def read_complete(storage, roots, world, nodes):
     training = [r for r in rows if r.get("phase") == "train"]
     if [r.get("step") for r in training] != list(range(1, identity["step"] + 1)):
         raise ValueError("Completed training history is missing or duplicates steps")
-    for phase in ("val", "val_8v"):
+    for phase, metric_names in contract_evaluations(contract):
         final = [r for r in rows if r.get("phase") == phase and r.get("step") == step]
         if len(final) != 1:
             raise ValueError(f"Missing or duplicate final evaluation: {phase}")
-        for metric in (
-            "depth_absrel",
-            "camera_relative_rotation_deg",
-            "scene_point_l1",
-        ):
+        for metric in metric_names:
             value = final[0].get(metric)
             if (
                 isinstance(value, bool)

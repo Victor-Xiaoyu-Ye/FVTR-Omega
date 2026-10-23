@@ -1,6 +1,7 @@
 """Atomic dashboard replacement tolerates only brief Windows sharing conflicts."""
 
 import errno
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -16,6 +17,62 @@ def windows_permission_error(code):
 
 
 class DashboardPublicationTests(unittest.TestCase):
+    def test_every_view_series_and_nullable_detail_metrics_are_visible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            phases = ("train", "val", "val_1v", "val_2v", "val_4v", "val_8v", "val_16v")
+            rows = [
+                dict(
+                    step=0,
+                    phase=phase,
+                    depth_absrel=0.2,
+                    depth_log_gradient_mae=None,
+                    depth_edge_absrel=None,
+                    depth_edge_pixels=0,
+                )
+                for phase in phases
+            ]
+            rows += [
+                dict(
+                    step=1000,
+                    phase=phase,
+                    depth_absrel=0.1,
+                    depth_log_gradient_mae=0.03,
+                    depth_edge_absrel=0.12,
+                    depth_edge_pixels=40,
+                )
+                for phase in phases
+            ]
+            rows.append(dict(step=2000, phase="val_1v", depth_edge_absrel=None))
+            (root / "metrics.jsonl").write_text(
+                "\n".join(map(json.dumps, rows)), encoding="utf-8"
+            )
+            dashboard(root)
+            page = (root / "dashboard.html").read_text(encoding="utf-8")
+            for phase in phases:
+                self.assertIn(phase + ": 0.1", page)
+            self.assertIn("depth_log_gradient_mae", page)
+            self.assertIn("depth_edge_absrel", page)
+            self.assertIn("val_1v: unavailable (2 unavailable)", page)
+            self.assertNotIn("Low resolution", page)
+            self.assertNotIn("nan,", page)
+
+    def test_all_unavailable_metric_keeps_label_without_zero_curve(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rows = [
+                dict(step=0, phase="val_16v", depth_edge_absrel=None),
+                dict(step=1, phase="val_16v", depth_edge_absrel=float("nan")),
+            ]
+            (root / "metrics.jsonl").write_text(
+                "\n".join(map(json.dumps, rows)), encoding="utf-8"
+            )
+            dashboard(root)
+            page = (root / "dashboard.html").read_text(encoding="utf-8")
+            self.assertIn("val_16v: unavailable", page)
+            self.assertIn("No valid measurements", page)
+            self.assertNotIn("polyline", page)
+
     def test_transient_windows_conflicts_preserve_old_page_until_atomic_success(self):
         original_replace = Path.replace
         for code in (5, 32):

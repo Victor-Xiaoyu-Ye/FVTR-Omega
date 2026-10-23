@@ -76,6 +76,7 @@ class DenseHead(nn.Module):
         patch_token_start: int,
         frames_chunk_size: int | None = 8,
         grid_hw: tuple[int, int] | None = None,
+        depth_feature_upsampler: nn.Module | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if patch_token_start is None:
             raise ValueError("patch_token_start is required for DenseHead")
@@ -83,7 +84,8 @@ class DenseHead(nn.Module):
         _, num_frames, _, _, _ = images.shape
 
         if frames_chunk_size is None or frames_chunk_size >= num_frames:
-            return self._forward_impl(aggregated_tokens_list, images, patch_token_start, grid_hw=grid_hw)
+            return self._forward_impl(aggregated_tokens_list, images, patch_token_start, grid_hw=grid_hw,
+                                      depth_feature_upsampler=depth_feature_upsampler)
 
         assert frames_chunk_size > 0
 
@@ -98,6 +100,7 @@ class DenseHead(nn.Module):
                 frames_start_idx,
                 frames_end_idx,
                 grid_hw=grid_hw,
+                depth_feature_upsampler=depth_feature_upsampler,
             )
             depth_chunks.append(depth_chunk)
             depth_conf_chunks.append(depth_conf_chunk)
@@ -112,6 +115,7 @@ class DenseHead(nn.Module):
         frames_start_idx: int | None = None,
         frames_end_idx: int | None = None,
         grid_hw: tuple[int, int] | None = None,
+        depth_feature_upsampler: nn.Module | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if frames_start_idx is not None and frames_end_idx is not None:
             images = images[:, frames_start_idx:frames_end_idx].contiguous()
@@ -141,7 +145,8 @@ class DenseHead(nn.Module):
         fused = self.scratch_forward(multi_scale_features)
         fused = self._apply_pos_embed(fused, width, height)
 
-        depth_logits = self.proj(fused)
+        depth_features = depth_feature_upsampler(fused) if depth_feature_upsampler is not None else fused
+        depth_logits = self.proj(depth_features)
         depth_logits = F.pixel_shuffle(depth_logits, self.final_shuffle_factor)
         depth_logits = depth_logits.permute(0, 2, 3, 1)
 

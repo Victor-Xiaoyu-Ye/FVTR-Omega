@@ -1,5 +1,6 @@
 import html
 import json
+import math
 from pathlib import Path
 import time
 
@@ -197,6 +198,10 @@ def dashboard(output):
         "scene_point_l1",
         "scene_point_l2",
         "views_per_scene",
+        "depth_log_gradient_mae",
+        "depth_edge_absrel",
+        "depth_valid_neighbor_pairs",
+        "depth_edge_pixels",
     )
     keys += tuple(
         sorted(
@@ -216,23 +221,54 @@ def dashboard(output):
             }
         )
     )
+    phase_colors = {
+        "train": "#41c7b9",
+        "val": "#f1b45b",
+        "val_1v": "#e883ae",
+        "val_2v": "#7dd3fc",
+        "val_4v": "#a3d977",
+        "val_8v": "#93a4ff",
+        "val_16v": "#c7a0ef",
+    }
+
+    def numeric(value):
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        )
+
     for key in keys:
-        values = [r for r in rows if key in r]
+        observed = [r for r in rows if key in r]
+        if not observed:
+            continue
+        phases = sorted(
+            {str(r.get("phase", "train")) for r in observed},
+            key=lambda phase: (
+                list(phase_colors).index(phase)
+                if phase in phase_colors
+                else len(phase_colors),
+                phase,
+            ),
+        )
+        values = [r for r in observed if numeric(r[key])]
         if not values:
+            legends = " · ".join(
+                html.escape(phase) + ": unavailable" for phase in phases
+            )
+            charts.append(
+                f"<section><h2>{html.escape(key)}</h2><p>{legends}</p><small>No valid measurements; unavailable values are not zero.</small></section>"
+            )
             continue
         xs = [r["step"] for r in values]
         ys = [r[key] for r in values]
         lo, hi = min(ys), max(ys)
         xlo, xhi = min(xs), max(xs)
         lines, legends = [], []
-        for phase, color in (
-            ("train", "#41c7b9"),
-            ("val", "#f1b45b"),
-            ("val_8v", "#93a4ff"),
-        ):
-            series = [r for r in values if r.get("phase", "train") == phase]
-            if not series:
-                continue
+        for phase in phases:
+            color = phase_colors.get(phase, "#f4f4f5")
+            phase_rows = [r for r in observed if str(r.get("phase", "train")) == phase]
+            series = [r for r in phase_rows if numeric(r[key])]
             points = " ".join(
                 f"{20 + 460 * (r['step'] - xlo) / max(xhi - xlo, 1):.1f},{155 - 130 * (r[key] - lo) / max(hi - lo, 1e-12):.1f}"
                 for r in series
@@ -243,8 +279,12 @@ def dashboard(output):
             for pair in points.split():
                 x, y = pair.split(",")
                 lines.append(f'<circle cx="{x}" cy="{y}" r="2" fill="{color}"/>')
+            last = phase_rows[-1][key]
+            latest = f"{last:.5g}" if numeric(last) else "unavailable"
+            missing = len(phase_rows) - len(series)
+            note = f" ({missing} unavailable)" if missing else ""
             legends.append(
-                f'<span style="color:{color}">{phase}: {series[-1][key]:.5g}</span>'
+                f'<span style="color:{color}">{html.escape(phase)}: {latest}{note}</span>'
             )
         label = key
         if key == "DI_throughput":
@@ -262,7 +302,7 @@ def dashboard(output):
         for x in samples
     )
     page = (
-        '<!doctype html><meta charset="utf-8"><title>FVTR experiment</title><style>body{background:#121922;color:#e1e9f1;font:16px system-ui;max-width:1100px;margin:32px auto}main{display:grid;grid-template-columns:1fr 1fr;gap:16px}section{padding:16px;background:#1e2937;border-radius:12px}h2{font-size:17px}img{max-width:100%}small{color:#a9bbcb}</style><h1>FVTR-Omega pilot</h1><p>Low resolution · SP=1 · DL3DV pseudo geometry. Training throughput includes online data reads; validation and checkpoint time are logged separately. DI_throughput counts raw encoder patch tokens per second per device, including accumulation, excluding prefix tokens. Compare image throughput alongside token throughput when token counts differ.</p><main>'
+        '<!doctype html><meta charset="utf-8"><title>FVTR experiment</title><style>body{background:#121922;color:#e1e9f1;font:16px system-ui;max-width:1100px;margin:32px auto}main{display:grid;grid-template-columns:1fr 1fr;gap:16px}section{padding:16px;background:#1e2937;border-radius:12px}h2{font-size:17px}img{max-width:100%}small{color:#a9bbcb}</style><h1>FVTR-Omega experiment</h1><p>SP=1 · DL3DV pseudo geometry. Input resolution and frame counts are recorded per run. Training throughput includes online data reads; validation and checkpoint time are logged separately. DI_throughput counts raw encoder patch tokens per second per device, including accumulation, excluding prefix tokens. Compare image throughput alongside token throughput when token counts differ. Missing or nonfinite measurements are unavailable, never zero.</p><main>'
         + "".join(charts)
         + "</main>"
         + pictures

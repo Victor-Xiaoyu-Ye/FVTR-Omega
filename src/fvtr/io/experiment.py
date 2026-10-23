@@ -19,6 +19,10 @@ FILES = (
 
 
 def input_files(recipe):
+    if recipe.get("builder_version") == 3:
+        from .upsampling_experiment import input_files as upsampling_files
+
+        return upsampling_files(recipe)
     if recipe.get("builder_version") == 2:
         return (
             *FILES[:2],
@@ -40,6 +44,7 @@ def read_recipe(path):
     if (recipe.get("schema"), recipe.get("builder_version")) not in (
         ("fvtr-input-recipe-v1", 1),
         ("fvtr-input-recipe-v2", 2),
+        ("fvtr-input-recipe-v3", 3),
     ):
         raise ValueError("Unsupported input recipe")
     return recipe, fingerprint(recipe)
@@ -92,6 +97,10 @@ def resolve_ready(storage, roots, recipe_hash):
 
 
 def validate_payload(local, recipe):
+    if recipe.get("builder_version") == 3:
+        from .upsampling_experiment import validate_payload as validate_upsampling
+
+        return validate_upsampling(local, recipe)
     local = Path(local)
     files = input_files(recipe)
     if recipe.get("reuse_snapshot"):

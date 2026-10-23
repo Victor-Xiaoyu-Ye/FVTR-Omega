@@ -50,6 +50,7 @@ class MeasurementLauncherTest(unittest.TestCase):
             "publish_run.py",
             "run_cpu_job.py",
             "prepare_dependencies.py",
+            "check_publication_storage.py",
             "ensure_experiment.py",
             "prepare_inference_checkpoint.py",
             "launch_distributed.py",
@@ -206,8 +207,11 @@ class MeasurementLauncherTest(unittest.TestCase):
                     self.option(inputs, "--status-root"),
                 )
                 cpu = self.named(events, "run_cpu_job.py")
-                expected = 3 if model in ("v8", "v9", "fastvit_s4") else 2
+                expected = 4 if model in ("v8", "v9", "fastvit_s4") else 3
                 self.assertEqual(len(cpu), expected)
+                probes = self.named(events, "check_publication_storage.py")
+                self.assertEqual(len(probes), 1)
+                self.assertLess(events.index(probes[0]), events.index(launch))
                 self.assertTrue(
                     all(self.option(row["args"], "--devices") == "8" for row in cpu)
                 )

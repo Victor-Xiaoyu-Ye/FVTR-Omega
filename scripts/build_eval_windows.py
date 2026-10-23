@@ -18,7 +18,9 @@ def make_windows(manifest, per_scene=4, views=2, max_stride=8, seed=3407):
         if scene["split"] != "val":
             continue
         frames = scene["frames"]
-        limit = min(max_stride, (len(frames) - 1) // (views - 1))
+        limit = min(max_stride, (len(frames) - 1) // max(1, views - 1))
+        if views == 1 and frames:
+            limit = 1
         if limit < 1:
             raise ValueError(f"Too few frames in {scene['id']}")
         scene_seed = int(hashlib.sha256(scene["id"].encode()).hexdigest()[:16], 16)
@@ -54,8 +56,8 @@ def main():
     p.add_argument("--seed", type=int, default=3407)
     p.add_argument("--resolution", type=int, nargs=2, default=[256, 448])
     a = p.parse_args()
-    if a.views < 2 or min(a.windows_per_scene, a.max_stride) < 1:
-        p.error("Require views >= 2 and positive window count/stride")
+    if a.views < 1 or min(a.windows_per_scene, a.max_stride) < 1:
+        p.error("Require views >= 1 and positive window count/stride")
     manifest = json.loads(Path(a.manifest).read_text(encoding="utf-8"))
     windows = make_windows(manifest, a.windows_per_scene, a.views, a.max_stride, a.seed)
     atomic_json(

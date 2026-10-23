@@ -7,10 +7,16 @@
 
 Each source retains its original copyright notices and license. Model licenses are separate; the Apple model license is included. Do not assume one project-wide license overrides the upstream terms.
 
-Omega modifications are limited to two optional interfaces:
+Omega modifications include these optional interfaces:
 
 1. `Aggregator.__init__(patch_embed=None)` allows an injected encoder/Identity without allocating the original DINO frontend. Default behavior is unchanged.
 2. `DenseHead.forward(grid_hw=None)` propagates an explicit token grid to reshape. Default behavior and all weight shapes are unchanged.
+3. `DenseHead.forward(depth_feature_upsampler=None)` optionally restores fused depth features before the existing projection. It propagates through frame chunks; the confidence path and all pretrained parameter shapes remain unchanged. The separately registered v10 module is loaded after the strict pretrained backend, and the default path remains numerically unchanged.
+
+The v10 decoder follows the feature-before-depth PixelShuffle placement observed
+in the local Spatial4R `heads/hr_refine_dualdpt.py` reference. Its separable
+convolutions, initialization and integration are implemented locally in
+`src/fvtr/models/depth_upsampler.py`; no ADS semantic/LLM or S2/S3 memory branch is copied.
 
 `src/fvtr/models/backend.py` preserves original frame/inter-frame ordering and original camera/register semantics. Numerical interface tests cover native/external-grid DenseHead equality and native/external-token aggregator equality. These are operator tests; they do not establish real NPU equivalence.
 

@@ -1,10 +1,42 @@
 # 架构与修改规范
 
+## 当前授权：v10 可学习深度恢复
+
+两条分辨率线必须共享同一模型：256×448双帧/2–16帧混训，以及512×896单/双帧。
+在main实现，SP=1；S2/S3 Memory、Scene Token、FVTR改序和SP仍未启用。
+见 [v10配置与运行协议](EXPERIMENT_UPSAMPLING_V10.md)。下面v8/v9描述保留历史语义。
+
+`model.depth_upsampler={type:pixelshuffle,scale:4}`显式启用新增模块，
+置于DPT的256通道融合特征之后、原depth projection之前。
+`models/depth_upsampler.py`负责可分离卷积与PixelShuffle，
+`backend.py`先strict加载Ω再注册新参数，vendor仅增加可选特征变换入口。
+新模块学习×4恢复；原深度投影/PixelShuffle再×4，直接得到H×W；
+hybrid必须检查输出尺寸，不得以最终depth插值隐藏网格错误。
+默认关闭时旧参数和输出不变。完整DPT深度路径与新模块训练，未监督confidence冻结。
+
+`fvtr-input-recipe-v3`由`io/upsampling_experiment.py`处理：
+源catalog、v8权重和base hash固定；节点分片审计逐帧尺寸/相机/裁剪，
+构造共同合格子集和7份固定窗口，显式保留排除证据。
+LR/HR相同比例裁剪，低分辨率源图禁止放大，窗口嵌套并保留source SHA。
+IO错误不得当作数据排除，半成品不得发布ready；快照继续双份校验。
+真实源审计、910B/HCCL与性能验收只能由集群结果确认。
+
+`evaluation.protocol_version=2`启用`fvtr-training-v8`：
+主/额外验证允许1/2/4/8/16帧，单帧禁止相对位姿，额外协议各自记录身份与phase。
+`training/evaluation_specs.py`统一训练、测量与验收规则；
+`depth_detail.py`计算有效相邻像素梯度和边缘误差，作为评估诊断，不改变loss。
+可选新指标及协议helper进入科学源码指纹；旧run不能跨本次改动精确resume。
+测量保留完整窗口身份SHA和裁剪元数据，报告不得将不同输入尺寸当同输入速度比。
+
+`train_upsampling_suite.sh`按lr2/lr_multi/hr1/hr2顺序自动64/1000/6000；
+每组从同一v8初始化独立开始，完整双写/全rank完成后再换组。
+历史加速控制suite保持独立，不能把它的初始化历史混入v10因果比较。
+
 自动训练编排与模型契约分离：`AUTO_CONTINUE=1`仅串联既有pilot/soak/train入口；`train_acceleration_suite.sh`为每组派生独立run/campaign/cache路径，按全分配拓扑顺序训练。`training/completion.py`在两目标验证configured total steps、all-rank complete/发布回执、source/contract及所有节点launcher退出，再经节点交换允许下一组。暂停阶段也会写final.json，因此不能只检查该文件存在。自动化不修改训练数学、采样、恢复契约或64/1000门槛。
 
 ## 联合微调与加速基线主线
 
-联合微调、DINO/FastViT归因对照和质量/推理测量属于main。当前固定旧DL3DV 5718训练/648验证、256×448和SP=1，不增加数据。HR、Scene Token、FVTR改序、SP与cache原型保留独立分支；Spatial4R是灵感来源，不是复现目标，不引入自驾多相机view-attention假设。执行顺序见[加速基线协议](ACCELERATION_BASELINE.md)。
+联合微调、DINO/FastViT归因对照和质量/推理测量属于main。v9固定旧DL3DV 5718训练/648验证、256×448和SP=1；v10从该来源审计共同HR子集，不增加数据集。HR Memory、Scene Token、FVTR改序、SP与cache原型保留独立分支；Spatial4R是灵感来源，不是复现目标，不引入自驾多相机view-attention假设。历史对照执行顺序见[加速基线协议](ACCELERATION_BASELINE.md)。
 
 `model.joint_finetune={encoder_norm:frozen_stats}`与partial互斥，训练完整FastViTHD/adapter/Ω/camera/depth，confidence projection及全部BN运行统计冻结。旧配置不受影响。v8阶段初始化仍按源partial policy准确覆盖已微调参数；v9→后续阶段不能继续使用partial-only导出器丢弃新的encoder/head状态。
 

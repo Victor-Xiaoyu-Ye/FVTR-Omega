@@ -9,6 +9,8 @@ from fvtr.losses import SCENE_METRICS, reconstruction_loss
 from fvtr.pose_metrics import METRICS as POSE_METRICS
 
 from .evaluation_groups import load_groups
+from .depth_detail import detail_policy, detail_sums, detail_values
+from .evaluation_specs import VIEW_COUNTS, protocol_version
 from .observability import preview
 
 METRICS = (
@@ -73,8 +75,16 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
     if config["train"]["loss_weights"].get("point", 0):
         metric_names += SCENE_METRICS
     label = config.get("evaluation", {}).get("label")
-    if label not in (None, "8v"):
+    labels = (
+        (None, "8v")
+        if protocol_version(config) == 1
+        else (None, *(f"{v}v" for v in VIEW_COUNTS))
+    )
+    if label not in labels:
         raise ValueError("Unsupported evaluation output label")
+    detail = detail_policy(config.get("evaluation", {}).get("detail_metrics"))
+    if detail and protocol_version(config) != 2:
+        raise ValueError("Detail metrics require evaluation protocol_version=2")
     rows = []
     synchronized_errors = config.get("evaluation", {}).get("synchronized_errors", False)
 
@@ -83,14 +93,18 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
         sums = torch.zeros(
             len(groups) + 1, len(metric_names) + 1, device=runtime.device
         )
-        return groups, sums
+        # Python counters preserve exact large pixel counts; Runtime.reduce is FP32.
+        details = [[0.0, 0, 0.0, 0] for _ in range(len(groups) + 1)] if detail else None
+        return groups, sums, details
 
     # Preserve the legacy exception and collective order unless explicitly opted in.
     if not synchronized_errors:
-        groups, sums = prepare()
+        groups, sums, details = prepare()
     try:
         if synchronized_errors:
-            groups, sums = synchronized_evaluation_action(runtime, "setup", prepare)
+            groups, sums, details = synchronized_evaluation_action(
+                runtime, "setup", prepare
+            )
         model.eval()
         with torch.no_grad():
             for index in evaluation_rounds(
@@ -119,20 +133,44 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                             pose_metrics=pose_metrics,
                         )
                         values = torch.stack([metrics[k] for k in metric_names])
+                        detail_row = (
+                            detail_sums(prediction, target, detail) if detail else None
+                        )
                         if synchronized_errors and not torch.isfinite(values).all():
                             raise ValueError("Non-finite fixed-window quality metrics")
+                        if detail_row is not None and not all(
+                            bool(torch.isfinite(x)) for x in detail_row
+                        ):
+                            raise ValueError(
+                                "Non-finite fixed-window detail statistics"
+                            )
                         sums[0, :-1] += values
                         sums[0, -1] += 1
+                        if details is not None:
+                            detail_row = (
+                                float(detail_row[0]),
+                                int(detail_row[1]),
+                                float(detail_row[2]),
+                                int(detail_row[3]),
+                            )
+                            details[0] = [a + b for a, b in zip(details[0], detail_row)]
                         for i, scenes in enumerate(groups.values(), 1):
                             if batch["scene_id"][0] in scenes:
                                 sums[i, :-1] += values
                                 sums[i, -1] += 1
+                                if details is not None:
+                                    details[i] = [
+                                        a + b for a, b in zip(details[i], detail_row)
+                                    ]
                         rows.append(
                             {
                                 "sample_index": index,
                                 "scene_id": batch["scene_id"][0],
                                 "frame_ids": [x[0] for x in batch["frame_ids"]],
-                                "metrics": {k: float(metrics[k]) for k in metric_names},
+                                "metrics": {
+                                    **{k: float(metrics[k]) for k in metric_names},
+                                    **(detail_values(detail_row) if detail else {}),
+                                },
                             }
                         )
                         if len(rows) == 1:
@@ -166,6 +204,16 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
             for i, key in enumerate(metric_names)
         }
         result["eval_samples"] = int(totals[0, -1])
+        if details is not None:
+            rank_details = runtime.all_objects(details)
+            detail_totals = [
+                [
+                    sum(rank[group][column] for rank in rank_details)
+                    for column in range(4)
+                ]
+                for group in range(len(details))
+            ]
+            result.update(detail_values(detail_totals[0]))
         if config["train"]["loss_weights"].get("point", 0):
             result["eval_views"] = dataset.views
         for j, name in enumerate(groups, 1):
@@ -176,6 +224,13 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                 }
             )
             result[name + "_eval_samples"] = int(totals[j, -1])
+            if details is not None:
+                result.update(
+                    {
+                        name + "_" + key: value
+                        for key, value in detail_values(detail_totals[j]).items()
+                    }
+                )
 
         def publish_windows():
             with publisher.lock:
@@ -188,6 +243,7 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                         "step": step,
                         "rank": runtime.rank,
                         "window_sha256": getattr(dataset, "window_fingerprint", None),
+                        **({"detail_metric_protocol": detail} if detail else {}),
                         "samples": rows,
                     },
                 )

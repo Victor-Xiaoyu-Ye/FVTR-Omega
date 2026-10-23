@@ -56,7 +56,12 @@ def verify_scene_windows(
             np.random.SeedSequence([protocol["seed"], int(key[:16], 16)])
         )
         count, views = protocol["windows_per_scene"], protocol["views"]
-        limit = min(protocol["max_stride"], (len(scene["frames"]) - 1) // (views - 1))
+        limit = max(
+            1,
+            min(
+                protocol["max_stride"], (len(scene["frames"]) - 1) // max(1, views - 1)
+            ),
+        )
         windows, rejected, chosen = [], [], set()
         for window in range(count):
             for attempt in range(32):
@@ -91,7 +96,7 @@ def verify_scene_windows(
                 break
             else:
                 raise ValueError(
-                    f"No valid eight-view window for {scene['id']}: {rejected}"
+                    f"No valid {views}-view window for {scene['id']}: {rejected}"
                 )
         result = dict(
             identity=identity, scene_id=scene["id"], windows=windows, rejected=rejected
@@ -107,7 +112,7 @@ def verify_scene_windows(
             rows.append(result)
             if count % 10 == 0 or count == len(assigned):
                 print(
-                    f"8-view preparation node {node_rank}: {count}/{len(assigned)} scenes verified",
+                    f"{protocol['views']}-view preparation node {node_rank}: {count}/{len(assigned)} scenes verified",
                     flush=True,
                 )
     result = dict(

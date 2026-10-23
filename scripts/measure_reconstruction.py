@@ -1,7 +1,6 @@
 """Measure a pinned reconstruction model: synchronized inference and fixed-window quality."""
 
 import argparse
-import copy
 import json
 import os
 from pathlib import Path
@@ -19,6 +18,11 @@ from fvtr.io.inference_checkpoint import load_inference_weights
 from fvtr.io.storage import Storage
 from fvtr.models import build_model
 from fvtr.training.evaluation import evaluate
+from fvtr.training.evaluation_specs import (
+    config_for_evaluation,
+    evaluation_specs,
+    protocol_version,
+)
 from fvtr.training.evaluation_protocol import (
     evaluation_protocol,
     check_expected_protocol,
@@ -53,14 +57,12 @@ def protocols(config):
         for k, v in config["data"].items()
         if k not in {"view_counts", "view_scene_policy"}
     }
-    result = [("2v", data, config["evaluation"]["windows"])]
-    if data["views"] != 2:
+    if protocol_version(config) == 1 and data["views"] != 2:
         raise ValueError("Primary validation must retain the fixed two-frame protocol")
-    for extra in config["evaluation"].get("additional", []):
-        if extra["name"] != "8v" or extra["views"] != 8 or len(result) != 1:
-            raise ValueError("Only the pinned 8v additional protocol is supported")
-        result.append(("8v", dict(data, views=8), extra["windows"]))
-    return result
+    return [
+        (spec["name"], dict(data, views=spec["views"]), spec["windows"])
+        for spec in evaluation_specs(config, scheduled=False)
+    ]
 
 
 def collective_call(runtime, label, action):
@@ -235,30 +237,28 @@ def main():
             lambda: atomic_json(local / "run.json", definition),
         )
         datasets, timing = [], []
-        for name, data, windows in protocols(cfg):
+        for protocol_index, (name, data, windows) in enumerate(protocols(cfg)):
             dataset = collective_call(
                 rt,
                 "Fixed windows",
                 lambda: DL3DVOnline(split="val", **data, window_manifest=windows),
             )
-            quality_cfg = copy.deepcopy(cfg)
+            spec = evaluation_specs(cfg, scheduled=False)[protocol_index]
+            quality_cfg = config_for_evaluation(cfg, spec, primary=protocol_index == 0)
+            if protocol_version(cfg) == 2:
+                # Measurement tasks are matched across arms, independent of each
+                # arm's training diagnostics (single-frame training has no pose pairs).
+                quality_cfg["train"]["pose_metrics"] = spec["views"] >= 2
             quality_cfg["data"] = data
             quality_cfg["evaluation"] = dict(
-                cfg["evaluation"], scene_preview=True, synchronized_errors=True
+                quality_cfg["evaluation"], scene_preview=True, synchronized_errors=True
             )
             quality_cfg["evaluation"].pop("additional", None)
-            if name == "8v":
-                quality_cfg["evaluation"] = dict(
-                    label="8v",
-                    scene_preview=True,
-                    preview_views=4,
-                    synchronized_errors=True,
-                )
-            protocol = evaluation_protocol(dataset, cfg, hashes["omega_sha256"])
+            protocol = evaluation_protocol(dataset, quality_cfg, hashes["omega_sha256"])
             rt.require_consensus(protocol, "Fixed quality/timing windows")
             expected = (
                 cfg["evaluation"].get("expected_protocol", {})
-                if name == "2v"
+                if protocol_index == 0
                 else next(
                     item.get("expected_protocol", {})
                     for item in cfg["evaluation"]["additional"]

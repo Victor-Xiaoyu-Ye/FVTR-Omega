@@ -116,7 +116,7 @@ def main():
                         )
                     limit = min(
                         protocol["max_stride"],
-                        (len(frames) - 1) // (protocol["views"] - 1),
+                        max(1, (len(frames) - 1) // max(1, protocol["views"] - 1)),
                     )
                     for _ in range(100):
                         stride = int(rng.integers(1, limit + 1))

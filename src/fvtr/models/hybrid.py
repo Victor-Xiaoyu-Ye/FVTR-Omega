@@ -27,8 +27,23 @@ class FastViTHDOmega(nn.Module):
         self.adapter = nn.Sequential(
             nn.LayerNorm(1536), nn.Linear(1536, 1024), nn.LayerNorm(1024)
         )
+        self.depth_upsampler_config = config.get("depth_upsampler")
+        if self.depth_upsampler_config is not None and (
+            config.get("freeze_backend", True)
+            or config.get("partial_unfreeze") is not None
+        ):
+            raise ValueError(
+                "Learned upsampling requires the full depth head to be trainable"
+            )
+        backend_options = (
+            {"depth_upsampler": self.depth_upsampler_config}
+            if self.depth_upsampler_config is not None
+            else {}
+        )
         self.backend = GeometryBackend(
-            config["omega_checkpoint"], config.get("activation_checkpointing", True)
+            config["omega_checkpoint"],
+            config.get("activation_checkpointing", True),
+            **backend_options,
         )
         self.freeze_encoder = config.get("freeze_encoder", True)
         self.freeze_backend = config.get("freeze_backend", True)
@@ -63,10 +78,21 @@ class FastViTHDOmega(nn.Module):
         tokens = self.adapter(encoded["tokens"])
         output = self.backend(tokens, encoded["grid_hw"], images)
         b, v, _, h, w = images.shape
+        if self.depth_upsampler_config is not None and output["depth"].shape != (
+            b,
+            v,
+            h,
+            w,
+        ):
+            raise ValueError(
+                "Learned depth decoder must produce the exact input resolution"
+            )
         for source, target in [
             ("depth_coarse", "depth"),
             ("confidence_coarse", "confidence"),
         ]:
+            if target == "depth" and self.depth_upsampler_config is not None:
+                continue
             x = output[source]
             output[target] = F.interpolate(
                 x.reshape(b * v, 1, *x.shape[-2:]),

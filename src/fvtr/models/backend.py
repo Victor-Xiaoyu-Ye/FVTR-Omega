@@ -4,6 +4,7 @@ import torch
 from torch import nn
 
 from . import vendor  # noqa: F401 - registers pinned Omega import path
+from .depth_upsampler import build_depth_upsampler
 from vggt_omega.models.aggregator import Aggregator, slice_expand_and_flatten
 from vggt_omega.models.heads import CameraHead, DenseHead
 
@@ -52,7 +53,7 @@ class TokenAggregator(Aggregator):
 
 
 class GeometryBackend(nn.Module):
-    def __init__(self, checkpoint, use_checkpoint=True):
+    def __init__(self, checkpoint, use_checkpoint=True, depth_upsampler=None):
         super().__init__()
         self.aggregator = TokenAggregator(use_checkpoint)
         self.camera_head = CameraHead(dim_in=2048)
@@ -72,6 +73,12 @@ class GeometryBackend(nn.Module):
             loaded_tensors=len(retained),
             omitted_frontend_tensors=len(state) - len(retained),
         )
+        # Load every pretrained tensor strictly before registering new parameters.
+        self.depth_upsampler = (
+            build_depth_upsampler(depth_upsampler)
+            if depth_upsampler is not None
+            else None
+        )
 
     def forward(self, tokens, grid_hw, images):
         features, start = self.aggregator(tokens, grid_hw)
@@ -79,6 +86,15 @@ class GeometryBackend(nn.Module):
         with torch.autocast(device_type=images.device.type, enabled=False):
             pose = self.camera_head(features, patch_token_start=start)
             depth, conf = self.dense_head(
-                features, images=images, patch_token_start=start, grid_hw=grid_hw
+                features,
+                images=images,
+                patch_token_start=start,
+                grid_hw=grid_hw,
+                depth_feature_upsampler=getattr(self, "depth_upsampler", None),
             )
-        return dict(pose_enc=pose, depth_coarse=depth[..., 0], confidence_coarse=conf)
+        depth_key = (
+            "depth"
+            if getattr(self, "depth_upsampler", None) is not None
+            else "depth_coarse"
+        )
+        return dict(pose_enc=pose, confidence_coarse=conf, **{depth_key: depth[..., 0]})

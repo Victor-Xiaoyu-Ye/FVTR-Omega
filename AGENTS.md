@@ -2,15 +2,21 @@
 
 Read README.md, PROJECT_CONTEXT.md and doc/ARCHITECTURE.md before changes.
 Current scope is reconstruction acceleration on the existing DL3DV split
-(5718 train / 648 val), official FastViTHD + pretrained Omega and matched DINO
+(source: 5718 train / 648 val), official FastViTHD + pretrained Omega and matched DINO
 token controls, SP=1, no High-Res Memory. Do not add datasets in this stage.
+The user now authorized v10 learned depth upsampling on main at 256x448 and
+512x896, using the SAME architecture on both tracks and a shared audited subset.
+Read doc/EXPERIMENT_UPSAMPLING_V10.md. Both tracks require learned feature
+restoration and full DPT depth training; confidence remains unsupervised/frozen.
+LR trains 2 or mixed 2/4/8/16 views; HR trains 1 or 2. Never exceed 16 views.
 
 Joint fine-tuning, attribution controls and accuracy/inference measurement belong
-to main. Only dormant HR/Scene Token/FVTR/SP/cache prototypes remain separate.
+to main. Only dormant HR Memory/Scene Token/FVTR/SP/cache prototypes remain separate.
 Read doc/ACCELERATION_BASELINE.md for execution order and doc/EXPERIMENT_V9.md
 before changing the v9 training contract. First recover quality through v9 joint
 tuning, then compare fresh-base DINO native / DINO pooled / FastViT controls;
-decide further architecture changes after measured accuracy and inference costs.
+The new v10 experiment is the explicitly authorized next decoder/resolution
+study; old v9 control runs remain independent historical protocols.
 Do not bypass 64/1000-step promotion checks or describe CPU checks as NPU proof.
 The user authorized automatic continuation after these checks. Use
 train_acceleration_suite.sh for v9 followed by all three controls; checks passing
