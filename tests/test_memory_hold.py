@@ -174,15 +174,46 @@ class MemoryHoldTest(unittest.TestCase):
                     "sleep",
                     side_effect=lambda _: stopped.__setitem__(0, True),
                 ),
+                patch.object(module, "release_workers") as release,
             ):
                 module.supervise(args(temp), lambda: stopped[0])
             ready = json.loads((Path(temp) / "ready.json").read_text())
             self.assertEqual(len(ready["workers"]), 8)
             self.assertEqual(len(children), 8)
+            release.assert_called_once_with(children, Path(temp))
             for child in children:
-                child.terminate.assert_called_once()
-                child.wait.assert_called_once()
+                child.terminate.assert_not_called()
             self.assertTrue((Path(temp) / "npu-smi.txt").exists())
+
+    def test_cooperative_stop_before_start_does_not_allocate_device(self):
+        module = script("hold_npu_memory.py")
+        fake = tensor_api()
+        with tempfile.TemporaryDirectory() as temp:
+            atomic_json(Path(temp) / "stop.request.json", {})
+            argv = [
+                "hold",
+                "--devices",
+                "8",
+                "--worker-device",
+                "0",
+                "--directory",
+                temp,
+                "--parent-pid",
+                "123",
+            ]
+            with (
+                patch.object(sys, "argv", argv),
+                patch.dict(sys.modules, torch=fake, torch_npu=SimpleNamespace()),
+                patch.object(module.os, "getppid", return_value=123),
+                patch.object(module.signal, "signal"),
+            ):
+                module.main()
+            fake.zeros.assert_not_called()
+            self.assertFalse((Path(temp) / "ready.json").exists())
+            self.assertEqual(
+                json.loads((Path(temp) / "status.json").read_text())["phase"],
+                "released",
+            )
 
 
 if __name__ == "__main__":

@@ -8,9 +8,30 @@
 
 默认 `HOLD_NPU_ACTIVE_SECONDS=2`、`HOLD_NPU_PERIOD_SECONDS=2`，没有计划中的休眠间隔。每个周期记录已同步完成的迭代数；所有卡均成功执行后才发布ready。保活不依赖MoXing线程或数据处理速度。主监控每30秒打印各卡心跳和 `npu-smi info`，保存原始设备信息；不能把计算周期比例直接等同于设备实际利用率。真实利用率是否稳定超过2%，以本次910B监控为准，本机模拟测试不能证明。
 
-`scripts/run_cpu_job.py` 监督CPU命令与保活进程：启动超时、任意卡退出或心跳超过120秒未更新时停止CPU任务，返回非零；CPU任务结束、信号中断或父进程退出时，终止并等待子进程。Linux使用独立进程组进行清理，先TERM、超时后KILL。保活异常退出不能当作正常释放后继续加载模型。
+`scripts/run_cpu_job.py` 监督CPU命令与保活进程：启动超时、任意卡退出或心跳超过120秒未更新时停止CPU任务，返回非零。CPU任务结束、信号中断或父进程退出时，由 `io/keepalive_release.py` 执行有界回收。正常释放不发送进程组TERM：外层写holder的 `stop.request.json`，holder为每张卡写独立停止请求；worker停止计算、释放张量并正常退出。
+
+所有worker共享120秒协作退出预算，超时后才TERM等待10秒、KILL等待5秒；外层给holder180秒，覆盖设备回收和 `npu-smi` 查询余量。正常路径必须同时取得所有进程退出码0和对应PID的 `status.json: released`；仅有状态文件或强杀后资源消失都不能放行模型。失败清理仍尝试全部子进程，进程恰好退出的竞态不得跳过其他卡。CPU任务原始异常/非零码保留，额外清理失败单独记录；CPU任务成功而释放失败则整体失败。
+
+`keepalive/release.json`逐卡记录PID、退出码、强制清理动作、最后状态和错误；`keepalive/holder_release.json`记录外层回收。日志随既有双写发布。该协议覆盖全部调用统一CPU入口的准备、门槛和完成检查，不改变模型、采样或训练恢复契约。真实CANN进程退出仍须在910B验证。
 
 该计算不计入训练DI、损失或模型速度测试。模型训练/评估开始前必须停止并等待保活退出，不得与真实NPU模型任务并行占用。
+
+## 2026-10-28：完成验收之后的释放失败
+
+`upsampling_20261027_01` 的LR多帧、HR单帧已完成6000步并通过24rank产物验收。用户随后补充worker-1在 `Run completed on all nodes` 后出现 `NPU workers did not release cleanly`，平台作业已停止；其他节点的HR2只有准备日志。这说明完成检查的CPU子命令成功，但其保活收尾失败，不是HR1权重未保存，也不是HR2训练完成。
+
+旧实现外层向整个进程组TERM、内层再次TERM，且内外仅15/20秒预算，存在重复通知及外层抢先强杀的风险；旧日志没有逐卡退出码，不能确定本次到底是超时、信号竞态还是运行时退出异常。本次修复改为上述协作协议并增加诊断，保留失败时禁止模型启动的约束。
+
+完成检查的跨节点exchange发生在各节点保活释放前，因此某节点释放失败时其他节点可能已开始下一组准备；`complete.json`证明模型结果验收，不证明整个suite包装器正常收尾。修复后仅补HR2，三节点更新同一main版本并使用同一新ID：
+
+```bash
+SUITE_ID=upsampling_20261028_hr2_01 \
+SUITE_START_ARM=hr2 SUITE_START_STAGE=pilot SUITE_RESUME=0 \
+NNODES=3 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_upsampling_suite.sh
+```
+
+新run复用已审计输入和固定v8初始化，不重复前三组，不删除旧目录。当前没有可验证HR2断点，所以不设置resume；如果之后发现真实有效断点，应另行核对其阶段和契约。
 
 ## 已接入入口
 

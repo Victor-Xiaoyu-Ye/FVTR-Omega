@@ -43,6 +43,9 @@ class CPUJobTest(unittest.TestCase):
         with (
             patch.object(module, "launch", side_effect=launch),
             patch.object(module, "stop_process", side_effect=stop) as cleanup,
+            patch.object(
+                module, "release_holder", side_effect=lambda p, _: stop(p)
+            ) as release,
             patch.object(module.time, "sleep"),
         ):
             if startup_fail or stale:
@@ -56,7 +59,8 @@ class CPUJobTest(unittest.TestCase):
                     module.supervise(["cpu"], ["holder"], directory, lambda: False),
                     code,
                 )
-            self.assertIn(holder, [c.args[0] for c in cleanup.call_args_list])
+            release.assert_called_once_with(holder, directory / "keepalive")
+            self.assertNotIn(holder, [c.args[0] for c in cleanup.call_args_list])
             if not startup_fail:
                 self.assertIn(child, [c.args[0] for c in cleanup.call_args_list])
         self.assertEqual(
@@ -75,6 +79,86 @@ class CPUJobTest(unittest.TestCase):
     def test_stale_heartbeat_stops_cpu_command(self):
         with tempfile.TemporaryDirectory() as temp:
             self.run_fake(Path(temp), stale=True)
+
+    def test_release_failure_does_not_hide_cpu_failure(self):
+        module = script("run_cpu_job.py")
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            atomic_json(out / "keepalive/ready.json", {})
+            atomic_json(
+                out / "keepalive/status.json",
+                dict(phase="active", unix_time=time.time()),
+            )
+            for code in (0, 7):
+                with self.subTest(cpu_exit=code):
+                    holder = Mock(returncode=None, poll=Mock(return_value=None))
+                    child = Mock(pid=456, returncode=code, poll=Mock(return_value=code))
+                    with (
+                        patch.object(
+                            module,
+                            "launch",
+                            side_effect=[(holder, Mock()), (child, Mock())],
+                        ),
+                        patch.object(module, "stop_process"),
+                        patch.object(
+                            module,
+                            "release_holder",
+                            side_effect=RuntimeError("release failed"),
+                        ),
+                    ):
+                        if code == 0:
+                            with self.assertRaisesRegex(RuntimeError, "release failed"):
+                                module.supervise(
+                                    ["cpu"], ["holder"], out, lambda: False
+                                )
+                        else:
+                            self.assertEqual(
+                                module.supervise(
+                                    ["cpu"], ["holder"], out, lambda: False
+                                ),
+                                code,
+                            )
+
+    def test_all_cleanup_runs_when_child_cleanup_raises(self):
+        module = script("run_cpu_job.py")
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            atomic_json(out / "keepalive/ready.json", {})
+            atomic_json(
+                out / "keepalive/status.json",
+                dict(phase="active", unix_time=time.time()),
+            )
+            holder = Mock(returncode=None, poll=Mock(return_value=None))
+            child = Mock(pid=456, returncode=0, poll=Mock(return_value=0))
+            threads = [Mock(), Mock()]
+            with (
+                patch.object(
+                    module, "launch", side_effect=list(zip([holder, child], threads))
+                ),
+                patch.object(
+                    module, "stop_process", side_effect=OSError("child cleanup failed")
+                ),
+                patch.object(module, "release_holder") as release,
+            ):
+                with self.assertRaisesRegex(OSError, "child cleanup failed"):
+                    module.supervise(["cpu"], ["holder"], out, lambda: False)
+            release.assert_called_once_with(holder, out / "keepalive")
+            for thread in threads:
+                thread.join.assert_called_once()
+
+    def test_original_startup_error_survives_release_error(self):
+        module = script("run_cpu_job.py")
+        holder = Mock(returncode=9, poll=Mock(return_value=9))
+        with tempfile.TemporaryDirectory() as temp:
+            with (
+                patch.object(module, "launch", return_value=(holder, Mock())),
+                patch.object(module, "stop_process"),
+                patch.object(
+                    module, "release_holder", side_effect=RuntimeError("cleanup error")
+                ),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "startup failed: 9"):
+                    module.supervise(["cpu"], ["holder"], Path(temp), lambda: False)
 
     def test_posix_cleanup_terminates_then_kills_process_group(self):
         module = script("run_cpu_job.py")

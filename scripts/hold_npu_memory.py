@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from fvtr.io.artifacts import atomic_json
+from fvtr.io.keepalive_release import release_workers, stop_requested
 
 
 def worker(a, stopping):
@@ -172,22 +173,16 @@ def supervise(a, stopping):
                 raise TimeoutError("Not all NPU workers completed startup kernels")
             time.sleep(0.5)
     finally:
-        for process in processes:
-            if process.poll() is None:
-                process.terminate()
-        deadline = time.monotonic() + 15
-        for process in processes:
-            try:
-                process.wait(timeout=max(0.1, deadline - time.monotonic()))
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        for log in logs:
-            log.close()
-        if ready and any(p.returncode != 0 for p in processes):
-            raise RuntimeError(
-                "NPU workers did not release cleanly; refusing model startup"
-            )
+        original_error = sys.exc_info()[0] is not None
+        try:
+            release_workers(processes, out)
+        except Exception as error:
+            if not original_error:
+                raise
+            print(f"NPU cleanup also failed: {error}", flush=True)
+        finally:
+            for log in logs:
+                log.close()
 
 
 def main():
@@ -216,6 +211,16 @@ def main():
     out = Path(a.directory)
     out.mkdir(parents=True, exist_ok=True)
     stop = False
+    last_stop_poll = float("-inf")
+
+    def stopping():
+        nonlocal stop, last_stop_poll
+        # The GEMM loop calls this for every kernel; poll disk at most 5 Hz.
+        now = time.monotonic()
+        if not stop and now - last_stop_poll >= 0.2:
+            stop = stop_requested(out)
+            last_stop_poll = now
+        return stop
 
     def request_stop(signum, frame):
         nonlocal stop
@@ -226,9 +231,9 @@ def main():
     failed = False
     try:
         if a.worker_device is None:
-            supervise(a, lambda: stop)
+            supervise(a, stopping)
         else:
-            worker(a, lambda: stop)
+            worker(a, stopping)
     except Exception as error:
         failed = True
         atomic_json(

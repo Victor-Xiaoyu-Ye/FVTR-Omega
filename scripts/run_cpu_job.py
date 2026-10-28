@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from fvtr.io.artifacts import Publisher, atomic_json
+from fvtr.io.keepalive_release import release_holder
 
 
 def stop_process(process, grace=20):
@@ -108,13 +109,24 @@ def supervise(
                 break
             time.sleep(0.5)
     finally:
-        stop_process(child)
-        stop_process(holder)
+        original_error = sys.exc_info()[0] is not None
+        cleanup_errors = []
+        try:
+            stop_process(child)
+        except Exception as error:
+            cleanup_errors.append(error)
+        try:
+            if holder is not None:
+                release_holder(holder, out / "keepalive")
+        except Exception as error:
+            cleanup_errors.append(error)
         for thread in threads:
             thread.join(timeout=5)
-        if holder is not None and holder.returncode not in (0, None):
-            if code == 0:
-                raise RuntimeError(f"NPU keepalive release failed: {holder.returncode}")
+        if cleanup_errors:
+            for error in cleanup_errors:
+                print(f"CPU job cleanup failed: {error}", flush=True)
+            if not original_error and code == 0:
+                raise cleanup_errors[0]
     return code
 
 
