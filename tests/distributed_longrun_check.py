@@ -142,7 +142,7 @@ def worker(rank, root_text, phase, port):
         with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
             try:
                 with (
-                    patch("fvtr.training.trainer.DL3DVOnline", TracedSceneData),
+                    patch("fvtr.training.trainer.create_dataset", TracedSceneData),
                     patch("fvtr.training.trainer.build_model", lambda cfg: TinyModel()),
                 ):
                     train(

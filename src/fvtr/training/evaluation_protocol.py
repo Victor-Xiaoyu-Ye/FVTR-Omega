@@ -6,6 +6,21 @@ import json
 METRIC_PROTOCOL = "raw_shared_scene_scale_v1"
 
 
+def dataset_contract(dataset, config):
+    """Pin opted-in dataset geometry without changing legacy DL3DV contracts."""
+    if "dataset" not in config.get("data", {}):
+        return {}
+    name = config["data"]["dataset"]
+    result = dict(dataset=name)
+    if name == "mvs_synth":
+        transform = getattr(dataset, "data_transform", None)
+        digest = getattr(dataset, "data_transform_fingerprint", None)
+        if not transform or not digest:
+            raise ValueError("MVS-Synth requires an audited data transform identity")
+        result.update(data_transform=transform, data_transform_sha256=digest)
+    return result
+
+
 def evaluation_protocol(dataset, config, omega_sha256):
     result = dict(
         manifest_sha256=dataset.fingerprint,
@@ -17,6 +32,7 @@ def evaluation_protocol(dataset, config, omega_sha256):
         min_valid_fraction=dataset.min_valid_fraction,
         metric_protocol=METRIC_PROTOCOL,
         train=config["train"],
+        **dataset_contract(dataset, config),
     )
     if config.get("evaluation", {}).get("detail_metrics") is not None:
         from .depth_detail import detail_policy

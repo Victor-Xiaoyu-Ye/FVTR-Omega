@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import yaml
-from fvtr.data.dl3dv import DL3DVOnline
+from fvtr.data.factory import create_dataset
 from fvtr.io.artifacts import Publisher, atomic_json, sha256
 from fvtr.io.storage import Storage
 from fvtr.models import build_model
@@ -32,7 +32,7 @@ def main():
     rt = Runtime(cfg["runtime"]["device"])
     rt.seed(cfg["train"]["seed"])
     storage = Storage(cfg["data"].get("backend", "auto"))
-    dataset = DL3DVOnline(
+    dataset = create_dataset(
         split="val", **cfg["data"], window_manifest=cfg["evaluation"]["windows"]
     )
     output = Path(cfg["runtime"]["output_dir"])

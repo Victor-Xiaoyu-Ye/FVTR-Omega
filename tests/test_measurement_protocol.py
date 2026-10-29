@@ -186,7 +186,7 @@ class MeasurementProtocolTest(unittest.TestCase):
             )
             stack.enter_context(patch.object(self.runtime, "close", side_effect=closed))
             stack.enter_context(patch.object(entry, "Publisher", Publisher))
-            stack.enter_context(patch.object(entry, "DL3DVOnline", dataset))
+            stack.enter_context(patch.object(entry, "create_dataset", dataset))
             stack.enter_context(
                 patch.object(entry, "build_model", return_value=self.model)
             )

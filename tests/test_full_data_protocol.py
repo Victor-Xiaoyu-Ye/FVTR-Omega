@@ -291,7 +291,7 @@ class FullDataProtocolTest(unittest.TestCase):
                 ),
             )
             with (
-                patch("fvtr.training.trainer.DL3DVOnline", FixedTinyData),
+                patch("fvtr.training.trainer.create_dataset", FixedTinyData),
                 patch(
                     "fvtr.training.trainer.build_model", lambda config: WarmTinyModel()
                 ),

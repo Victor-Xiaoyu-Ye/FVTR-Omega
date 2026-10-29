@@ -12,6 +12,21 @@ def protocol_version(config):
     return version
 
 
+def evaluation_at_steps(config):
+    """Optional extra validation steps do not alter the periodic cadence."""
+    steps = config.get("evaluation", {}).get("at_steps", [])
+    if not isinstance(steps, list) or any(
+        type(step) is not int or not 0 < step <= config["train"]["steps"]
+        for step in steps
+    ):
+        raise ValueError(
+            "evaluation.at_steps must be positive integer steps within the run"
+        )
+    if len(set(steps)) != len(steps):
+        raise ValueError("evaluation.at_steps must contain unique steps")
+    return tuple(steps)
+
+
 def evaluation_specs(config, *, scheduled=True):
     """Resolve validation shapes; only training requires an explicit cadence.
 
@@ -69,7 +84,14 @@ def config_for_evaluation(config, spec, *, primary=False):
         result["evaluation"] = {
             key: value
             for key, value in config.get("evaluation", {}).items()
-            if key in ("protocol_version", "detail_metrics", "synchronized_errors")
+            if key
+            in (
+                "protocol_version",
+                "detail_metrics",
+                "synchronized_errors",
+                "preview_sample_indices",
+                "at_steps",
+            )
         }
         result["evaluation"].update(
             label=spec["name"], preview_views=4, scene_preview=True
@@ -91,13 +113,13 @@ def quality_metrics(train, views):
 
 
 def contract_evaluations(contract):
-    """v7 retains its historical two-phase gate; v8 declares all phases."""
-    if contract.get("schema") != "fvtr-training-v8":
+    """v7 retains its historical two-phase gate; v8/v9 declare all phases."""
+    if contract.get("schema") not in ("fvtr-training-v8", "fvtr-training-v9"):
         metrics = ("depth_absrel", "camera_relative_rotation_deg", "scene_point_l1")
         return [("val", metrics), ("val_8v", metrics)]
     evaluation = contract.get("evaluation", {})
     if evaluation.get("protocol_version") != 2:
-        raise ValueError("v8 requires explicit evaluation protocol version 2")
+        raise ValueError("v8/v9 require explicit evaluation protocol version 2")
     views = contract["views"]
     if type(views) is not int or views not in VIEW_COUNTS:
         raise ValueError("Invalid primary evaluation views")

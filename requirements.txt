@@ -11,3 +11,4 @@ safetensors
 timm
 tensorboard
 esdk-obs-python
+OpenEXR>=3.5,<4

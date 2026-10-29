@@ -343,7 +343,7 @@ class ResolutionEvaluationTest(unittest.TestCase):
                 )
 
             with (
-                patch("fvtr.training.trainer.DL3DVOnline", SceneData),
+                patch("fvtr.training.trainer.create_dataset", SceneData),
                 patch("fvtr.training.trainer.build_model", lambda _: TinyModel()),
                 contextlib.redirect_stdout(io.StringIO()),
             ):

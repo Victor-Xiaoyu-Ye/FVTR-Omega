@@ -1,5 +1,26 @@
 # 架构与修改规范
 
+## MVS-Synth 原生1080P，2026-10-29
+
+用户授权独立MVS效果实验，见[实验协议](EXPERIMENT_MVS_V11.md)。data.factory显式选择
+MVS-Synth或旧DL3DV，共用SceneWindowDataset的确定性采样；旧数据默认行为保留。
+MVS原生GT为metric z-depth/OpenCV c2w，EXR只读Y通道；RGB、深度、相机与载荷SHA共同验证。
+先主点居中裁剪且禁止放大，再上下各pad4到1088×1920；K.cy同步+4，padding在监督中无效。
+source GT不套用DL3DV的98%分位裁剪。data_transform及其SHA进入窗口和training-v9契约。
+
+io/mvs_experiment负责120场景分片、场景级缓存/失败广播、固定108/12内部划分、1v/2v
+嵌套窗口及双份immutable输入发布。缓存身份包含源元数据与每个载荷SHA；准备可换节点数，
+同一训练断点精确恢复仍固定world size。CPU处理继续经全卡计算保活，不能与真实模型重叠。
+
+models/full_initialization严格恢复HR2全部参数和buffers，源pointer/基座/模型策略校验；
+优化器、调度、RNG与样本流重新开始。精确resume只从本实验完整断点恢复；原HR2载荷不再必需，
+小初始化身份可从本实验已发布run契约恢复。source SHA与数据协议变化必须使用新run。
+
+固定全局preview_sample_indices独立于world size，按step/sample子目录保存，避免同rank多图覆盖。
+GT/预测共用色域，误差仅有效区，点云共同归一化参考坐标且不做ICP或独立缩放；report.html
+比较step0和最新验证，核对帧、GT色域和GT点云一致。合成GT不得标成DL3DV伪标签或真实泛化。
+evaluation.at_steps显式增加64步验证，和常规周期重合时只执行一次。
+
 ## 当前授权：v10 可学习深度恢复
 
 两条分辨率线必须共享同一模型：256×448双帧/2–16帧混训，以及512×896单/双帧。

@@ -225,7 +225,7 @@ class PartialTuningTest(unittest.TestCase):
                 return torch.load(root / name / pointer["path"], weights_only=False)
 
             with (
-                patch("fvtr.training.trainer.DL3DVOnline", TinyData),
+                patch("fvtr.training.trainer.create_dataset", TinyData),
                 patch("fvtr.training.trainer.build_model", lambda cfg: TinyModel()),
                 contextlib.redirect_stdout(io.StringIO()),
             ):

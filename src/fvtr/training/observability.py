@@ -58,10 +58,13 @@ def preview(
     *,
     label=None,
     scene_preview=False,
+    sample_index=None,
 ):
     """Save numeric predictions plus a fixed-scale RGB/target/prediction preview."""
     with publisher.lock:
         folder = publisher.source / "samples" / (label or "") / f"step_{step:08d}"
+        if sample_index is not None:
+            folder = folder / f"sample_{sample_index:06d}"
         folder.mkdir(parents=True, exist_ok=True)
         rgb = batch["images"][0, :max_views].detach().cpu().permute(0, 2, 3, 1).numpy()
         gt = target["depth"][0, :max_views].detach().cpu().numpy()
@@ -84,6 +87,32 @@ def preview(
         Image.fromarray(np.concatenate(rows, axis=0)).save(
             folder / "rgb_target_prediction.png"
         )
+        if sample_index is not None:
+            # Display-only thumbnails. Scientific arrays and PLY retain the
+            # original network grid and explicitly recorded GT mask.
+            detail_rows = []
+            for view, (r, g, p, m) in enumerate(zip(rgb, gt, pred, valid)):
+                image = (np.clip(r, 0, 1) * 255).astype(np.uint8)
+                Image.fromarray(image).save(folder / f"rgb_{view:02d}.png")
+                error = np.zeros_like(g)
+                error[m] = np.abs(p[m] - g[m]) / np.maximum(g[m], 1e-8)
+                t = np.clip(error, 0, 1)
+                error_rgb = (
+                    np.stack([t, 0.15 * (1 - t), 1 - t], -1) * m[..., None] * 255
+                ).astype(np.uint8)
+                full_pred = color(p, np.ones_like(m))
+                panels = [image, color(g, m), full_pred, error_rgb]
+                panels = [
+                    np.array(
+                        Image.fromarray(x).resize(
+                            (640, round(x.shape[0] * 640 / x.shape[1])),
+                            Image.Resampling.LANCZOS,
+                        )
+                    )
+                    for x in panels
+                ]
+                detail_rows.append(np.concatenate(panels, axis=1))
+            Image.fromarray(np.concatenate(detail_rows)).save(folder / "comparison.png")
         if scene_preview:
             # Numeric geometry retains every view, even when the PNG shows fewer.
             gt = target["depth"][0].detach().cpu().numpy()
@@ -127,11 +156,24 @@ def preview(
             folder / "sample.json",
             dict(
                 step=step,
+                sample_index=sample_index,
                 scene_id=batch["scene_id"][0],
                 frame_ids=[x[0] for x in batch["frame_ids"]],
                 reference_index=0,
                 depth_color_range=[float(near), float(far)],
-                supervision="DL3DV pseudo geometry; shared color scale; invalid pixels black",
+                supervision=(
+                    batch.get("supervision")
+                    or [
+                        "DL3DV pseudo geometry; shared color scale; invalid pixels black"
+                    ]
+                )[0],
+                network_resolution=list(batch["images"].shape[-2:]),
+                comparison_columns=[
+                    "RGB",
+                    "GT depth",
+                    "prediction (unmasked)",
+                    "AbsRel error (0-1)",
+                ],
                 **(
                     dict(
                         point_clouds="predicted/target scene in shared normalized reference coordinates; GT-valid mask; pixel stride 8; no alignment or meshing",
@@ -175,6 +217,12 @@ def write_point_cloud(path, points, colors, valid):
 
 def dashboard(output):
     output = Path(output)
+    supervision = "DL3DV pseudo geometry"
+    run_path = output / "run.json"
+    if run_path.is_file():
+        run = json.loads(run_path.read_text(encoding="utf-8"))
+        if run.get("config", {}).get("data", {}).get("dataset") == "mvs_synth":
+            supervision = "MVS-Synth synthetic GT; scene-normalized evaluation"
     path = output / "metrics.jsonl"
     rows = (
         [
@@ -302,7 +350,9 @@ def dashboard(output):
         for x in samples
     )
     page = (
-        '<!doctype html><meta charset="utf-8"><title>FVTR experiment</title><style>body{background:#121922;color:#e1e9f1;font:16px system-ui;max-width:1100px;margin:32px auto}main{display:grid;grid-template-columns:1fr 1fr;gap:16px}section{padding:16px;background:#1e2937;border-radius:12px}h2{font-size:17px}img{max-width:100%}small{color:#a9bbcb}</style><h1>FVTR-Omega experiment</h1><p>SP=1 · DL3DV pseudo geometry. Input resolution and frame counts are recorded per run. Training throughput includes online data reads; validation and checkpoint time are logged separately. DI_throughput counts raw encoder patch tokens per second per device, including accumulation, excluding prefix tokens. Compare image throughput alongside token throughput when token counts differ. Missing or nonfinite measurements are unavailable, never zero.</p><main>'
+        '<!doctype html><meta charset="utf-8"><title>FVTR experiment</title><style>body{background:#121922;color:#e1e9f1;font:16px system-ui;max-width:1100px;margin:32px auto}main{display:grid;grid-template-columns:1fr 1fr;gap:16px}section{padding:16px;background:#1e2937;border-radius:12px}h2{font-size:17px}img{max-width:100%}small{color:#a9bbcb}</style><h1>FVTR-Omega experiment</h1><p>SP=1 · '
+        + html.escape(supervision)
+        + ". Input resolution and frame counts are recorded per run. Training throughput includes online data reads; validation and checkpoint time are logged separately. DI_throughput counts raw encoder patch tokens per second per device, including accumulation, excluding prefix tokens. Compare image throughput alongside token throughput when token counts differ. Missing or nonfinite measurements are unavailable, never zero.</p><main>"
         + "".join(charts)
         + "</main>"
         + pictures

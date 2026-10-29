@@ -1,5 +1,15 @@
 # Project context
 
+## MVS-Synth 原生高分辨率实验，2026-10-29
+
+- 用户暂停旧DL3DV的1080P升级后，确认先做MVS-Synth并看可视化。现有MVS副本抽样RGB/GT均1920×1080，120索引场景；全库真实审计在集群准备期执行，不能把已有3场景12帧抽查或本地CPU测试称全量验收。
+- v11从HR2 final6000严格整模初始化（SHA b441de5c…811e6，包含encoder/upsampler/buffers），保持相同模型与6组优化器、BF16/activation checkpointing/SP1；重置优化器与样本流。1080×1920内容上下pad4至1088×1920，两帧，1000步，warmup50，64步验收后自动精确恢复；不同时加入新attention/Scene Token/SP。
+- 准备按节点分片全RGB/EXR/camera实读及载荷SHA检查，固定内部108train/12val（不代表官方zero-shot），1v/2v各48个固定窗口。无效监督/I/O失败明确阻断，场景缓存可恢复，双份输入/输出与全卡CPU计算保活沿用。
+- 六个预定全局窗口保存RGB、GT、完整预测、AbsRel误差、NPZ和共同坐标PLY，step0/64/250/500/750/1000可比较；自动生成离线review/report.html，含前后指标与同步旋转点云。GT源metric但本模型评价仍按场景归一化，不声称绝对米制预测或SOTA/速度结论。
+- 入口scripts/cluster/train_mvs_synth_v11.sh，详细设置见doc/EXPERIMENT_MVS_V11.md。原暂停容量草稿保存在D:/workspace/FVTR-Omega-assets/validation/paused-target1080-20261029，移除未完成入口以免误启动。本机尚未提交集群作业或产出MVS真实预测结果。
+- HR2已完成结果保持：双帧AbsRel .133933、δ1 .851152、相对旋转1.91082°、点L1 .065823；峰值allocated20.41GiB/reserved22.38GiB。不能线性外推1080P容量，真实64步门槛会验证显存和保存恢复。
+- 本地全量回归405项测试及293个子测试通过（344秒），包含两节点准备模拟、源身份/精确恢复、启动链与报告内容检查；Python编译、基础lint、shell语法、diff检查通过。EXR内存读取在OpenEXR 3.5验证，最低依赖据此固定。HTML嵌入图像解码和JavaScript语法通过；浏览器策略阻止自动打开本地文件，页面渲染和交互仍未实测。上述不替代910B容量、真实OBS完整性与训练验收。
+
 ## v10结果与保活释放修复，2026-10-28
 
 - 本地导出审计确认lr2、lr_multi、hr1均6000步完成。后两组24rank/三节点完成验收与权重双写通过，final=best=6000。lr_multi在16帧同窗口AbsRel .234473→.189254、相对旋转18.6968°→10.4202°（相对lr2），但边缘改善很小；训练图像呈现量是lr2的3.77倍。HR1单帧AbsRel .184649→.137650；其双帧评估平均相机旋转1.6955°→2.5749°，不能当全场景能力改善。HR1相对位姿诊断未开启，可独立评估补测。报告在D:/workspace/FVTR-Omega-assets/validation/upsampling-suite-review-20261028/，尚无本轮独立推理速度/同协议Ω或DA3结论。

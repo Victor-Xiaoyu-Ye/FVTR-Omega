@@ -87,7 +87,18 @@ printf 'Dependency source (%s): %s\nDependency cache (%s): %s\n' "${DEPS_URL_ORI
 if [[ -n "${DEPS_MIRROR_URL:-}" ]]; then STAGE_ARGS+=(--root "${DEPS_MIRROR_URL}"); fi
 if [[ "${DEPS_REFRESH}" == 1 ]]; then STAGE_ARGS+=(--refresh); fi
 run_cpu_stage "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --local "${FVTR_DEPS}"
-if [[ -n "${EXPERIMENT_URL:-}" ]]; then
+if [[ "${MVS_PREPARE:-0}" == 1 ]]; then
+  : "${FVTR_EXPERIMENT:?Set the MVS input cache}"
+  : "${EXPERIMENT_URL:?Set the MVS primary input destination}"
+  : "${EXPERIMENT_MIRROR_URL:?Set the MVS second input destination}"
+  : "${MVS_SOURCE_ROOT:?Set the MVS-Synth dataset root}"
+  run_cpu_stage "${PROJECT}/scripts/prepare_mvs_inputs.py" \
+    --root "${EXPERIMENT_URL}" --root "${EXPERIMENT_MIRROR_URL}" \
+    --local "${FVTR_EXPERIMENT}" --source-root "${MVS_SOURCE_ROOT}" \
+    --nodes "${NNODES}" --node-rank "${NODE_RANK}" \
+    --attempt-id "${INPUT_ATTEMPT_ID:?Set a shared input attempt ID}" \
+    --workers "${INPUT_WORKERS:-4}" --timeout "${INPUT_WAIT_SECONDS:-21600}"
+elif [[ -n "${EXPERIMENT_URL:-}" ]]; then
   : "${FVTR_EXPERIMENT:?Set FVTR_EXPERIMENT for the experiment bundle}"
   EXPERIMENT_ARGS=(--root "${EXPERIMENT_URL}")
   if [[ -n "${EXPERIMENT_RECIPE:-}" ]]; then
@@ -104,6 +115,17 @@ if [[ -n "${EXPERIMENT_URL:-}" ]]; then
     run_cpu_stage "${PROJECT}/scripts/prepare_experiment.py" "${EXPERIMENT_ARGS[@]}" \
       --local "${FVTR_EXPERIMENT}" --sha256 "${EXPERIMENT_SHA256}"
   fi
+fi
+if [[ -n "${FULL_INIT_SOURCE_ROOT:-}" ]]; then
+  : "${SOURCE_SHA256:?Pin the full-model initialization SHA256}"
+  export FVTR_FULL_MODEL_RECEIPT="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/full-model-source.json"
+  SOURCE_ARGS=(--source-root "${FULL_INIT_SOURCE_ROOT}" --pointer "${SOURCE_POINTER:-final}"
+    --expected-sha256 "${SOURCE_SHA256}"
+    --resume "${RESUME}" --run-root "${FVTR_CURRENT_OUTPUT}" --run-root "${FVTR_MIRROR_OUTPUT}"
+    --cache "${FULL_INIT_CACHE:-/cache/yexiaoyu/fvtr_omega/initialization-cache}"
+    --receipt "${FVTR_FULL_MODEL_RECEIPT}")
+  if [[ -n "${FULL_INIT_MIRROR_ROOT:-}" ]]; then SOURCE_ARGS+=(--source-root "${FULL_INIT_MIRROR_ROOT}"); fi
+  run_cpu_stage "${PROJECT}/scripts/prepare_full_model_source.py" "${SOURCE_ARGS[@]}"
 fi
 # Verify mutable metadata freshness with the actual credentials and destinations
 # before torchrun/model allocation. CPU preparation keeps every NPU active.

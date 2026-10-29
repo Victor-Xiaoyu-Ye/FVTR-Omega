@@ -259,7 +259,7 @@ class CampaignTest(unittest.TestCase):
                 )
 
             with (
-                patch("fvtr.training.trainer.DL3DVOnline", SceneData),
+                patch("fvtr.training.trainer.create_dataset", SceneData),
                 patch("fvtr.training.trainer.build_model", lambda config: TinyModel()),
                 patch(
                     "fvtr.training.longrun.source_fingerprint",

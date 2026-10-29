@@ -87,6 +87,15 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
         raise ValueError("Detail metrics require evaluation protocol_version=2")
     rows = []
     synchronized_errors = config.get("evaluation", {}).get("synchronized_errors", False)
+    preview_indices = config.get("evaluation", {}).get("preview_sample_indices")
+    if preview_indices is not None and (
+        not isinstance(preview_indices, list)
+        or len(set(preview_indices)) != len(preview_indices)
+        or any(
+            type(i) is not int or i < 0 or i >= len(dataset) for i in preview_indices
+        )
+    ):
+        raise ValueError("Preview indices must be unique fixed-window indices")
 
     def prepare():
         groups, _ = load_groups(config.get("evaluation", {}), dataset)
@@ -173,7 +182,11 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                                 },
                             }
                         )
-                        if len(rows) == 1:
+                        if (
+                            index in preview_indices
+                            if preview_indices is not None
+                            else len(rows) == 1
+                        ):
                             preview(
                                 publisher,
                                 step,
@@ -187,6 +200,9 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                                 scene_preview=config.get("evaluation", {}).get(
                                     "scene_preview", False
                                 ),
+                                sample_index=index
+                                if preview_indices is not None
+                                else None,
                             )
                 except Exception as exc:
                     if not synchronized_errors:

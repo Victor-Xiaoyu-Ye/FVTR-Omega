@@ -1,0 +1,66 @@
+"""Initialize all model tensors from a pinned run, with fresh training state."""
+
+import json
+from pathlib import Path
+
+from fvtr.io.artifacts import validate_checkpoint_pointer
+from fvtr.io.inference_checkpoint import load_inference_weights
+
+
+def full_model_metadata(path, model_config=None, checkpoint_hashes=None):
+    """Read only the small receipt, including during exact checkpoint resume.
+
+    The content identity is independent of node-local staging locations. Full
+    checkpoint SHA, base hashes, model policy, shapes and state identity are
+    verified by ``load_inference_weights`` before fresh initialization.
+    """
+    receipt = json.loads(Path(path).read_text(encoding="utf-8"))
+    if receipt.get("schema") != "fvtr-inference-source-v1":
+        raise ValueError("Unsupported full model initialization receipt")
+    pointer = receipt.get("pointer", {})
+    digest = pointer.get("contract_sha256")
+    if (
+        not isinstance(digest, str)
+        or len(digest) != 64
+        or any(c not in "0123456789abcdef" for c in digest)
+    ):
+        raise ValueError("Full model source requires a valid contract SHA256")
+    pointer = validate_checkpoint_pointer(pointer, digest)
+    if not isinstance(receipt.get("path"), str) or not receipt["path"]:
+        raise ValueError("Full model receipt requires a checkpoint path")
+    # Whitelist immutable pointer fields; arbitrary receipt extensions and local
+    # paths must never enter a distributed training contract.
+    identity = {
+        key: pointer[key]
+        for key in ("schema", "step", "bytes", "sha256", "path", "contract_sha256")
+    }
+    return dict(
+        schema="fvtr-full-model-init-v1",
+        source_pointer=identity,
+        semantics="all model parameters and persistent buffers; fresh optimizer/scheduler/RNG/sample stream",
+    ), receipt
+
+
+def validate_full_model_source(metadata, initialization):
+    """Require an explicit source pin and reject an accidental stage restart."""
+    pointer = metadata["source_pointer"]
+    if not initialization.get("expected_source_sha256"):
+        raise ValueError("Full model initialization requires expected_source_sha256")
+    for field in ("sha256", "step", "contract_sha256"):
+        key = "expected_source_" + field
+        if key in initialization and initialization[key] != pointer[field]:
+            raise ValueError(f"Full model initialization differs from pinned {field}")
+    if initialization.get("continue_sample_stream", False):
+        raise ValueError("Full model initialization starts a fresh sample stream")
+
+
+def initialize_full_model(model, metadata_path, model_config, checkpoint_hashes):
+    metadata, receipt = full_model_metadata(metadata_path)
+    if (
+        "initialization" in checkpoint_hashes
+        and checkpoint_hashes["initialization"] != metadata
+    ):
+        raise ValueError("Full model receipt changed after training contract creation")
+    hashes = {key: checkpoint_hashes[key] for key in ("encoder_sha256", "omega_sha256")}
+    source = load_inference_weights(model, model_config, receipt, hashes)
+    return dict(metadata, verified_source=source)

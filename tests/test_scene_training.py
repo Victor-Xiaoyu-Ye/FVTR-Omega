@@ -281,7 +281,7 @@ class SceneTrainingTest(unittest.TestCase):
                 )
 
             with (
-                patch("fvtr.training.trainer.DL3DVOnline", SceneData),
+                patch("fvtr.training.trainer.create_dataset", SceneData),
                 patch("fvtr.training.trainer.build_model", lambda cfg: TinyModel()),
                 contextlib.redirect_stdout(io.StringIO()),
             ):

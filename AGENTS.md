@@ -1,5 +1,13 @@
 # Working agreement
 
+2026-10-29: the user authorized the first MVS-Synth experiment and visualization.
+Read doc/EXPERIMENT_MVS_V11.md. Add this dataset on main with a separate pinned
+contract; native 1920x1080, symmetric vertical padding to 1920x1088, two views,
+strict full HR2 initialization, 64-step gate then 1000-step adaptation.
+Keep SP=1. Audit and publish inputs on the cluster; never label local CPU tests
+as remote/NPU validation. The earlier synthetic-capacity draft was paused and
+preserved outside the repository. The older no-new-dataset scope below is history.
+
 Read README.md, PROJECT_CONTEXT.md and doc/ARCHITECTURE.md before changes.
 Current scope is reconstruction acceleration on the existing DL3DV split
 (source: 5718 train / 648 val), official FastViTHD + pretrained Omega and matched DINO

@@ -15,13 +15,14 @@ import torch
 from torch.utils.data import DataLoader
 from torch.nn.parallel import DistributedDataParallel
 
-from fvtr.data.dl3dv import DL3DVOnline
+from fvtr.data.factory import create_dataset
 from fvtr.data.sampling import geometry_sampling_policy
 from fvtr.data.view_schedule import validate_view_counts, views_for_update
 from fvtr.training.depth_detail import detail_policy
 from fvtr.training.evaluation_specs import (
     config_for_evaluation,
     evaluation_specs,
+    evaluation_at_steps,
     protocol_version,
 )
 from fvtr.io.artifacts import (
@@ -49,6 +50,12 @@ from .optimizer import build_optimizer, group_statistics
 from .evaluation_groups import load_groups
 from fvtr.models.initialization import adapter_metadata, initialize_adapter
 from fvtr.models.stage_initialization import stage_metadata, initialize_stage
+from fvtr.models.full_initialization import (
+    full_model_metadata,
+    initialize_full_model,
+    validate_full_model_source,
+)
+from .evaluation_protocol import dataset_contract
 from .longrun import (
     loader_options,
     next_batch,
@@ -125,8 +132,9 @@ def train(config, stop_after=0):
     roots = cfg["runtime"]["destinations"]
     if cfg["runtime"].get("require_dual_write", True) and len(set(roots)) != 2:
         raise ValueError("Exactly two distinct output destinations are required")
-    trainset = DL3DVOnline(split="train", **cfg["data"])
+    trainset = create_dataset(split="train", **cfg["data"])
     eval_config = cfg.get("evaluation", {})
+    at_steps = evaluation_at_steps(cfg)
     eval_specs = evaluation_specs(cfg)
     detail_config = detail_policy(eval_config.get("detail_metrics"))
     if detail_config and protocol_version(cfg) != 2:
@@ -136,7 +144,7 @@ def train(config, stop_after=0):
         for k, v in cfg["data"].items()
         if k not in ("view_counts", "view_scene_policy")
     }
-    evalset = DL3DVOnline(
+    evalset = create_dataset(
         split="val",
         **eval_data,
         **(
@@ -147,7 +155,7 @@ def train(config, stop_after=0):
     )
     additional_evaluations = []
     for item in eval_specs[1:]:
-        dataset = DL3DVOnline(
+        dataset = create_dataset(
             split="val",
             **dict(eval_data, views=item["views"]),
             window_manifest=item["windows"],
@@ -171,12 +179,31 @@ def train(config, stop_after=0):
     }
     init_cfg = cfg.get("initialization", {})
     stage_initialization = init_cfg.get("stage_metadata")
-    if stage_initialization and init_cfg.get("adapter_metadata"):
+    full_initialization = init_cfg.get("full_model_receipt")
+    if (
+        sum(
+            bool(init_cfg.get(key))
+            for key in ("stage_metadata", "adapter_metadata", "full_model_receipt")
+        )
+        > 1
+    ):
         raise ValueError("Specify exactly one initialization kind")
-    initialization = stage_initialization or init_cfg.get("adapter_metadata")
-    read_initialization = stage_metadata if stage_initialization else adapter_metadata
+    initialization = (
+        full_initialization or stage_initialization or init_cfg.get("adapter_metadata")
+    )
+    read_initialization = (
+        full_model_metadata
+        if full_initialization
+        else stage_metadata
+        if stage_initialization
+        else adapter_metadata
+    )
     apply_initialization = (
-        initialize_stage if stage_initialization else initialize_adapter
+        initialize_full_model
+        if full_initialization
+        else initialize_stage
+        if stage_initialization
+        else initialize_adapter
     )
     if eval_config or initialization:
         contract["schema"] = "fvtr-training-v2"
@@ -185,8 +212,16 @@ def train(config, stop_after=0):
             at_start=eval_config.get("at_start", False),
         )
         contract["min_valid_fraction"] = cfg["data"].get("min_valid_fraction", 0.01)
+        if "at_steps" in eval_config:
+            contract["evaluation"]["at_steps"] = list(at_steps)
         if initialization:
             meta, _ = read_initialization(initialization, cfg["model"], contract)
+            if full_initialization:
+                validate_full_model_source(meta, init_cfg)
+                if cfg["train"].get("sample_offset", 0) != 0:
+                    raise ValueError(
+                        "Full model initialization requires a fresh sample offset"
+                    )
             contract["initialization"] = meta
     geometry_sampling = geometry_sampling_policy(cfg["data"].get("invalid_geometry"))
     resample_geometry = geometry_sampling["policy"] != "error"
@@ -270,6 +305,22 @@ def train(config, stop_after=0):
         if type(synchronized_errors) is not bool:
             raise ValueError("evaluation.synchronized_errors must be a boolean")
         contract["evaluation"]["synchronized_errors"] = synchronized_errors
+    if full_initialization or "dataset" in cfg["data"]:
+        if contract["schema"] != "fvtr-training-v8":
+            raise ValueError(
+                "Explicit datasets/full model initialization require protocol 2 and longrun safeguards"
+            )
+        contract["schema"] = "fvtr-training-v9"
+        data_identity = dataset_contract(trainset, cfg)
+        for dataset in (evalset, *(ds for _, ds, _ in additional_evaluations)):
+            if dataset_contract(dataset, cfg) != data_identity:
+                raise ValueError("Training and evaluation data transforms differ")
+        contract.update(data_identity)
+        contract.setdefault("dataset", "dl3dv")
+        if "preview_sample_indices" in eval_config:
+            contract["evaluation"]["preview_sample_indices"] = eval_config[
+                "preview_sample_indices"
+            ]
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     try:
         rt.require_consensus(digest, "Training contract")
@@ -598,6 +649,7 @@ def train(config, stop_after=0):
                         "fvtr-training-v6",
                         "fvtr-training-v7",
                         "fvtr-training-v8",
+                        "fvtr-training-v9",
                     ):
                         state.update(
                             best_pose=best_pose,
@@ -658,7 +710,7 @@ def train(config, stop_after=0):
                         tb.add_scalar("val/" + k, v, step)
                 print(json.dumps(dict(result, step=step, phase="val")), flush=True)
             for item, dataset, extra_cfg in additional_evaluations:
-                if step % item["every"] != 0 and step != total:
+                if step % item["every"] != 0 and step != total and step not in at_steps:
                     continue
                 extra = evaluate_model(model, dataset, extra_cfg, rt, pub, step, move)
                 if rt.rank == 0:
@@ -829,7 +881,11 @@ def train(config, stop_after=0):
                     int(want_stop or (stop_after and step >= stop_after)), maximum=True
                 )
             )
-            evaluate = step % cfg["train"]["eval_every"] == 0 or step == total
+            evaluate = (
+                step % cfg["train"]["eval_every"] == 0
+                or step == total
+                or step in at_steps
+            )
             save = step % cfg["train"]["save_every"] == 0 or evaluate or should_stop
             improved, pose_improved = validation() if evaluate else (False, False)
             if save:

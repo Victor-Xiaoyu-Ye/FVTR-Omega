@@ -226,7 +226,7 @@ class ShortSceneSamplingTest(unittest.TestCase):
                 return value
 
             with (
-                patch("fvtr.training.trainer.DL3DVOnline", SceneProbe),
+                patch("fvtr.training.trainer.create_dataset", SceneProbe),
                 patch("fvtr.training.trainer.build_model", lambda _: TinyModel()),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
@@ -242,7 +242,7 @@ class ShortSceneSamplingTest(unittest.TestCase):
                         if self.view_sampling_report:
                             self.view_sampling_report["version"] += 1
 
-                with patch("fvtr.training.trainer.DL3DVOnline", NextVersionProbe):
+                with patch("fvtr.training.trainer.create_dataset", NextVersionProbe):
                     with self.assertRaisesRegex(IOError, "Resume contract differs"):
                         train(resumed)
 

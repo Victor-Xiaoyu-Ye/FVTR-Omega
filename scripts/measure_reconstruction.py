@@ -12,7 +12,7 @@ import torch
 import yaml
 
 from fvtr.benchmark import benchmark_model
-from fvtr.data.dl3dv import DL3DVOnline
+from fvtr.data.factory import create_dataset
 from fvtr.io.artifacts import Publisher, atomic_json, sha256
 from fvtr.io.inference_checkpoint import load_inference_weights
 from fvtr.io.storage import Storage
@@ -241,7 +241,7 @@ def main():
             dataset = collective_call(
                 rt,
                 "Fixed windows",
-                lambda: DL3DVOnline(split="val", **data, window_manifest=windows),
+                lambda: create_dataset(split="val", **data, window_manifest=windows),
             )
             spec = evaluation_specs(cfg, scheduled=False)[protocol_index]
             quality_cfg = config_for_evaluation(cfg, spec, primary=protocol_index == 0)

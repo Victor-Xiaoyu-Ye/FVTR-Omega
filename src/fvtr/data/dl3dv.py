@@ -115,7 +115,7 @@ def resize_frame(frame, resolution):
     return dict(frame, rgb=rgb, depth=depth, valid=valid, intrinsics=k)
 
 
-class DL3DVOnline(Dataset):
+class SceneWindowDataset(Dataset):
     """Stateless sampling keyed by global sample index supports exact resume.
 
     Manifests contain only checked frame intersections. Read failures are fatal;
@@ -144,8 +144,7 @@ class DL3DVOnline(Dataset):
         payload = self.storage.read_bytes(str(manifest), max_bytes=128 * 1024**2)
         self.fingerprint = hashlib.sha256(payload).hexdigest()
         self.manifest = json.loads(payload)
-        if self.manifest.get("schema") != "fvtr-dl3dv-v1":
-            raise ValueError("Unsupported manifest")
+        self._validate_manifest()
         self.roots = self.manifest["roots"]
         self.scenes = [
             s
@@ -198,12 +197,16 @@ class DL3DVOnline(Dataset):
             raw = self.storage.read_bytes(str(window_manifest))
             self.window_fingerprint = hashlib.sha256(raw).hexdigest()
             window_data = json.loads(raw)
+            self._validate_window_manifest(window_data)
             self.window_metadata = {
                 key: window_data[key]
                 for key in (
                     "paired_anchor_sha256",
                     "crop_policy",
                     "crop_aspect_ratio_hw",
+                    "dataset",
+                    "data_transform",
+                    "data_transform_sha256",
                 )
                 if key in window_data
             }
@@ -240,6 +243,15 @@ class DL3DVOnline(Dataset):
                 identities.add(identity)
             if not self.windows:
                 raise ValueError("Empty evaluation window protocol")
+
+    def _validate_manifest(self):
+        raise NotImplementedError
+
+    def _validate_window_manifest(self, window_data):
+        pass
+
+    def _load_frame(self, scene, frame):
+        raise NotImplementedError
 
     def __len__(self):
         return len(self.windows) if self.windows is not None else 2**31 - 1
@@ -316,19 +328,7 @@ class DL3DVOnline(Dataset):
     def _load_window(self, scene, ids, index):
         frames = scene["frames"]
         chosen = [frames[i] for i in ids]
-        loaded = [
-            resize_frame(
-                load_frame(
-                    self.storage,
-                    self.roots,
-                    scene["id"],
-                    f,
-                    self.manifest["depth_filter_quantile"],
-                ),
-                self.resolution,
-            )
-            for f in chosen
-        ]
+        loaded = [self._load_frame(scene, f) for f in chosen]
         if any(f["valid"].mean() < self.min_valid_fraction for f in loaded):
             valid_counts = [int(f["valid"].sum()) for f in loaded]
             raise InsufficientGeometryError(
@@ -361,4 +361,24 @@ class DL3DVOnline(Dataset):
             reference_index=0,
             sample_index=int(index),
             bytes_read=sum(f["bytes_read"] for f in loaded),
+        )
+
+
+class DL3DVOnline(SceneWindowDataset):
+    """Original CUT3R-style DL3DV reader with unchanged sampling and transforms."""
+
+    def _validate_manifest(self):
+        if self.manifest.get("schema") != "fvtr-dl3dv-v1":
+            raise ValueError("Unsupported manifest")
+
+    def _load_frame(self, scene, frame):
+        return resize_frame(
+            load_frame(
+                self.storage,
+                self.roots,
+                scene["id"],
+                frame,
+                self.manifest["depth_filter_quantile"],
+            ),
+            self.resolution,
         )

@@ -115,7 +115,7 @@ class ReferenceProtocolTest(unittest.TestCase):
             config.write_text(yaml.safe_dump(cfg), encoding="utf-8")
             with (
                 patch.object(sys, "argv", ["evaluate.py", "--config", str(config)]),
-                patch.object(module, "DL3DVOnline", ReferenceData),
+                patch.object(module, "create_dataset", ReferenceData),
                 patch.object(module, "build_model", return_value=TinyModel()) as build,
                 contextlib.redirect_stdout(io.StringIO()),
             ):

@@ -268,7 +268,7 @@ class GeometrySamplingTest(unittest.TestCase):
                 )
 
             with (
-                patch("fvtr.training.trainer.DL3DVOnline", ProbeData),
+                patch("fvtr.training.trainer.create_dataset", ProbeData),
                 patch("fvtr.training.trainer.build_model", lambda cfg: TinyModel()),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
