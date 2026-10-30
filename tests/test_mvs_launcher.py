@@ -10,14 +10,15 @@ ROOT = Path(__file__).resolve().parents[1]
 BASH = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else shutil.which("bash")
 
 
-def setup(tmp_path):
+def setup(tmp_path, dataset="mvs_synth"):
+    scannet = dataset == "scannetpp"
+    launcher = "train_scannetpp_v11.sh" if scannet else "train_mvs_synth_v11.sh"
+    prepare_flag = "SCANNET_PREPARE" if scannet else "MVS_PREPARE"
     cluster = tmp_path / "scripts/cluster"
     cluster.mkdir(parents=True)
-    shutil.copyfile(
-        ROOT / "scripts/cluster/train_mvs_synth_v11.sh", cluster / "entry.sh"
-    )
+    shutil.copyfile(ROOT / "scripts/cluster" / launcher, cluster / "entry.sh")
     (cluster / "train_baseline.sh").write_text(
-        'echo "train:$RESUME:$STOP_AFTER:$MVS_PREPARE" >> "$TEST_EVENTS"\n'
+        f'echo "train:$RESUME:$STOP_AFTER:${prepare_flag}" >> "$TEST_EVENTS"\n'
     )
     (tmp_path / "scripts/run_cpu_job.py").write_text("""
 step=""; previous=""; action=""
@@ -27,7 +28,7 @@ for arg in "$@"; do
   */check_longrun_gate.py) action=gate ;;
   */check_longrun_approval.py) action=approval ;;
   */check_run_completion.py) action=complete ;;
-  */build_mvs_report.py) action=report ;;
+  */build_mvs_report.py|*/build_scannet_report.py) action=report ;;
  esac
  previous="$arg"
 done
@@ -36,7 +37,9 @@ echo "$action:$step" >> "$TEST_EVENTS"
 """)
     env = dict(os.environ)
     for key in tuple(env):
-        if key.startswith(("FVTR_", "MVS_", "EXPERIMENT_", "SOURCE_", "FULL_INIT_")):
+        if key.startswith(
+            ("FVTR_", "MVS_", "SCANNET_", "EXPERIMENT_", "SOURCE_", "FULL_INIT_")
+        ):
             env.pop(key)
     env.update(
         PYTHON_BIN="/usr/bin/bash",
@@ -46,7 +49,7 @@ echo "$action:$step" >> "$TEST_EVENTS"
         NNODES="3",
         NPROC_PER_NODE="8",
         NODE_RANK="0",
-        RUN_NAME="mvs_synth_v11_1080p_test",
+        RUN_NAME="scannetpp_v11_native_test" if scannet else "mvs_synth_v11_1080p_test",
         AUTO_CONTINUE="1",
         START_STAGE="pilot",
         TASK_MODE="train",

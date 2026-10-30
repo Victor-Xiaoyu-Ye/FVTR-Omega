@@ -87,7 +87,19 @@ printf 'Dependency source (%s): %s\nDependency cache (%s): %s\n' "${DEPS_URL_ORI
 if [[ -n "${DEPS_MIRROR_URL:-}" ]]; then STAGE_ARGS+=(--root "${DEPS_MIRROR_URL}"); fi
 if [[ "${DEPS_REFRESH}" == 1 ]]; then STAGE_ARGS+=(--refresh); fi
 run_cpu_stage "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --local "${FVTR_DEPS}"
-if [[ "${MVS_PREPARE:-0}" == 1 ]]; then
+if [[ "${SCANNET_PREPARE:-0}" == 1 ]]; then
+  [[ "${MVS_PREPARE:-0}" != 1 ]] || { echo 'Select one dataset preparation mode' >&2; exit 2; }
+  : "${FVTR_EXPERIMENT:?Set the ScanNet++ input cache}"
+  : "${EXPERIMENT_URL:?Set the ScanNet++ primary input destination}"
+  : "${EXPERIMENT_MIRROR_URL:?Set the ScanNet++ second input destination}"
+  : "${SCANNET_SOURCE_ROOT:?Set the ScanNet++ dataset root}"
+  run_cpu_stage "${PROJECT}/scripts/prepare_scannet_inputs.py" \
+    --root "${EXPERIMENT_URL}" --root "${EXPERIMENT_MIRROR_URL}" \
+    --local "${FVTR_EXPERIMENT}" --source-root "${SCANNET_SOURCE_ROOT}" \
+    --nodes "${NNODES}" --node-rank "${NODE_RANK}" \
+    --attempt-id "${INPUT_ATTEMPT_ID:?Set a shared input attempt ID}" \
+    --workers "${INPUT_WORKERS:-4}" --timeout "${INPUT_WAIT_SECONDS:-21600}"
+elif [[ "${MVS_PREPARE:-0}" == 1 ]]; then
   : "${FVTR_EXPERIMENT:?Set the MVS input cache}"
   : "${EXPERIMENT_URL:?Set the MVS primary input destination}"
   : "${EXPERIMENT_MIRROR_URL:?Set the MVS second input destination}"

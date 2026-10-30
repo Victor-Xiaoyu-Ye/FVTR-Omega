@@ -1,0 +1,101 @@
+model:
+  name: fastvithd_omega
+  encoder_checkpoint: ${FVTR_DEPS}/checkpoints/fastvithd_apple.safetensors
+  omega_checkpoint: ${FVTR_DEPS}/checkpoints/vggt_omega_1b_416_reproduce.pt
+  scene_parallel_size: 1
+  high_res_memory: false
+  activation_checkpointing: true
+  depth_upsampler: {type: pixelshuffle, scale: 4}
+  freeze_encoder: false
+  freeze_backend: false
+  joint_finetune:
+    encoder_norm: frozen_stats
+initialization:
+  full_model_receipt: ${FVTR_FULL_MODEL_RECEIPT}
+  expected_source_sha256: b441de5c52b064d613d567e2985019dfbf883d6ceb7918a76a9c5e366ba811e6
+  expected_source_step: 6000
+  expected_source_contract_sha256: 577e1e4283e154d0249a1fe33c7f62f4fd5de8686967318713263101579a7731
+data:
+  dataset: scannetpp
+  content_resolution: [1168, 1752]
+  manifest: ${FVTR_EXPERIMENT}/manifests/scannetpp.json
+  views: 2
+  resolution: [1216, 1792]
+  seed: 3407
+  max_stride: 8
+  backend: auto
+  io_retries: 6
+  min_valid_fraction: 0.1
+  invalid_geometry:
+    policy: error
+evaluation:
+  protocol_version: 2
+  synchronized_errors: true
+  windows: ${FVTR_EXPERIMENT}/manifests/scannetpp_eval_2v.json
+  at_start: true
+  at_steps: [64]
+  scene_preview: true
+  preview_sample_indices: [0, 8, 16, 24, 32, 40]
+  detail_metrics: {log_edge_threshold: 0.05}
+  additional:
+  - name: 1v
+    views: 1
+    windows: ${FVTR_EXPERIMENT}/manifests/scannetpp_eval_1v.json
+    every: 250
+train:
+  seed: 3407
+  steps: 1000
+  warmup_steps: 50
+  learning_rate: 1.0e-05
+  weight_decay: 0.01
+  accumulation_steps: 1
+  scenes_per_rank: 1
+  workers: 2
+  loader_context: spawn
+  loader_timeout_seconds: 300
+  prefetch_factor: 1
+  bf16: true
+  gradient_clip: 1.0
+  save_every: 250
+  eval_every: 250
+  loss_weights: {depth: 1.0, camera: 1.0, gradient: 0.1, point: 0.5}
+  sample_offset: 0
+  pose_metrics: true
+  parameter_groups:
+  - name: adapter
+    prefixes: [adapter.]
+    learning_rate: 1.0e-05
+    expected_parameters: 1579008
+  - name: encoder
+    prefixes: [encoder.]
+    learning_rate: 1.0e-06
+    expected_parameters: 121500576
+  - name: aggregator
+    prefixes: [backend.aggregator.]
+    learning_rate: 2.0e-06
+    expected_parameters: 604764160
+  - name: camera
+    prefixes: [backend.camera_head.]
+    learning_rate: 5.0e-06
+    expected_parameters: 203565065
+  - name: depth
+    prefixes: [backend.dense_head.]
+    learning_rate: 5.0e-06
+    expected_parameters: 32326672
+  - name: upsampler
+    prefixes: [backend.depth_upsampler.]
+    learning_rate: 1.0e-05
+    expected_parameters: 1123584
+longrun:
+  version: 1
+  local_keep_last: 3
+  minimum_free_gib: 60
+  publication_timeout_seconds: 1800
+  max_device_memory_fraction: 0.85
+runtime:
+  device: npu
+  output_dir: ${FVTR_RUN_DIR}
+  destinations: ["${FVTR_CURRENT_OUTPUT}", "${FVTR_MIRROR_OUTPUT}"]
+  require_dual_write: true
+  sync_seconds: 60
+  resume: false

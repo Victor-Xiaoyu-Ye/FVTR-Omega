@@ -1,5 +1,14 @@
 # Working agreement
 
+2026-10-30: the user switched this experiment to ScanNet++ v2. Read
+doc/EXPERIMENT_SCANNETPP_V11.md. Implement on main, independent input/run identities,
+native 1752x1168 RGB/rendered GT padded to 1792x1216, two views, same complete HR2
+initialization/model, 64-step gate then exact resume to 1000. Keep SP=1. Exclude
+anonymized pixels and explicitly audited bad/low-coverage frames; preserve original
+frame ordinals and covisible pairs. Minimum native valid area remains 10%; IO,
+decode and camera errors are fatal. Only the pinned 956-scene index is eligible.
+MVS is paused; the older MVS/no-new-dataset scope below is historical.
+
 2026-10-29: the user authorized the first MVS-Synth experiment and visualization.
 Read doc/EXPERIMENT_MVS_V11.md. Add this dataset on main with a separate pinned
 contract; native 1920x1080, symmetric vertical padding to 1920x1088, two views,

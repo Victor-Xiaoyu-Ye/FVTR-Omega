@@ -221,8 +221,11 @@ def dashboard(output):
     run_path = output / "run.json"
     if run_path.is_file():
         run = json.loads(run_path.read_text(encoding="utf-8"))
-        if run.get("config", {}).get("data", {}).get("dataset") == "mvs_synth":
-            supervision = "MVS-Synth synthetic GT; scene-normalized evaluation"
+        dataset = run.get("config", {}).get("data", {}).get("dataset")
+        supervision = {
+            "mvs_synth": "MVS-Synth synthetic GT; scene-normalized evaluation",
+            "scannetpp": "ScanNet++ v2 rendered mesh GT; anonymization-valid mask; scene-normalized evaluation",
+        }.get(dataset, supervision)
     path = output / "metrics.jsonl"
     rows = (
         [

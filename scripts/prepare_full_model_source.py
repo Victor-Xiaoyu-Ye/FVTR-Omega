@@ -46,7 +46,7 @@ def prepare(
             validate_checkpoint_pointer(pointer, pointer["contract_sha256"])
             if pointer["sha256"] != expected_sha256:
                 raise ValueError("Resume initialization differs from configured source")
-            # Exact training restoration uses the MVS checkpoint. The original
+            # Exact training restoration uses this run's checkpoint. The original
             # source payload is deliberately not needed or downloaded here.
             return dict(
                 schema="fvtr-inference-source-v1",

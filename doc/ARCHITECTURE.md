@@ -1,5 +1,21 @@
 # 架构与修改规范
 
+## ScanNet++ v2 原生高分辨率，2026-10-30
+
+用户将本轮MVS实验换为ScanNet++，见[实验协议](EXPERIMENT_SCANNETPP_V11.md)。
+显式data.dataset=scannetpp，经factory创建独立reader；模型/完整HR2初始化、优化器和门槛保持。
+监督只使用rendered_depth EXR与anon_mask，不混用completed_depth或teacher depth。
+source相机已是OpenCV c2w，不重复应用元数据中的历史转换；共享K展开至每帧。
+原生1168×1752内容不裁剪、不放大，四边padding上/下24、左/右20，K主点同步平移。
+匿名mask的0为无效，255为有效；JPEG以>=128解释，和finite-positive深度共同组成GT有效区。
+padding不参与监督，10%覆盖阈值按原生内容分母判断。上述规则写入data_transform及恢复指纹。
+
+准备显式记录坏帧/插值帧/低覆盖帧及不满足配对条件的场景排除，IO/解码/相机错误不作质量排除。
+原始frame ID、source ordinal保持不变，双帧按审计通过的原ID对采样；不把过滤后邻项当作时间邻帧。
+小全局manifest与按场景加载的SHA固定记录分离，避免所有rank复制全库相机与载荷元数据。
+训练、1v/2v固定验证和报告使用同一输入快照；双读双写、全卡CPU保活及64/1000检查沿用。
+这轮内部场景划分和渲染mesh监督不能宣称官方测试、绝对米制预测或上游未见域泛化。
+
 ## MVS-Synth 原生1080P，2026-10-29
 
 用户授权独立MVS效果实验，见[实验协议](EXPERIMENT_MVS_V11.md)。data.factory显式选择

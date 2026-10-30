@@ -12,11 +12,11 @@ def dataset_contract(dataset, config):
         return {}
     name = config["data"]["dataset"]
     result = dict(dataset=name)
-    if name == "mvs_synth":
+    if name in ("mvs_synth", "scannetpp"):
         transform = getattr(dataset, "data_transform", None)
         digest = getattr(dataset, "data_transform_fingerprint", None)
         if not transform or not digest:
-            raise ValueError("MVS-Synth requires an audited data transform identity")
+            raise ValueError(f"{name} requires an audited data transform identity")
         result.update(data_transform=transform, data_transform_sha256=digest)
     return result
 

@@ -10,4 +10,8 @@ def create_dataset(*, split, dataset="dl3dv", **kwargs):
         from .mvs_synth import MVSSynthOnline
 
         return MVSSynthOnline(split=split, **kwargs)
+    if dataset == "scannetpp":
+        from .scannetpp import ScanNetPPOnline
+
+        return ScanNetPPOnline(split=split, **kwargs)
     raise ValueError(f"Unsupported dataset: {dataset!r}")

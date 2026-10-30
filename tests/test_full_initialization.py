@@ -204,12 +204,14 @@ class FullInitializationTest(unittest.TestCase):
         )
         self.assertEqual(dataset_contract(ds, {}), {})
         self.assertEqual(dataset_contract(ds, dict(data={})), {})
-        actual = dataset_contract(ds, dict(data=dict(dataset="mvs_synth")))
-        self.assertEqual(actual["dataset"], "mvs_synth")
-        self.assertEqual(actual["data_transform"], ds.data_transform)
-        self.assertEqual(actual["data_transform_sha256"], "d" * 64)
-        with self.assertRaises(ValueError):
-            dataset_contract(SimpleNamespace(), dict(data=dict(dataset="mvs_synth")))
+        for name in ("mvs_synth", "scannetpp"):
+            with self.subTest(dataset=name):
+                actual = dataset_contract(ds, dict(data=dict(dataset=name)))
+                self.assertEqual(actual["dataset"], name)
+                self.assertEqual(actual["data_transform"], ds.data_transform)
+                self.assertEqual(actual["data_transform_sha256"], "d" * 64)
+                with self.assertRaises(ValueError):
+                    dataset_contract(SimpleNamespace(), dict(data=dict(dataset=name)))
         cfg = dict(
             schema="fvtr-training-v9",
             views=2,

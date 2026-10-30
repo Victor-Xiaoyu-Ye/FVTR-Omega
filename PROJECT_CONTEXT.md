@@ -1,5 +1,16 @@
 # Project context
 
+## ScanNet++ v2替代本轮MVS，2026-10-30
+
+- 用户后续日志确认MVS新代码也失败：0012/0097–0099的有效比例约8.973%/6.833%/6.398%，0030/0059–0060约9.640%/9.185%，并非仅旧代码或局部NaN问题。用户不接受这些低覆盖数据，明确换成ScanNet++。不降低MVS/新数据的10%原生覆盖阈值，不继续启动MVS。
+- ScanNet++源为个人OBS的dataset/wai_dataset/scannetppv2，固定956索引场景；额外50目录缺rendered GT，不纳入。当前已有3场景12帧抽样证据，不能称完整全库验收。新实验在集群逐场景分片读取候选RGB/匿名mask/rendered_depth和相机，质量排除有记录，IO/解码/坐标错误阻断。
+- main新增独立reader/输入协议/启动入口，原生1752×1168补边至1792×1216、双帧、SP1，保持HR2同模型和完整final6000初始化，重置优化器；64步检查后自动精确续至1000。默认CAMPAIGN_ID=scannetpp_20261030_01，入口scripts/cluster/train_scannetpp_v11.sh；详见doc/EXPERIMENT_SCANNETPP_V11.md。
+- 共享intrinsics展开，OpenCV c2w不重复翻轴；GT只用mesh渲染深度及匿名有效区，不用completed/teacher depth。原ID与source ordinal保留，原间隔1–8且双向归一化共视>=.25的审计对用于训练，不在失败时换样本。内部固定860/96场景划分，最少保留80%场景；从合格验证中固定12场景×4对，嵌套1v/2v评估。不是官方测试集或上游未见域结论。
+- 较大场景记录按需加载并SHA固定，小全局manifest用于采样，避免每个rank复制全库相机/载荷记录。输入快照/失败广播共用dataset_preparation，MVS公开入口保持兼容。准备与等待仍全节点全卡计算保活，正式模型启动前释放。
+- 保存step0/64/250/500/750/1000固定GT/预测/误差、NPZ和共同参考点云；ScanNet报告正确标注rendered mesh GT，记录原生/网络尺寸和双帧/单帧指标。完整checkpoint和结果继续双写。本轮尚未提交集群训练，真实可用规模、OBS和910B容量待该作业验收。
+- 放弃的MVS临时诊断草稿已移至D:/workspace/FVTR-Omega-assets/validation/paused-mvs-diagnostic-20261030，未放入本次代码。历史MVS协议与日志保留。
+- 本地全仓回归441 tests、311 subtests通过（430秒）；新增准备/reader及MVS准备联合43 tests、8 subtests通过，含动态bundle缺项拒绝。18个Python文件编译、基础lint/格式和shell语法、diff检查通过；报告内嵌PNG/JS静态检查通过。以上不替代真实OBS/NPU或浏览器交互验收。
+
 ## MVS审计有效性修复，2026-10-30
 
 - 用户集群node0完成38/40场景，0012/0097和0030/0059触发旧`not finite.all() or valid_fraction<0.1`，准备失败、尚未训练，保活正常释放。旧错误缺少像素统计，不能断言两帧的具体失败分支。本机两帧OBS GET返回502，没有真实像素核验结果。

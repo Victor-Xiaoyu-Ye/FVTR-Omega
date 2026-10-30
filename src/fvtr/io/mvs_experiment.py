@@ -8,18 +8,18 @@ The scene split is an internal experiment split, never an official benchmark.
 import hashlib
 import io
 import json
-import re
-import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image
 
 from .artifacts import atomic_json, sha256
-from .dependencies import prepare_dependencies, read_bundle, verify_local
-from .experiment import fingerprint, read_optional_json, resolve_ready, validate_ready
-from .storage import Storage, join
+from . import dataset_preparation as shared
+from .dataset_preparation import _checked, _read_mirrors, _seal, _write_dual
+from .experiment import fingerprint
+from .storage import join
 from .wai_repair import DataOnlyUnpickler
 
 SOURCE_ROOT = (
@@ -104,69 +104,6 @@ def read_source_index(storage, recipe):
         source_pickle_sha256=hashlib.sha256(raw).hexdigest(),
         source=join(recipe["source_root"], "sequence_list.pkl"),
     )
-
-
-def _seal(row):
-    value = {key: item for key, item in row.items() if key != "content_sha256"}
-    return dict(value, content_sha256=fingerprint(value))
-
-
-def _checked(row, identity):
-    if row.get("identity") != identity or row != _seal(row):
-        raise ValueError("MVS preparation receipt identity/checksum differs")
-    return row
-
-
-def _write_dual(storage, roots, local, relative, row):
-    """Attempt both destinations even after the first fails; verify fresh reads."""
-    local = Path(local)
-    atomic_json(local, row)
-    errors = []
-    for root in roots:
-        uri = join(root, relative)
-        try:
-            storage.copy(str(local), uri)
-            if json.loads(storage.read_control(uri)) != row:
-                raise ValueError("Published preparation receipt readback differs")
-        except Exception as exc:
-            errors.append(dict(root=root, error=str(exc)))
-    if errors:
-        raise IOError(f"MVS preparation dual publication failed: {errors}")
-
-
-def _read_mirrors(
-    storage, roots, relative, identity, local=None, repair=False, require_dual=False
-):
-    found, errors, remote_found = [], [], 0
-    if local is not None and Path(local).exists():
-        try:
-            found.append(
-                _checked(json.loads(Path(local).read_text(encoding="utf-8")), identity)
-            )
-        except (ValueError, OSError) as exc:
-            errors.append(str(exc))
-    for root in roots:
-        folder, name = relative.rsplit("/", 1)
-        try:
-            row = read_optional_json(storage, join(root, folder), name)
-            if row is not None:
-                found.append(_checked(row, identity))
-                remote_found += 1
-        except Exception as exc:
-            errors.append(str(exc))
-    if found:
-        if any(row != found[0] for row in found[1:]):
-            raise ValueError("Valid MVS preparation mirrors disagree")
-        if repair:
-            _write_dual(storage, roots, local, relative, found[0])
-        if require_dual and remote_found != len(roots):
-            if errors:
-                raise IOError(f"MVS exchange mirror is invalid: {errors}")
-            return None
-        return found[0]
-    if errors:
-        raise IOError(f"No intact MVS preparation receipt: {errors}")
-    return None
 
 
 def paired_anchors(entries, recipe):
@@ -833,79 +770,15 @@ def validate_payload(local, recipe):
 
 
 def publish_snapshot(storage, roots, local, recipe):
-    local = Path(local)
-    bundle = read_bundle(local / "bundle.json", FILES, "fvtr-experiment-v1")
-    verify_local(local, bundle)
-    validate_payload(local, recipe)
-    digest = sha256(local / "bundle.json")
-    ready = dict(
-        schema="fvtr-input-ready-v1",
-        recipe_sha256=fingerprint(recipe),
-        bundle_sha256=digest,
-        snapshot="snapshots/" + digest,
+    return shared.publish_snapshot(
+        storage, roots, local, recipe, FILES, validate_payload
     )
-    errors = []
-    for root in roots:
-        try:
-            previous = read_optional_json(storage, root, "ready.json")
-            if previous is not None and previous != ready:
-                raise ValueError("Published MVS inputs differ; use a new prefix")
-            for item in bundle["files"] + [dict(path="bundle.json", sha256=digest)]:
-                uri = join(root, ready["snapshot"], item["path"])
-                storage.copy(str(local / item["path"]), uri)
-                if storage.checksum(uri)["sha256"] != item["sha256"]:
-                    raise ValueError(
-                        f"MVS immutable snapshot checksum differs: {item['path']}"
-                    )
-            marker = local / "input_ready.json"
-            atomic_json(marker, ready)
-            current = read_optional_json(storage, root, "ready.json")
-            if current is not None and current != ready:
-                raise ValueError("Another preparation published different MVS inputs")
-            storage.copy(str(marker), join(root, "ready.json"))
-            if json.loads(storage.read_control(join(root, "ready.json"))) != ready:
-                raise ValueError("MVS ready readback differs")
-        except Exception as exc:
-            errors.append(dict(root=root, error=str(exc)))
-    atomic_json(
-        local / "input_publication.json",
-        dict(status="failed" if errors else "verified", ready=ready, errors=errors),
-    )
-    if errors:
-        raise IOError(f"MVS input publication failed: {errors}")
-    return ready
 
 
 def stage_snapshot(storage, roots, local, recipe, ready, backend="auto"):
-    validate_ready(ready, fingerprint(recipe))
-    prepare_dependencies(
-        local,
-        [join(root, ready["snapshot"]) for root in roots],
-        backend=backend,
-        required=FILES,
-        schema="fvtr-experiment-v1",
-        bundle_sha256=ready["bundle_sha256"],
+    return shared.stage_snapshot(
+        storage, roots, local, recipe, ready, backend, FILES, validate_payload
     )
-    bundle = read_bundle(Path(local) / "bundle.json", FILES, "fvtr-experiment-v1")
-    # Both destinations are mandatory; every node verifies both complete copies.
-    for root in roots:
-        marker = read_optional_json(storage, root, "ready.json")
-        if marker != ready:
-            raise IOError("MVS ready is not present and identical at both destinations")
-        remote_bundle = storage.read_control(
-            join(root, ready["snapshot"], "bundle.json")
-        )
-        if hashlib.sha256(remote_bundle).hexdigest() != ready["bundle_sha256"]:
-            raise ValueError("MVS remote bundle checksum differs")
-        for item in bundle["files"]:
-            if (
-                storage.checksum(join(root, ready["snapshot"], item["path"]))["sha256"]
-                != item["sha256"]
-            ):
-                raise ValueError("MVS remote snapshot payload checksum differs")
-    validate_payload(local, recipe)
-    atomic_json(Path(local) / "input_ready.json", ready)
-    return ready
 
 
 def prepare_inputs(
@@ -922,132 +795,27 @@ def prepare_inputs(
     recipe=None,
     storage=None,
 ):
-    """Every node audits modulo scenes, dual-publishes, then verifies ready."""
-    import torch
-
-    torch.set_num_threads(1)
-    if (
-        len(roots) != 2
-        or len(set(str(root).rstrip("/") for root in roots)) != 2
-        or not 0 <= node_rank < nodes
-        or not 1 <= workers <= 32
-        or not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", attempt_id)
-        or timeout <= 0
-    ):
-        raise ValueError(
-            "Require two distinct roots, valid topology/attempt-id/workers/timeout"
-        )
-    recipe = recipe or make_recipe(source_root)
-    storage = storage or Storage(backend, serialize_mox=True)
-    local = Path(local)
-    identity = dict(
-        recipe_sha256=fingerprint(recipe), nodes=nodes, attempt_id=attempt_id
+    operations = SimpleNamespace(
+        files=FILES,
+        validate_payload=validate_payload,
+        publish_snapshot=publish_snapshot,
+        stage_snapshot=stage_snapshot,
+        read_source_index=read_source_index,
+        audit_shard=audit_shard,
+        merge_shards=merge_shards,
+        write_payload=write_payload,
     )
-    exchange = f"preparation/{fingerprint(recipe)}/{attempt_id}"
-    status_name = f"{exchange}/node{node_rank}.json"
-    status_file = local / "preparation_status.json"
-
-    def write_status(status, **extra):
-        _write_dual(
-            storage,
-            roots,
-            status_file,
-            status_name,
-            _seal(dict(identity=identity, status=status, node_rank=node_rank, **extra)),
-        )
-
-    def poll(name):
-        deadline = time.monotonic() + timeout
-        while True:
-            for rank in range(nodes):
-                # Status is mutable: mirrors can legitimately be one transition
-                # apart. A failed state from either destination always wins.
-                for root in roots:
-                    status = read_optional_json(
-                        storage, join(root, exchange), f"node{rank}.json"
-                    )
-                    if status is not None:
-                        _checked(status, identity)
-                        if status.get("status") == "failed":
-                            raise RuntimeError(
-                                f"MVS preparation node {rank} failed: {status.get('error')}"
-                            )
-            result = _read_mirrors(storage, roots, name, identity, require_dual=True)
-            if result is not None:
-                return result
-            if time.monotonic() >= deadline:
-                raise TimeoutError(f"Timed out waiting for MVS preparation {name}")
-            time.sleep(min(interval, max(0, deadline - time.monotonic())))
-
-    try:
-        ready = resolve_ready(storage, roots, fingerprint(recipe))
-        if ready is not None:
-            # A prior attempt may have published only one mirror. Stage from a
-            # valid copy and let the sole leader repair both immutable copies.
-            prepare_dependencies(
-                local,
-                [join(root, ready["snapshot"]) for root in roots],
-                backend=backend,
-                required=FILES,
-                schema="fvtr-experiment-v1",
-                bundle_sha256=ready["bundle_sha256"],
-            )
-            validate_payload(local, recipe)
-            if node_rank == 0:
-                ready = publish_snapshot(storage, roots, local, recipe)
-                _write_dual(
-                    storage,
-                    roots,
-                    local / "published.json",
-                    f"{exchange}/published.json",
-                    _seal(dict(identity=identity, ready=ready)),
-                )
-            else:
-                ready = poll(f"{exchange}/published.json")["ready"]
-            return stage_snapshot(storage, roots, local, recipe, ready, backend)
-        write_status("auditing")
-        index = read_source_index(storage, recipe)
-        report = audit_shard(storage, roots, local, recipe, node_rank, nodes, workers)
-        relative = f"{exchange}/report{node_rank}.json"
-        _write_dual(
-            storage,
-            roots,
-            local / "report.json",
-            relative,
-            _seal(dict(identity=identity, report=report, source_index=index)),
-        )
-        if report["failures"]:
-            # Full pixel diagnostics remain in the dual-published node report.
-            summaries = [
-                {key: row[key] for key in ("scene_id", "error", "kind")}
-                for row in report["failures"]
-            ]
-            raise ValueError(f"MVS source audit failed without exclusions: {summaries}")
-        write_status("audited")
-        if node_rank == 0:
-            reports = [poll(f"{exchange}/report{rank}.json") for rank in range(nodes)]
-            if any(item["source_index"] != index for item in reports):
-                raise ValueError("MVS nodes read different source indexes")
-            scenes = merge_shards(recipe, [item["report"] for item in reports])
-            write_payload(local, recipe, index, scenes)
-            ready = publish_snapshot(storage, roots, local, recipe)
-            _write_dual(
-                storage,
-                roots,
-                local / "published.json",
-                f"{exchange}/published.json",
-                _seal(dict(identity=identity, ready=ready)),
-            )
-        else:
-            ready = poll(f"{exchange}/published.json")["ready"]
-        result = stage_snapshot(storage, roots, local, recipe, ready, backend)
-        write_status("verified", ready=ready)
-        return result
-    except Exception as exc:
-        try:
-            write_status("failed", error=str(exc))
-        except Exception as publication_error:
-            raise RuntimeError(
-                f"{exc}; failure broadcast also failed: {publication_error}"
-            ) from exc
-        raise
+    return shared.prepare_inputs(
+        roots,
+        local,
+        operations,
+        nodes=nodes,
+        node_rank=node_rank,
+        attempt_id=attempt_id,
+        workers=workers,
+        timeout=timeout,
+        backend=backend,
+        interval=interval,
+        recipe=recipe or make_recipe(source_root),
+        storage=storage,
+    )

@@ -1,4 +1,7 @@
 import json
+from pathlib import Path
+import subprocess
+import sys
 import threading
 from types import SimpleNamespace
 
@@ -8,10 +11,10 @@ import torch
 from fvtr.io.artifacts import atomic_json
 from fvtr.io.storage import Storage
 from fvtr.training.mvs_report import build_report, cloud_vertices
-from fvtr.training.observability import preview
+from fvtr.training.observability import dashboard, preview
 
 
-def make_run(path):
+def make_run(path, dataset="mvs_synth"):
     path.mkdir(parents=True)
     intrinsics = torch.tensor([[8.0, 0.0, 8.0], [0.0, 8.0, 8.0], [0.0, 0.0, 1.0]])[
         None, None
@@ -34,7 +37,11 @@ def make_run(path):
         images=torch.rand(1, 2, 3, 16, 16),
         scene_id=["0001"],
         frame_ids=[("0002",), ("0004",)],
-        supervision=["MVS-Synth synthetic GT"],
+        supervision=[
+            "ScanNet++ v2 rendered mesh GT"
+            if dataset == "scannetpp"
+            else "MVS-Synth synthetic GT"
+        ],
     )
     publisher = SimpleNamespace(source=path, lock=threading.RLock())
     # Include index0 and index2: both belong to rank0 at world1, and must not
@@ -56,7 +63,7 @@ def make_run(path):
                 sample_index=index,
             )
     config = dict(
-        data=dict(dataset="mvs_synth", views=2, resolution=[16, 16]),
+        data=dict(dataset=dataset, views=2, resolution=[16, 16]),
         train=dict(steps=1000),
         evaluation=dict(preview_sample_indices=[0, 2]),
     )
@@ -114,3 +121,64 @@ def test_report_read_falls_back_to_second_complete_copy(tmp_path):
         tmp_path / "review",
     )
     assert result["final_step"] == 1000
+
+
+def test_scannet_report_and_dashboard_keep_gt_provenance(tmp_path):
+    run = make_run(tmp_path / "run", "scannetpp")
+    run_file = run / "run.json"
+    metadata = json.loads(run_file.read_text())
+    # Real configured sizes are tested here without manufacturing high-res
+    # predictions; small fixture arrays exercise the same report assembly.
+    metadata["config"]["data"].update(
+        content_resolution=[1168, 1752], resolution=[1216, 1792]
+    )
+    atomic_json(run_file, metadata)
+    result = build_report(
+        Storage("local"), [str(run)], tmp_path / "review", expected_dataset="scannetpp"
+    )
+    assert result["schema"] == "fvtr-scannetpp-review-v1"
+    assert result["dataset"] == "scannetpp"
+    assert "rendered mesh GT" in result["interpretation"]
+    page = (tmp_path / "review/report.html").read_text(encoding="utf-8")
+    assert "ScanNet++ v2" in page and "1752×1168" in page and "1792×1216" in page
+    assert "匿名掩码允许区域" in page and "扫描网格渲染 GT" in page
+    assert "内部适应划分" in page and "无 ICP" in page
+    assert "MVS-Synth" not in page and "合成场景 GT" not in page
+    dashboard(run)
+    page = (run / "dashboard.html").read_text(encoding="utf-8")
+    assert "ScanNet++ v2 rendered mesh GT" in page
+    assert "anonymization-valid mask" in page and "DL3DV" not in page
+    with pytest.raises(ValueError, match="Review dataset differs"):
+        build_report(
+            Storage("local"),
+            [str(run)],
+            tmp_path / "wrong",
+            expected_dataset="mvs_synth",
+        )
+
+
+def test_scannet_report_cli_from_another_working_directory(tmp_path):
+    run = make_run(tmp_path / "run", "scannetpp")
+    script = Path(__file__).resolve().parents[1] / "scripts/build_scannet_report.py"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-X",
+            "utf8",
+            str(script),
+            "--run-root",
+            str(run),
+            "--output",
+            str(tmp_path / "review"),
+            "--backend",
+            "local",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "ScanNet++ v2 report:" in result.stdout
+    assert (tmp_path / "review/report.html").is_file()

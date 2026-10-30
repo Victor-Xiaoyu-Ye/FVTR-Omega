@@ -1,4 +1,4 @@
-"""Self-contained fixed-window MVS review from published, numeric run artifacts."""
+"""Self-contained fixed-window GT review from published, numeric run artifacts."""
 
 import base64
 import html
@@ -9,6 +9,22 @@ import numpy as np
 
 from fvtr.io.artifacts import atomic_json
 from fvtr.io.storage import join
+
+
+DATASET_LABELS = {
+    "mvs_synth": {
+        "name": "MVS-Synth",
+        "schema": "fvtr-mvs-review-v1",
+        "supervision": "合成场景 GT；仅有限正深度和非 padding 区域有效",
+        "interpretation": "Synthetic GT, same fixed windows; normalized scene coordinates, no ICP or per-output scale fit. Not an unseen-data or SOTA claim.",
+    },
+    "scannetpp": {
+        "name": "ScanNet++ v2",
+        "schema": "fvtr-scannetpp-review-v1",
+        "supervision": "扫描网格渲染 GT；仅有限正深度、匿名掩码允许区域和非 padding 区域有效",
+        "interpretation": "ScanNet++ v2 rendered mesh GT with anonymization-valid masks, same fixed windows; metric source depth but scene-normalized evaluation, no ICP or per-output scale fit. Internal adaptation split, not an unseen-data or SOTA claim.",
+    },
+}
 
 
 def _read(storage, roots, relative, *, control=False):
@@ -67,14 +83,18 @@ def cloud_vertices(payload, limit=3000):
     return np.column_stack([np.round(xyz, 5), rgb]).tolist()
 
 
-def build_report(storage, roots, output):
+def build_report(storage, roots, output, *, expected_dataset=None):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     run = json.loads(_read(storage, roots, "run.json", control=True))
     contract = run["contract"]
     config = run["config"]
-    if config["data"].get("dataset") != "mvs_synth":
-        raise ValueError("This review requires the MVS-Synth data contract")
+    dataset = config["data"].get("dataset")
+    if dataset not in DATASET_LABELS:
+        raise ValueError("This review requires an MVS-Synth or ScanNet++ data contract")
+    if expected_dataset is not None and dataset != expected_dataset:
+        raise ValueError(f"Review dataset differs: {dataset} != {expected_dataset}")
+    description = DATASET_LABELS[dataset]
     if config["data"].get("views") != 2:
         raise ValueError(
             "This before/after report requires a two-view primary protocol"
@@ -147,7 +167,8 @@ def build_report(storage, roots, output):
             raise ValueError("Before/after normalized GT clouds differ")
         cases.append(dict(index=index, before=before, after=after))
     summary = dict(
-        schema="fvtr-mvs-review-v1",
+        schema=description["schema"],
+        dataset=dataset,
         initial_step=0,
         final_step=final,
         contract_sha256=run["contract_sha256"],
@@ -159,7 +180,7 @@ def build_report(storage, roots, output):
         extra_evaluations=[r for r in metrics if r.get("phase") == "val_1v"],
         preview_indices=indices,
         source_roots=roots,
-        interpretation="Synthetic GT, same fixed windows; normalized scene coordinates, no ICP or per-output scale fit. Not an unseen-data or SOTA claim.",
+        interpretation=description["interpretation"],
     )
     atomic_json(output / "summary.json", summary)
     (output / "report.html").write_text(_render(summary, cases), encoding="utf-8")
@@ -167,6 +188,9 @@ def build_report(storage, roots, output):
 
 
 def _render(summary, cases):
+    description = DATASET_LABELS[summary["data"]["dataset"]]
+    dataset_name = html.escape(description["name"])
+    supervision = html.escape(description["supervision"])
     height, width = summary["data"].get(
         "content_resolution", summary["data"]["resolution"]
     )
@@ -176,8 +200,11 @@ def _render(summary, cases):
         "depth_absrel": "AbsRel ↓",
         "depth_delta1": "δ1 ↑",
         "camera_relative_rotation_deg": "相对旋转误差 ° ↓",
+        "camera_translation_l1": "归一化相机平移 L1 ↓",
         "scene_point_l1": "归一化点 L1 ↓",
+        "scene_point_l2": "归一化点 L2 ↓",
         "depth_edge_absrel": "边缘 AbsRel ↓",
+        "valid_fraction": "监督有效比例",
     }
     rows = []
     for key, label in labels.items():
@@ -191,7 +218,7 @@ def _render(summary, cases):
         <small>固定窗口 {case["index"]} · {html.escape(" / ".join(info["frame_ids"]))}</small></h2>
         <p class="columns">每行依次：RGB　｜　GT 深度　｜　预测深度（全图）　｜　AbsRel 误差（蓝 0 → 红 ≥1）</p>
         <h3>HR2 初始化 · step 0</h3><img src="{case["before"]["image"]}" alt="初始化预测与GT">
-        <h3>MVS 微调 · step {summary["final_step"]}</h3><img src="{case["after"]["image"]}" alt="微调预测与GT">
+        <h3>{dataset_name} 微调 · step {summary["final_step"]}</h3><img src="{case["after"]["image"]}" alt="微调预测与GT">
         <div class="clouds"><div>GT<canvas data-case="{n}" data-kind="target"></canvas></div>
         <div>初始化预测<canvas data-case="{n}" data-kind="before"></canvas></div>
         <div>微调预测<canvas data-case="{n}" data-kind="after"></canvas></div></div>
@@ -216,7 +243,7 @@ def _render(summary, cases):
     }
     page = (
         """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>MVS-Synth · FVTR-Ω</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>__DATASET__ · FVTR-Ω</title>
 <style>body{margin:0;background:#f3f5f7;color:#183045;font:16px/1.6 system-ui,"Microsoft YaHei",sans-serif}
 main{max-width:1320px;margin:auto;padding:36px 24px}h1{font-size:36px;margin-bottom:6px}h2{font-size:24px}
 .lead{color:#566e7b}section,header{background:white;padding:28px;margin-bottom:24px;border-radius:14px}
@@ -226,10 +253,10 @@ th{background:#eef4f5}.clouds{display:grid;grid-template-columns:repeat(3,1fr);g
 canvas{display:block;width:100%;height:300px;background:#0d1726;touch-action:none;border-radius:8px;cursor:grab}
 .note,.columns{color:#58717d;font-size:14px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 @media(max-width:760px){main{padding:12px}.clouds{grid-template-columns:1fr}h1{font-size:27px}section,header{padding:16px}}
-</style><main><header><small>FVTR-Ω / MVS-SYNTH / 固定窗口对比</small><h1>原生 1080P · 双帧重建微调</h1>
+</style><main><header><small>FVTR-Ω / __DATASET__ / 固定窗口对比</small><h1>原生分辨率 · 双帧重建微调</h1>
 <p class="lead">1920×1080 内容，上下各补 4 像素至 1920×1088；FastViT → 可学习恢复 → Ω / DPT；SP=1。</p>
-<p>比较同一模型微调前后的表现。监督来自合成场景 GT；深度与点坐标按场景尺度归一化。
-本页不代表真实场景泛化、Ω/DA3 对比或推理加速结论。</p></header>
+<p>比较同一模型微调前后的表现。监督来自__SUPERVISION__。源深度为米制，评价深度与点坐标按场景尺度归一化。
+当前使用内部适应划分，本页不代表未见场景泛化、Ω/DA3 对比或推理加速结论。</p></header>
 <section><h2>固定验证集</h2><table><thead><tr><th>指标</th><th>初始化 step 0</th><th>微调 step """
         + str(summary["final_step"])
         + """</th></tr></thead><tbody>"""
@@ -261,9 +288,12 @@ c.addEventListener('wheel',e=>{e.preventDefault();states[i].zoom=Math.max(.1,Mat
 window.addEventListener('resize',()=>clouds.forEach((_,i)=>drawGroup(i)));
 </script></html>"""
     )
-    return page.replace(
-        "原生 1080P · 双帧重建微调", f"{width}×{height} · 双帧重建微调"
-    ).replace(
-        "1920×1080 内容，上下各补 4 像素至 1920×1088；",
-        f"{width}×{height} 内容，网络输入 {net_w}×{net_h}；",
+    return (
+        page.replace("__DATASET__", dataset_name)
+        .replace("__SUPERVISION__", supervision)
+        .replace("原生分辨率 · 双帧重建微调", f"{width}×{height} · 双帧重建微调")
+        .replace(
+            "1920×1080 内容，上下各补 4 像素至 1920×1088；",
+            f"{width}×{height} 内容，网络输入 {net_w}×{net_h}；",
+        )
     )

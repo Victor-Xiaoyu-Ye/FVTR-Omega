@@ -19,3 +19,6 @@ dependencies = {file = ["requirements.txt"]}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"fvtr.data" = ["metadata/scannetppv2_sequence_list.json"]
