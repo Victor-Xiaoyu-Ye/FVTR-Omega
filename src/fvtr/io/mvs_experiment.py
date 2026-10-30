@@ -45,7 +45,7 @@ def make_recipe(source_root=SOURCE_ROOT):
     """The canonical 120-scene index was verified against the saved source audit."""
     return dict(
         schema="fvtr-mvs-input-recipe-v1",
-        builder_version=1,
+        builder_version=2,
         source_root=str(source_root).rstrip("/"),
         scene_ids=list(SCENE_IDS),
         source_index_sha256=INDEX_SHA256,
@@ -57,6 +57,7 @@ def make_recipe(source_root=SOURCE_ROOT):
         max_stride=8,
         seed=20261029,
         min_valid_fraction=0.1,
+        depth_validity="finite_and_positive_no_quantile_clip",
         split_policy="sha256_mvs_synth_1080p_v1_first12_validation",
         frame_audit="every_rgb_full_decode_exr_full_decode_camera_and_payload_sha256",
         source_policy="pinned_metadata_and_per_frame_payload_sha256",
@@ -252,6 +253,128 @@ def _verify_pair_geometry(first, second, protocol):
     return result
 
 
+class DepthAuditError(ValueError):
+    """Retain every insufficient-depth frame while keeping stderr bounded."""
+
+    def __init__(self, scene_id, failures):
+        self.failures = failures
+        preview = [
+            {key: frame[key] for key in ("frame_id", "valid_fraction", "pixel_counts")}
+            for frame in failures[:8]
+        ]
+        super().__init__(
+            f"Insufficient native depth geometry: scene={scene_id}, "
+            f"failed_frames={len(failures)}, "
+            f"min_valid_fraction={failures[0]['min_valid_fraction']}, "
+            f"first_failures={json.dumps(preview, allow_nan=False)}"
+        )
+
+
+def depth_statistics(depth):
+    """Classify source pixels using exactly the online reader's validity rule."""
+    finite = np.isfinite(depth)
+    valid = finite & (depth > 0)
+    return dict(
+        pixel_counts=dict(
+            total=int(depth.size),
+            valid=int(valid.sum()),
+            nan=int(np.isnan(depth).sum()),
+            positive_inf=int(np.isposinf(depth).sum()),
+            negative_inf=int(np.isneginf(depth).sum()),
+            finite_nonpositive=int((finite & (depth <= 0)).sum()),
+        ),
+        finite_fraction=float(finite.mean()),
+        valid_fraction=float(valid.mean()),
+        positive_depth_min=float(depth[valid].min()) if valid.any() else None,
+        positive_depth_max=float(depth[valid].max()) if valid.any() else None,
+    )
+
+
+def _validate_depth_statistics(frame, recipe):
+    counts = frame["pixel_counts"]
+    names = {
+        "total",
+        "valid",
+        "nan",
+        "positive_inf",
+        "negative_inf",
+        "finite_nonpositive",
+    }
+    total = int(np.prod(recipe["content_resolution"]))
+    if (
+        set(counts) != names
+        or any(type(value) is not int or value < 0 for value in counts.values())
+        or counts["total"] != total
+        or sum(counts[key] for key in names - {"total"}) != total
+        or frame["valid_fraction"] != counts["valid"] / total
+        or frame["finite_fraction"]
+        != (counts["valid"] + counts["finite_nonpositive"]) / total
+        or not recipe["min_valid_fraction"] <= frame["valid_fraction"] <= 1
+        or not np.isfinite(
+            [frame["positive_depth_min"], frame["positive_depth_max"]]
+        ).all()
+        or not 0 < frame["positive_depth_min"] <= frame["positive_depth_max"]
+    ):
+        raise ValueError("MVS depth pixel statistics are inconsistent or insufficient")
+
+
+def _migrate_finite_v1(cached, recipe, identity):
+    """Reuse only successful, strictly stronger legacy audits, with provenance."""
+    scene = cached["scene"]
+    frames = cached["frame_audit"]
+    if (
+        cached.get("status") != "verified"
+        or scene["metadata_sha256"] != identity["metadata_sha256"]
+        or scene["id"] != identity["scene_id"]
+        or scene["split"] != fixed_split(recipe)[scene["id"]]
+        or len(frames) != recipe["frames_per_scene"]
+        or [frame["frame_id"] for frame in frames] != scene["frames"]
+        or list(scene["frame_entries"]) != scene["frames"]
+    ):
+        raise ValueError("Legacy MVS cache is not a complete verified scene")
+    migrated = []
+    total = int(np.prod(recipe["content_resolution"]))
+    for frame in frames:
+        valid = round(frame["valid_fraction"] * total)
+        if (
+            frame["finite_fraction"] != 1
+            or frame["rgb_hw"] != recipe["content_resolution"]
+            or frame["depth_hw"] != recipe["content_resolution"]
+            or not np.isclose(
+                valid / total, frame["valid_fraction"], rtol=0, atol=1e-15
+            )
+            or frame["payload_sha256"] != scene["payload_sha256"][frame["frame_id"]]
+            or frame["camera_sha256"]
+            != fingerprint(scene["frame_entries"][frame["frame_id"]])
+        ):
+            raise ValueError(
+                "Legacy MVS cache lacks fully finite native-depth evidence"
+            )
+        counts = dict(
+            total=total,
+            valid=valid,
+            nan=0,
+            positive_inf=0,
+            negative_inf=0,
+            finite_nonpositive=total - valid,
+        )
+        item = dict(frame, pixel_counts=counts)
+        _validate_depth_statistics(item, recipe)
+        migrated.append(item)
+    return _seal(
+        dict(
+            cached,
+            identity=identity,
+            frame_audit=migrated,
+            audit_migration=dict(
+                source_recipe_sha256=cached["identity"]["recipe_sha256"],
+                source_content_sha256=cached["content_sha256"],
+                policy="reuse_stricter_fully_finite_v1_evidence",
+            ),
+        )
+    )
+
+
 def _audit_scene(storage, recipe, scene_id, metadata_raw, split):
     import torch
 
@@ -269,7 +392,7 @@ def _audit_scene(storage, recipe, scene_id, metadata_raw, split):
     if len(entries) != recipe["frames_per_scene"]:
         raise ValueError(f"Declared frame count differs for {scene_id}")
     shapes = tuple(recipe["content_resolution"])
-    frames = []
+    frames, depth_failures = [], []
     payload = {}
     for frame_id, entry in entries.items():
         k, _ = camera_from_entry(entry)
@@ -301,28 +424,32 @@ def _audit_scene(storage, recipe, scene_id, metadata_raw, split):
             raise ValueError(
                 f"Native principal point is not centered: {scene_id}/{frame_id}"
             )
-        finite = np.isfinite(depth)
-        valid = finite & (depth > 0)
-        if not finite.all() or valid.mean() < recipe["min_valid_fraction"]:
-            raise ValueError(f"Invalid native depth geometry: {scene_id}/{frame_id}")
+        stats = depth_statistics(depth)
         hashes = dict(
             image=hashlib.sha256(rgb_raw).hexdigest(),
             depth=hashlib.sha256(depth_raw).hexdigest(),
         )
         payload[frame_id] = hashes
-        frames.append(
-            dict(
-                frame_id=frame_id,
-                rgb_hw=list(rgb_hw),
-                depth_hw=list(depth.shape),
-                camera_sha256=fingerprint(entry),
-                payload_sha256=hashes,
-                finite_fraction=float(finite.mean()),
-                valid_fraction=float(valid.mean()),
-                positive_depth_min=float(depth[valid].min()),
-                positive_depth_max=float(depth[valid].max()),
-            )
+        frame_audit = dict(
+            frame_id=frame_id,
+            rgb_hw=list(rgb_hw),
+            depth_hw=list(depth.shape),
+            camera_sha256=fingerprint(entry),
+            payload_sha256=hashes,
+            **stats,
         )
+        frames.append(frame_audit)
+        if stats["valid_fraction"] < recipe["min_valid_fraction"]:
+            depth_failures.append(
+                dict(
+                    frame_audit,
+                    scene_id=scene_id,
+                    min_valid_fraction=recipe["min_valid_fraction"],
+                    source=join(recipe["source_root"], scene_id, entry["depth"]),
+                )
+            )
+    if depth_failures:
+        raise DepthAuditError(scene_id, depth_failures)
     scene = dict(
         id=scene_id,
         split=split,
@@ -403,6 +530,32 @@ def audit_shard(storage, roots, local, recipe, node_rank, nodes, workers=4):
         cached = _read_mirrors(storage, roots, relative, identity, path, repair=True)
         if cached is not None:
             return cached
+        if (
+            recipe.get("builder_version") == 2
+            and recipe.get("depth_validity") == "finite_and_positive_no_quantile_clip"
+        ):
+            legacy = dict(recipe, builder_version=1)
+            legacy.pop("depth_validity")
+            legacy_hash = fingerprint(legacy)
+            legacy_identity = dict(identity, recipe_sha256=legacy_hash)
+            legacy_relative = (
+                f"preparation-cache/{legacy_hash}/{scene_id}/{metadata_sha}.json"
+            )
+            old = _read_mirrors(
+                storage,
+                roots,
+                legacy_relative,
+                legacy_identity,
+                local / legacy_relative,
+            )
+            if old is not None:
+                result = _migrate_finite_v1(old, recipe, identity)
+                _write_dual(storage, roots, path, relative, result)
+                print(
+                    f"MVS audit: scene {scene_id} reused verified fully-finite v1 evidence",
+                    flush=True,
+                )
+                return result
         result = _seal(
             dict(
                 identity=identity,
@@ -418,14 +571,27 @@ def audit_shard(storage, roots, local, recipe, node_rank, nodes, workers=4):
         for future in as_completed(futures):
             name = futures[future]
             try:
-                completed.append(future.result())
+                result = future.result()
+                completed.append(result)
+                nonfinite_frames = sum(
+                    frame["finite_fraction"] < 1 for frame in result["frame_audit"]
+                )
+                minimum = min(
+                    frame["valid_fraction"] for frame in result["frame_audit"]
+                )
                 print(
-                    f"MVS audit node {node_rank}: {len(completed)}/{len(assigned)} scenes; latest {name}",
+                    f"MVS audit node {node_rank}: {len(completed)}/{len(assigned)} scenes; latest {name}; "
+                    f"nonfinite_frames={nonfinite_frames}; min_valid_fraction={minimum:.6f}",
                     flush=True,
                 )
             except Exception as exc:
-                failures.append(
-                    dict(scene_id=name, error=str(exc), kind="fatal_no_exclusion")
+                failure = dict(scene_id=name, error=str(exc), kind="fatal_no_exclusion")
+                if isinstance(exc, DepthAuditError):
+                    failure["depth_failures"] = exc.failures
+                failures.append(failure)
+                print(
+                    f"MVS audit node {node_rank}: scene {name} FAILED: {exc}",
+                    flush=True,
                 )
     completed.sort(key=lambda item: item["scene"]["id"])
     report = dict(
@@ -537,6 +703,12 @@ def write_payload(local, recipe, index, scenes):
             verified_frames=sum(len(row["frame_audit"]) for row in scenes),
             source_content_resolution=recipe["content_resolution"],
             network_resolution=recipe["resolution"],
+            depth_validity=recipe.get("depth_validity", "legacy_all_finite"),
+            frames_with_nonfinite=sum(
+                frame["finite_fraction"] < 1
+                for row in scenes
+                for frame in row["frame_audit"]
+            ),
             exclusions=[],
             scenes=scenes,
         ),
@@ -615,10 +787,11 @@ def validate_payload(local, recipe):
         ) != recipe["frames_per_scene"]:
             raise ValueError("MVS per-frame audit coverage differs")
         for frame in row["frame_audit"]:
+            _validate_depth_statistics(frame, recipe)
             if (
                 frame["rgb_hw"] != recipe["content_resolution"]
                 or frame["depth_hw"] != recipe["content_resolution"]
-                or frame["finite_fraction"] != 1
+                or not 0 <= frame["valid_fraction"] <= frame["finite_fraction"] <= 1
                 or not recipe["min_valid_fraction"] <= frame["valid_fraction"] <= 1
                 or frame["payload_sha256"] != scene["payload_sha256"][frame["frame_id"]]
             ):
@@ -844,9 +1017,12 @@ def prepare_inputs(
             _seal(dict(identity=identity, report=report, source_index=index)),
         )
         if report["failures"]:
-            raise ValueError(
-                f"MVS source audit failed without exclusions: {report['failures']}"
-            )
+            # Full pixel diagnostics remain in the dual-published node report.
+            summaries = [
+                {key: row[key] for key in ("scene_id", "error", "kind")}
+                for row in report["failures"]
+            ]
+            raise ValueError(f"MVS source audit failed without exclusions: {summaries}")
         write_status("audited")
         if node_rank == 0:
             reports = [poll(f"{exchange}/report{rank}.json") for rank in range(nodes)]

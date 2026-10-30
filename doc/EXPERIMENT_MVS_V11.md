@@ -59,6 +59,11 @@ review用于诊断，作业非零退出，不自动扩展训练。真实OOM/无�
 `prepare_mvs_inputs.py`安全读取固定索引（禁止pickle执行全局函数），逐帧检查RGB/EXR实际尺寸、
 相机、有限正深度比例、源内容SHA；每节点按场景序号取模分片，默认4个IO线程。
 每帧有效比例至少10%，所有120场景需通过；异常场景明确报告并阻止ready，IO失败不假装排除。
+2026-10-30修正审计与训练读取不一致：局部NaN/±Inf/非正深度按同一个finite-positive mask
+屏蔽，不因一个非有限像素拒绝整帧。每帧记录六类像素计数、有效比例、正深度范围；不足10%的
+帧仍阻断ready，收集同场景全部低有效帧，在节点报告`failures[].depth_failures`保存具体证据。
+builder_version升为2；仅复用精确旧配方下已成功、全finite、覆盖完整且SHA/元数据一致的v1场景
+回执，记录`audit_migration`来源并双写新回执，不称本次重读。失败场景无成功回执，重新全读。
 固定验证避开相同相机帧对，增加稀疏跨帧z重投影和场景归一化检查。
 这些检查不等于全部像素的RGB光度对应证明。
 
@@ -69,6 +74,24 @@ CPU准备和等待继续采用全节点每卡计算保活，模型启动前检�
 HR2完整源checkpoint约11.59GB，fresh准备在每节点本地缓存一份；所有大文件在集群/cache或本机D盘。
 后续精确resume从MVS完整checkpoint恢复，初始化只需小身份回执，原HR2大文件不再必需。
 若个人OBS源暂时不可读，可在首次准备时给`FULL_INIT_MIRROR_ROOT`提供同SHA副本。
+
+### 2026-10-29审计失败后的重试
+
+该次node0报告0012/0097、0030/0059触发旧的“非有限或有效比例不足”条件，训练尚未开始。
+旧日志未包含统计，不能直接断定两帧是局部NaN还是大面积缺监督；本机读取对应OBS返回502。
+三节点更新同一版main后，用新campaign/attempt隔离失败状态，原输入缓存路径保持不变：
+
+```bash
+cd /cache/yexiaoyu/FVTR-Omega
+git pull --ff-only
+CAMPAIGN_ID=mvs_20261030_01 INPUT_ATTEMPT_ID=mvs_audit_20261030_01 \
+NNODES=3 NPROC_PER_NODE=8 \
+bash scripts/cluster/train_mvs_synth_v11.sh
+```
+
+若仍有低有效帧，不自动降低阈值或删除帧。详细诊断保存在每节点本地
+`/cache/yexiaoyu/fvtr_omega/experiments/mvs_synth_v11/audit/node<N>.json`，
+并随`preparation/<recipe_sha>/<attempt>/report<N>.json`双写到实验输入两目标。
 
 ## 输出和可视化
 

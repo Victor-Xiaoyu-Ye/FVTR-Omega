@@ -15,6 +15,7 @@ import torch
 from PIL import Image
 
 from fvtr.data.mvs_synth import MVSSynthOnline
+from fvtr.geometry import normalize_targets
 from fvtr.io import mvs_experiment as mvs
 from fvtr.io.artifacts import atomic_json
 from fvtr.io.storage import Storage
@@ -116,6 +117,10 @@ class MVSPreparationTest(unittest.TestCase):
         self.assertEqual(split, mvs.fixed_split(copy.deepcopy(recipe)))
         self.assertEqual(recipe["content_resolution"], [1080, 1920])
         self.assertEqual(recipe["resolution"], [1088, 1920])
+        self.assertEqual(recipe["builder_version"], 2)
+        self.assertEqual(
+            recipe["depth_validity"], "finite_and_positive_no_quantile_clip"
+        )
 
     def test_safe_index_rejects_wrong_order_and_executable_pickle(self):
         self.assertEqual(
@@ -208,17 +213,104 @@ class MVSPreparationTest(unittest.TestCase):
         self.assertEqual(report["failures"][0]["scene_id"], "0000")
         self.assertNotIn("0000", [row["scene"]["id"] for row in report["scenes"]])
 
-    def test_native_shape_and_nonfinite_depth_fail(self):
+    def test_native_shape_mismatch_fails(self):
         path = self.source / "0000" / "depth" / "0000.exr"
         with OpenEXR.File({}, {"Y": np.ones((12, 16), dtype=np.float32)}) as exr:
             exr.write(str(path))
         self.assertEqual(self.audit()["status"], "failed")
-        depth = np.ones((24, 32), dtype=np.float32)
-        depth[0, 0] = np.nan
+
+    def test_sparse_invalid_depth_publishes_and_is_masked_before_normalizing(self):
+        scene_id = next(
+            name
+            for name, split in mvs.fixed_split(self.recipe).items()
+            if split == "val"
+        )
+        path = self.source / scene_id / "depth" / "0000.exr"
+        depth = np.full((24, 32), 2, dtype=np.float32)
+        depth[0, :5] = [np.nan, np.inf, -np.inf, 0, -1]
         with OpenEXR.File({}, {"Y": depth}) as exr:
             exr.write(str(path))
-        report = self.audit()
-        self.assertIn("Invalid native depth", report["failures"][0]["error"])
+        original = path.read_bytes()
+
+        self.prepare()
+        for root in self.roots:
+            self.assertTrue((Path(root) / "ready.json").is_file())
+        audit = json.loads((self.local / "audit" / "mvs_audit.json").read_text())
+        self.assertEqual(audit["verified_scenes"], 2)
+        self.assertEqual(audit["verified_frames"], 20)
+        self.assertEqual(audit["exclusions"], [])
+        scene = next(row for row in audit["scenes"] if row["scene"]["id"] == scene_id)
+        frame = next(row for row in scene["frame_audit"] if row["frame_id"] == "0000")
+        self.assertEqual(
+            frame["pixel_counts"],
+            dict(
+                total=768,
+                valid=763,
+                nan=1,
+                positive_inf=1,
+                negative_inf=1,
+                finite_nonpositive=2,
+            ),
+        )
+        self.assertAlmostEqual(frame["finite_fraction"], 765 / 768)
+        self.assertAlmostEqual(frame["valid_fraction"], 763 / 768)
+        self.assertEqual(frame["positive_depth_min"], 2)
+        self.assertEqual(frame["positive_depth_max"], 2)
+
+        dataset = MVSSynthOnline(
+            self.local / mvs.FILES[0],
+            "val",
+            views=2,
+            resolution=(32, 32),
+            content_resolution=(24, 32),
+            backend="local",
+        )
+        sample = dataset._load_window(dataset.scenes[0], [0, 1], 0)
+        self.assertFalse(sample["valid"][0, 4, :5].any())
+        self.assertEqual(sample["depth"][0, 4, :5].tolist(), [0] * 5)
+        self.assertTrue(torch.isfinite(sample["depth"]).all())
+        normalized = normalize_targets(
+            {
+                key: sample[key].unsqueeze(0)
+                for key in ("depth", "valid", "intrinsics", "camera_to_world")
+            }
+        )
+        for key in ("depth", "points", "scale", "extrinsics"):
+            self.assertTrue(torch.isfinite(normalized[key]).all(), key)
+        self.assertEqual(int(normalized["valid"].sum()), 2 * 768 - 5)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_low_valid_and_empty_frames_are_all_reported_without_publication(self):
+        originals = {}
+        for frame_id, valid_count in (("0000", 50), ("0001", 0)):
+            path = self.source / "0000" / "depth" / f"{frame_id}.exr"
+            depth = np.full((24, 32), np.inf, dtype=np.float32)
+            depth.flat[:valid_count] = 2
+            with OpenEXR.File({}, {"Y": depth}) as exr:
+                exr.write(str(path))
+            originals[path] = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "without exclusions"):
+            self.prepare()
+        for root in self.roots:
+            self.assertFalse((Path(root) / "ready.json").exists())
+        report = json.loads((self.local / "audit" / "node0.json").read_text())
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual([row["scene_id"] for row in report["failures"]], ["0000"])
+        failure = report["failures"][0]
+        self.assertEqual(failure["kind"], "fatal_no_exclusion")
+        self.assertEqual(
+            [row["frame_id"] for row in failure["depth_failures"]], ["0000", "0001"]
+        )
+        for row, expected_valid in zip(failure["depth_failures"], (50, 0)):
+            self.assertEqual(row["pixel_counts"]["valid"], expected_valid)
+            self.assertEqual(row["pixel_counts"]["total"], 768)
+            self.assertEqual(row["pixel_counts"]["positive_inf"], 768 - expected_valid)
+            self.assertAlmostEqual(row["valid_fraction"], expected_valid / 768)
+            self.assertEqual(row["min_valid_fraction"], 0.1)
+        self.assertIn("valid_fraction", failure["error"])
+        self.assertNotIn("0000", [row["scene"]["id"] for row in report["scenes"]])
+        for path, original in originals.items():
+            self.assertEqual(path.read_bytes(), original)
 
     def test_duplicate_camera_pairs_replaced_before_fixing(self):
         meta = json.loads((self.source / "0000" / "scene_meta.json").read_text())

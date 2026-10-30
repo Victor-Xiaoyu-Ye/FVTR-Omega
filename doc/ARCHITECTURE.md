@@ -7,6 +7,9 @@ MVS-Synth或旧DL3DV，共用SceneWindowDataset的确定性采样；旧数据默
 MVS原生GT为metric z-depth/OpenCV c2w，EXR只读Y通道；RGB、深度、相机与载荷SHA共同验证。
 先主点居中裁剪且禁止放大，再上下各pad4到1088×1920；K.cy同步+4，padding在监督中无效。
 source GT不套用DL3DV的98%分位裁剪。data_transform及其SHA进入窗口和training-v9契约。
+准备与online reader统一finite-positive mask；局部非有限不等于整帧无监督，逐帧至少10%有效。
+builder_version=2记录像素分类计数和低有效全部失败帧；仅精确旧配方的成功全finite完整回执可以
+带provenance迁移复用，失败/损坏回执不可冒充验收，源文件不修改。
 
 io/mvs_experiment负责120场景分片、场景级缓存/失败广播、固定108/12内部划分、1v/2v
 嵌套窗口及双份immutable输入发布。缓存身份包含源元数据与每个载荷SHA；准备可换节点数，
