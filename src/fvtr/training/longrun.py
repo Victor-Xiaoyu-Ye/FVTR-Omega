@@ -26,6 +26,7 @@ def source_fingerprint(project=None, scientific_only=False):
         names = {
             "src/fvtr/geometry.py",
             "src/fvtr/losses.py",
+            "src/fvtr/detail_losses.py",
             "src/fvtr/pose_metrics.py",
             "src/fvtr/training/optimizer.py",
             "src/fvtr/training/trainer.py",

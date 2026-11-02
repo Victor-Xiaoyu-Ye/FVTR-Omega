@@ -57,7 +57,12 @@ def read_complete(storage, roots, world, nodes):
         source = run.get("source_tree", {})
         if (
             contract.get("schema")
-            not in ("fvtr-training-v7", "fvtr-training-v8", "fvtr-training-v9")
+            not in (
+                "fvtr-training-v7",
+                "fvtr-training-v8",
+                "fvtr-training-v9",
+                "fvtr-training-v10",
+            )
             or contract.get("world_size") != world
             or run.get("contract_sha256") != digest
             or type(step) is not int

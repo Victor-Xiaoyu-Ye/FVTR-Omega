@@ -114,7 +114,11 @@ def quality_metrics(train, views):
 
 def contract_evaluations(contract):
     """v7 retains its historical two-phase gate; v8/v9 declare all phases."""
-    if contract.get("schema") not in ("fvtr-training-v8", "fvtr-training-v9"):
+    if contract.get("schema") not in (
+        "fvtr-training-v8",
+        "fvtr-training-v9",
+        "fvtr-training-v10",
+    ):
         metrics = ("depth_absrel", "camera_relative_rotation_deg", "scene_point_l1")
         return [("val", metrics), ("val_8v", metrics)]
     evaluation = contract.get("evaluation", {})

@@ -1,5 +1,22 @@
 # Project context
 
+## Detail quality attribution v12, 2026-11-02
+
+- v10四组与ScanNet++适应证明整体几何提升；同分辨率的多帧边缘收益仅约1%。
+  ScanNet++1000步AbsRel .084589、相对旋转 .705896°，但后500步边缘AbsRel仅下降1%。
+- 用户授权先边缘细化再高分辨率4/8/16帧。main新增control/loss/skip/combined四组，
+  各从ScanNet++final1000全权重独立初始化、同输入/验证SHA、各新增1000步，见
+  [v12协议](doc/EXPERIMENT_DETAIL_V12.md)。不同帧数不会自动启动；原reader仅支持审计帧对。
+- 新监督用GT有效边界平衡深度与四尺度梯度；新局部S2/S3旁路432,128参数，零残差初始化，
+  不增加532个全局patch或17个prefix。原参数strict，明确新键白名单；全组新training-v10契约。
+- train_detail_suite.sh自动四组64→1000/全rank双写；同帧GT/深度/点云报告与跨组比较自动保存。
+  新参数和raw损失监测、共同起点/数据/预算比较及旧行为兼容均纳入测试。
+  尚未提交此轮集群训练，不能把CPU检查当作910B容量/速度或边缘增益结果。
+- 本地验证：全仓464 tests/333 subtests通过；收尾权重继承/RNG/恢复等变更另通过
+  28 tests/14 subtests、报告CLI本地双写7 tests。真实Apple/Ω基座CPU双帧前向逐值验证
+  零残差深度/位姿/confidence一致，旁路梯度有限非零。21个变更Python编译、23个shell
+  语法、4个配置解析及lint/diff检查通过；证据位于D:/workspace/FVTR-Omega-assets/validation/detail-v12-20261102。
+
 ## ScanNet++ v2替代本轮MVS，2026-10-30
 
 - 用户后续日志确认MVS新代码也失败：0012/0097–0099的有效比例约8.973%/6.833%/6.398%，0030/0059–0060约9.640%/9.185%，并非仅旧代码或局部NaN问题。用户不接受这些低覆盖数据，明确换成ScanNet++。不降低MVS/新数据的10%原生覆盖阈值，不继续启动MVS。

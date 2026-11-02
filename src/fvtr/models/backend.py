@@ -5,6 +5,7 @@ from torch import nn
 
 from . import vendor  # noqa: F401 - registers pinned Omega import path
 from .depth_upsampler import build_depth_upsampler
+from .depth_skip import DepthSkip
 from vggt_omega.models.aggregator import Aggregator, slice_expand_and_flatten
 from vggt_omega.models.heads import CameraHead, DenseHead
 
@@ -53,7 +54,9 @@ class TokenAggregator(Aggregator):
 
 
 class GeometryBackend(nn.Module):
-    def __init__(self, checkpoint, use_checkpoint=True, depth_upsampler=None):
+    def __init__(
+        self, checkpoint, use_checkpoint=True, depth_upsampler=None, depth_skip=None
+    ):
         super().__init__()
         self.aggregator = TokenAggregator(use_checkpoint)
         self.camera_head = CameraHead(dim_in=2048)
@@ -79,8 +82,13 @@ class GeometryBackend(nn.Module):
             if depth_upsampler is not None
             else None
         )
+        self.depth_skip = None
+        if depth_skip is not None:
+            # Adding the ablation branch must not shift the original training RNG.
+            with torch.random.fork_rng(devices=[]):
+                self.depth_skip = DepthSkip(depth_skip)
 
-    def forward(self, tokens, grid_hw, images):
+    def forward(self, tokens, grid_hw, images, encoder_features=None):
         features, start = self.aggregator(tokens, grid_hw)
         # Preserve pretrained FP32 heads; only the external grid is new.
         with torch.autocast(device_type=images.device.type, enabled=False):
@@ -91,6 +99,8 @@ class GeometryBackend(nn.Module):
                 patch_token_start=start,
                 grid_hw=grid_hw,
                 depth_feature_upsampler=getattr(self, "depth_upsampler", None),
+                depth_feature_refiner=getattr(self, "depth_skip", None),
+                encoder_features=encoder_features,
             )
         depth_key = (
             "depth"

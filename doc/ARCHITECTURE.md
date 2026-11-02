@@ -1,5 +1,15 @@
 # 架构与修改规范
 
+## v12 边缘质量归因，2026-11-02
+
+见[细节实验协议](EXPERIMENT_DETAIL_V12.md)。`model.depth_skip`在原Ω严格加载后注册，
+接收B,V,C,H,W的S2/S3特征，经DenseHead按场景/帧切片后融合至depth专用分支，
+不改变confidence、全局token数或camera路径。新增模块以零残差保证初始输出一致。
+源整模初始化只允许完整新增depth_skip键集合；普通推理仍要求模型策略完全一致。
+`loss_weights.detail`为显式v1 GT边缘平衡监督；无效孔洞和padding排除，粗尺度仅全有效块参与。
+新字段、数据/窗口固定SHA、优化器组与科学源码进入training-v10恢复契约。
+旧配置默认不启用；旧实验不得跨科学代码修改精确resume。多帧和SP在后续独立审计后启用。
+
 ## ScanNet++ v2 原生高分辨率，2026-10-30
 
 用户将本轮MVS实验换为ScanNet++，见[实验协议](EXPERIMENT_SCANNETPP_V11.md)。

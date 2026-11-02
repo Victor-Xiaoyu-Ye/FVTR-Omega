@@ -74,6 +74,13 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
     metric_names = METRICS + (POSE_METRICS if pose_metrics else ())
     if config["train"]["loss_weights"].get("point", 0):
         metric_names += SCENE_METRICS
+    if "detail" in config["train"]["loss_weights"]:
+        metric_names += (
+            "detail_edge_log_l1",
+            "detail_balanced_gradient",
+            "detail_weighted_loss",
+            "detail_edge_fraction",
+        )
     label = config.get("evaluation", {}).get("label")
     labels = (
         (None, "8v")

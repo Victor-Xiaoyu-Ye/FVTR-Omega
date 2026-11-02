@@ -32,7 +32,11 @@ def assess_metrics(rows, step, contract, resources, elapsed_seconds):
         "data_seconds",
         "depth_absrel",
     )
-    if contract.get("schema") in ("fvtr-training-v8", "fvtr-training-v9"):
+    if contract.get("schema") in (
+        "fvtr-training-v8",
+        "fvtr-training-v9",
+        "fvtr-training-v10",
+    ):
         required += quality_metrics(contract["train"], contract["views"])[1:]
     else:
         required += ("camera_relative_rotation_deg", "scene_point_l1")
@@ -144,6 +148,7 @@ def read_gate(storage, roots, step, world, elapsed_seconds):
             "fvtr-training-v7",
             "fvtr-training-v8",
             "fvtr-training-v9",
+            "fvtr-training-v10",
         ):
             raise ValueError("Pilot world size or longrun contract differs")
         for rank in range(world):
@@ -157,7 +162,7 @@ def read_gate(storage, roots, step, world, elapsed_seconds):
                 or status["status"]
                 != (
                     "complete"
-                    if contract["schema"] == "fvtr-training-v9"
+                    if contract["schema"] in ("fvtr-training-v9", "fvtr-training-v10")
                     and step == contract["train"]["steps"]
                     else "paused"
                 )

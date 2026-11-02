@@ -321,6 +321,29 @@ def train(config, stop_after=0):
             contract["evaluation"]["preview_sample_indices"] = eval_config[
                 "preview_sample_indices"
             ]
+    if cfg["train"].get("detail_experiment") is not None:
+        if (
+            contract["schema"] != "fvtr-training-v9"
+            or cfg["train"]["detail_experiment"] != 1
+        ):
+            raise ValueError(
+                "Detail experiments require the v9 dataset/full initialization contract"
+            )
+        contract["schema"] = "fvtr-training-v10"
+        contract["detail_experiment_version"] = 1
+        expected = eval_config.get("expected_data", {})
+        actual = {
+            "manifest_sha256": trainset.fingerprint,
+            "window_sha256": contract["evaluation"]["window_sha256"],
+            "additional_window_sha256": [
+                x["window_sha256"] for x in contract["evaluation"]["additional"]
+            ],
+        }
+        if expected != actual:
+            raise ValueError(
+                "Detail experiment data/windows differ from pinned ScanNet++ baseline"
+            )
+        contract["detail_data_pin"] = expected
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     try:
         rt.require_consensus(digest, "Training contract")
@@ -650,6 +673,7 @@ def train(config, stop_after=0):
                         "fvtr-training-v7",
                         "fvtr-training-v8",
                         "fvtr-training-v9",
+                        "fvtr-training-v10",
                     ):
                         state.update(
                             best_pose=best_pose,

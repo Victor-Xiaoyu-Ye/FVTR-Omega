@@ -28,3 +28,10 @@ Pretrained model origins:
 - `apple/FastVLM-0.5B`, revision `16375720c2d673fa583e57e9876afde27549c7d0`, vision_tower tensors extracted from `model.safetensors` without changing tensor values. Classification expansion/head tensors remain in the asset for provenance but are explicitly unused by the S4 encoder adapter.
 
 Downloaded assets and per-file SHA256 are outside Git in the dependency bundle.
+# v12 optional local depth feature hook
+
+Omega DenseHead also accepts an optional depth-only S2/S3 refiner with explicit
+batch/view chunk slicing. The original parameters, default computation and
+confidence path are preserved. Implementation of the local refiner lives in
+`src/fvtr/models/depth_skip.py`; it is inspired by the reference Spatial4R
+high-resolution residual path, and does not copy its attention or ADS branches.

@@ -34,11 +34,21 @@ def full_model_metadata(path, model_config=None, checkpoint_hashes=None):
         key: pointer[key]
         for key in ("schema", "step", "bytes", "sha256", "path", "contract_sha256")
     }
-    return dict(
+    metadata = dict(
         schema="fvtr-full-model-init-v1",
         source_pointer=identity,
         semantics="all model parameters and persistent buffers; fresh optimizer/scheduler/RNG/sample stream",
-    ), receipt
+    )
+    if model_config and "depth_skip" in model_config:
+        from .depth_skip import CONFIG
+
+        if model_config["depth_skip"] != CONFIG:
+            raise ValueError("Unsupported initialization extension")
+        metadata["extension"] = "depth_skip_v1_if_missing"
+        metadata["semantics"] += (
+            "; preserve trained depth skip or initialize the complete new skip with zero residual"
+        )
+    return metadata, receipt
 
 
 def validate_full_model_source(metadata, initialization):
@@ -55,12 +65,18 @@ def validate_full_model_source(metadata, initialization):
 
 
 def initialize_full_model(model, metadata_path, model_config, checkpoint_hashes):
-    metadata, receipt = full_model_metadata(metadata_path)
+    metadata, receipt = full_model_metadata(metadata_path, model_config)
     if (
         "initialization" in checkpoint_hashes
         and checkpoint_hashes["initialization"] != metadata
     ):
         raise ValueError("Full model receipt changed after training contract creation")
     hashes = {key: checkpoint_hashes[key] for key in ("encoder_sha256", "omega_sha256")}
-    source = load_inference_weights(model, model_config, receipt, hashes)
+    source = load_inference_weights(
+        model,
+        model_config,
+        receipt,
+        hashes,
+        initialize_depth_skip=metadata.get("extension") == "depth_skip_v1_if_missing",
+    )
     return dict(metadata, verified_source=source)

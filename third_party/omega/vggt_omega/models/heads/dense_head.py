@@ -77,6 +77,8 @@ class DenseHead(nn.Module):
         frames_chunk_size: int | None = 8,
         grid_hw: tuple[int, int] | None = None,
         depth_feature_upsampler: nn.Module | None = None,
+        depth_feature_refiner: nn.Module | None = None,
+        encoder_features: dict | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if patch_token_start is None:
             raise ValueError("patch_token_start is required for DenseHead")
@@ -85,7 +87,8 @@ class DenseHead(nn.Module):
 
         if frames_chunk_size is None or frames_chunk_size >= num_frames:
             return self._forward_impl(aggregated_tokens_list, images, patch_token_start, grid_hw=grid_hw,
-                                      depth_feature_upsampler=depth_feature_upsampler)
+                                      depth_feature_upsampler=depth_feature_upsampler,
+                                      depth_feature_refiner=depth_feature_refiner, encoder_features=encoder_features)
 
         assert frames_chunk_size > 0
 
@@ -101,6 +104,7 @@ class DenseHead(nn.Module):
                 frames_end_idx,
                 grid_hw=grid_hw,
                 depth_feature_upsampler=depth_feature_upsampler,
+                depth_feature_refiner=depth_feature_refiner, encoder_features=encoder_features,
             )
             depth_chunks.append(depth_chunk)
             depth_conf_chunks.append(depth_conf_chunk)
@@ -116,6 +120,8 @@ class DenseHead(nn.Module):
         frames_end_idx: int | None = None,
         grid_hw: tuple[int, int] | None = None,
         depth_feature_upsampler: nn.Module | None = None,
+        depth_feature_refiner: nn.Module | None = None,
+        encoder_features: dict | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if frames_start_idx is not None and frames_end_idx is not None:
             images = images[:, frames_start_idx:frames_end_idx].contiguous()
@@ -145,7 +151,17 @@ class DenseHead(nn.Module):
         fused = self.scratch_forward(multi_scale_features)
         fused = self._apply_pos_embed(fused, width, height)
 
-        depth_features = depth_feature_upsampler(fused) if depth_feature_upsampler is not None else fused
+        depth_features = fused
+        if depth_feature_refiner is not None:
+            if encoder_features is None:
+                raise ValueError("Encoder features required by depth refiner")
+            local_features = {}
+            for name, value in encoder_features.items():
+                if frames_start_idx is not None:
+                    value = value[:, frames_start_idx:frames_end_idx]
+                local_features[name] = value.reshape(batch_size * num_frames, *value.shape[2:])
+            depth_features = depth_feature_refiner(fused, local_features)
+        depth_features = depth_feature_upsampler(depth_features) if depth_feature_upsampler is not None else depth_features
         depth_logits = self.proj(depth_features)
         depth_logits = F.pixel_shuffle(depth_logits, self.final_shuffle_factor)
         depth_logits = depth_logits.permute(0, 2, 3, 1)

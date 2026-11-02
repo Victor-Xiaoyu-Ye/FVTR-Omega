@@ -49,7 +49,9 @@ def prepare_inference_checkpoint(storage, roots, alias, cache, expected_sha256=N
     )
 
 
-def load_inference_weights(model, model_config, receipt, base_hashes):
+def load_inference_weights(
+    model, model_config, receipt, base_hashes, *, initialize_depth_skip=False
+):
     """Only SHA-verified checkpoints from the user's own training runs are trusted."""
     from .npu_checkpoint import load_trusted_cpu
 
@@ -70,12 +72,37 @@ def load_inference_weights(model, model_config, receipt, base_hashes):
     ):
         raise ValueError("Checkpoint/pointer training identity mismatch")
     requested = {k: v for k, v in model_config.items() if not k.endswith("_checkpoint")}
-    if contract["model"] != requested:
+    source_policy = dict(requested)
+    if initialize_depth_skip:
+        from fvtr.models.depth_skip import CONFIG
+
+        if source_policy.pop("depth_skip", None) != CONFIG:
+            raise ValueError("Only the explicit v1 depth skip extension is allowed")
+        if contract["model"] == requested:
+            # A later stage must retain an already trained skip, never reset it.
+            source_policy = requested
+            initialize_depth_skip = False
+    if contract["model"] != source_policy:
         raise ValueError("Evaluation model configuration differs from trained model")
     for key, value in base_hashes.items():
         if contract.get(key) != value:
             raise ValueError(f"Inference base weight mismatch: {key}")
-    model.load_state_dict(state["model"], strict=True)
+    payload = state["model"]
+    added = []
+    if initialize_depth_skip:
+        current = model.state_dict()
+        added = sorted(set(current) - set(payload))
+        module = model.backend.depth_skip
+        expected = {"backend.depth_skip." + key for key in module.state_dict()}
+        if set(added) != expected or not expected or set(payload) - set(current):
+            raise ValueError(
+                "Initialization may add only the complete depth skip module"
+            )
+        for key, tensor in payload.items():
+            if tensor.shape != current[key].shape or tensor.dtype != current[key].dtype:
+                raise ValueError(f"Source tensor shape/dtype differs: {key}")
+        payload = {**payload, **{key: current[key] for key in added}}
+    model.load_state_dict(payload, strict=True)
     return dict(
         kind="trained_checkpoint",
         step=state["step"],
@@ -87,4 +114,5 @@ def load_inference_weights(model, model_config, receipt, base_hashes):
         training_data={
             key: contract.get(key) for key in ("views", "view_counts", "resolution")
         },
+        **({"new_initialized_tensors": added} if initialize_depth_skip else {}),
     )

@@ -53,6 +53,12 @@ def reconstruction_loss(prediction, batch, weights=None, *, pose_metrics=False):
         + weights["camera"] * camera
         + weights.get("gradient", 0) * gradient
     )
+    detail_metrics = {}
+    if "detail" in weights:
+        from .detail_losses import detail_loss
+
+        extra, detail_metrics = detail_loss(log_error, gt, valid, weights["detail"])
+        loss = loss + extra
     scene_metrics = {}
     if weights.get("point", 0):
         points = scene_points(pred, prediction["extrinsics"], prediction["intrinsics"])
@@ -86,4 +92,5 @@ def reconstruction_loss(prediction, batch, weights=None, *, pose_metrics=False):
 
         metrics.update(pose_diagnostics(pp, gt_pose))
     metrics.update(scene_metrics)
+    metrics.update(detail_metrics)
     return loss, metrics, target

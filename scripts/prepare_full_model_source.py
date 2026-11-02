@@ -34,9 +34,9 @@ def prepare(
             digest = hashlib.sha256(
                 json.dumps(contract, sort_keys=True).encode()
             ).hexdigest()
-            if (
-                digest != run["contract_sha256"]
-                or contract.get("schema") != "fvtr-training-v9"
+            if digest != run["contract_sha256"] or contract.get("schema") not in (
+                "fvtr-training-v9",
+                "fvtr-training-v10",
             ):
                 raise ValueError("Resume run contract identity differs")
             initialization = contract["initialization"]

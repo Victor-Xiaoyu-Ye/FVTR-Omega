@@ -16,7 +16,8 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 
-def test_cold_resume_needs_only_own_run_metadata(tmp_path):
+@pytest.mark.parametrize("schema", ["fvtr-training-v9", "fvtr-training-v10"])
+def test_cold_resume_needs_only_own_run_metadata(tmp_path, schema):
     pointer = dict(
         schema="fvtr-checkpoint-v1",
         path="checkpoints/source.pt",
@@ -26,7 +27,7 @@ def test_cold_resume_needs_only_own_run_metadata(tmp_path):
         contract_sha256="b" * 64,
     )
     contract = dict(
-        schema="fvtr-training-v9",
+        schema=schema,
         initialization=dict(schema="fvtr-full-model-init-v1", source_pointer=pointer),
     )
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()

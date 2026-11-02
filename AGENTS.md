@@ -1,5 +1,13 @@
 # Working agreement
 
+2026-11-02: user authorized the detail-quality follow-up on main. Read
+doc/EXPERIMENT_DETAIL_V12.md. Four matched native ScanNet++ two-view arms
+(control/loss/skip/combined), each fresh-initialized from pinned v11 final1000,
+64-step gate and exact resume to 1000. GT-only edge-balanced multiscale loss and
+zero-residual S2/S3 depth skips are explicit opt-ins. Preserve old tensors strictly.
+Do not auto-promote to 4/8/16 views: current audited source contains only pairs;
+multiframe windows/capacity and SP correctness require their own validated stage.
+
 2026-10-30: the user switched this experiment to ScanNet++ v2. Read
 doc/EXPERIMENT_SCANNETPP_V11.md. Implement on main, independent input/run identities,
 native 1752x1168 RGB/rendered GT padded to 1792x1216, two views, same complete HR2

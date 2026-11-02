@@ -40,6 +40,12 @@ class FastViTHDOmega(nn.Module):
             if self.depth_upsampler_config is not None
             else {}
         )
+        if "depth_skip" in config:
+            if not self.depth_upsampler_config or not config.get("joint_finetune"):
+                raise ValueError(
+                    "Depth skip requires learned upsampling and joint tuning"
+                )
+            backend_options["depth_skip"] = config["depth_skip"]
         self.backend = GeometryBackend(
             config["omega_checkpoint"],
             config.get("activation_checkpointing", True),
@@ -76,7 +82,18 @@ class FastViTHDOmega(nn.Module):
     def forward(self, images):
         encoded = self.encoder(images)
         tokens = self.adapter(encoded["tokens"])
-        output = self.backend(tokens, encoded["grid_hw"], images)
+        if getattr(self.backend, "depth_skip", None) is not None:
+            b, v = images.shape[:2]
+            features = {
+                name: value.reshape(b, v, *value.shape[1:])
+                for name, value in encoded["features"].items()
+                if name in ("s2", "s3")
+            }
+            output = self.backend(
+                tokens, encoded["grid_hw"], images, encoder_features=features
+            )
+        else:
+            output = self.backend(tokens, encoded["grid_hw"], images)
         b, v, _, h, w = images.shape
         if self.depth_upsampler_config is not None and output["depth"].shape != (
             b,
