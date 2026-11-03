@@ -40,11 +40,11 @@ def full_model_metadata(path, model_config=None, checkpoint_hashes=None):
         semantics="all model parameters and persistent buffers; fresh optimizer/scheduler/RNG/sample stream",
     )
     if model_config and "depth_skip" in model_config:
-        from .depth_skip import CONFIG
+        from .depth_skip import skip_placement
 
-        if model_config["depth_skip"] != CONFIG:
-            raise ValueError("Unsupported initialization extension")
-        metadata["extension"] = "depth_skip_v1_if_missing"
+        skip_placement(model_config["depth_skip"])
+        version = model_config["depth_skip"]["version"]
+        metadata["extension"] = f"depth_skip_v{version}_if_missing"
         metadata["semantics"] += (
             "; preserve trained depth skip or initialize the complete new skip with zero residual"
         )
@@ -77,6 +77,7 @@ def initialize_full_model(model, metadata_path, model_config, checkpoint_hashes)
         model_config,
         receipt,
         hashes,
-        initialize_depth_skip=metadata.get("extension") == "depth_skip_v1_if_missing",
+        initialize_depth_skip=metadata.get("extension")
+        in ("depth_skip_v1_if_missing", "depth_skip_v2_if_missing"),
     )
     return dict(metadata, verified_source=source)

@@ -16,7 +16,9 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 
-@pytest.mark.parametrize("schema", ["fvtr-training-v9", "fvtr-training-v10"])
+@pytest.mark.parametrize(
+    "schema", ["fvtr-training-v9", "fvtr-training-v10", "fvtr-training-v11"]
+)
 def test_cold_resume_needs_only_own_run_metadata(tmp_path, schema):
     pointer = dict(
         schema="fvtr-checkpoint-v1",

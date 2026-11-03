@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from fvtr.io.artifacts import atomic_json
 from fvtr.io.storage import Storage
 from fvtr.training.campaign import exchange_gate
-from fvtr.training.completion import read_complete
+from fvtr.training.completion import read_complete, read_measurement_complete
 
 
 def main():
@@ -23,6 +23,7 @@ def main():
     p.add_argument("--exchange-root", required=True)
     p.add_argument("--timeout", type=float, default=1800)
     p.add_argument("--backend", default="auto")
+    p.add_argument("--measurement", action="store_true")
     a = p.parse_args()
     if not math.isfinite(a.timeout) or a.timeout <= 0:
         p.error("timeout must be positive and finite")
@@ -33,7 +34,8 @@ def main():
     try:
         while True:
             try:
-                report = read_complete(storage, a.root, a.world, a.nodes)
+                reader = read_measurement_complete if a.measurement else read_complete
+                report = reader(storage, a.root, a.world, a.nodes)
                 atomic_json(a.output, dict(report, status="local_passed"))
                 break
             except Exception as exc:

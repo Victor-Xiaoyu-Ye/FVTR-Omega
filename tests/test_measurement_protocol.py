@@ -130,7 +130,9 @@ class MeasurementProtocolTest(unittest.TestCase):
         self.old_threads = torch.get_num_threads()
         self.addCleanup(torch.set_num_threads, self.old_threads)
 
-    def run_entry(self, *, timing_only=False, receipt=False, dataset=TinyDataset):
+    def run_entry(
+        self, *, timing_only=False, receipt=False, dataset=TinyDataset, profile=False
+    ):
         config = self.root / "config.yaml"
         config.write_text(yaml.safe_dump(self.cfg), encoding="utf-8")
         args = [
@@ -148,6 +150,8 @@ class MeasurementProtocolTest(unittest.TestCase):
         ]
         if timing_only:
             args.append("--timing-only")
+        if profile:
+            args.append("--profile-components")
         if receipt:
             source = self.root / "receipt.json"
             source.write_text(json.dumps({"pointer": {"sha256": "a" * 64}}))
@@ -283,6 +287,21 @@ class MeasurementProtocolTest(unittest.TestCase):
             result = self.run_entry(timing_only=True)
         quality.assert_not_called()
         self.assertFalse(result["quality_enabled"])
+        self.assertEqual(result["quality"], {})
+
+    def test_component_profile_runs_after_timing_without_publication_or_quality(self):
+        def profile(model, images, runtime, **kwargs):
+            self.assertIs(model, self.model)
+            self.assertFalse(self.publishers[0].started)
+            self.assertEqual(images.ndim, 5)
+            return {"median_ms": {"backend.dense_head": 0.1}}
+
+        with patch.object(
+            entry, "profile_components", side_effect=profile
+        ) as profiling:
+            result = self.run_entry(timing_only=True, profile=True)
+        self.assertEqual(profiling.call_count, 2)
+        self.assertTrue(all("component_profile" in row for row in result["timing"]))
         self.assertEqual(result["quality"], {})
 
     def test_trained_identity_propagates_to_measurement(self):

@@ -79,7 +79,9 @@ class FastViTHDOmega(nn.Module):
             joint_train_mode(self, self.joint_finetune)
         return self
 
-    def forward(self, images):
+    def forward(self, images, *, refinement_diagnostics=False):
+        if refinement_diagnostics and (self.training or torch.is_grad_enabled()):
+            raise ValueError("Refinement diagnostics are evaluation-only")
         encoded = self.encoder(images)
         tokens = self.adapter(encoded["tokens"])
         if getattr(self.backend, "depth_skip", None) is not None:
@@ -90,9 +92,15 @@ class FastViTHDOmega(nn.Module):
                 if name in ("s2", "s3")
             }
             output = self.backend(
-                tokens, encoded["grid_hw"], images, encoder_features=features
+                tokens,
+                encoded["grid_hw"],
+                images,
+                encoder_features=features,
+                refinement_diagnostics=refinement_diagnostics,
             )
         else:
+            if refinement_diagnostics:
+                raise ValueError("Refinement diagnostics require depth_skip")
             output = self.backend(tokens, encoded["grid_hw"], images)
         b, v, _, h, w = images.shape
         if self.depth_upsampler_config is not None and output["depth"].shape != (

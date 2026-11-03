@@ -344,6 +344,9 @@ def train(config, stop_after=0):
                 "Detail experiment data/windows differ from pinned ScanNet++ baseline"
             )
         contract["detail_data_pin"] = expected
+    from .refinement import recovery_contract
+
+    recovery_contract(cfg, contract)
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     try:
         rt.require_consensus(digest, "Training contract")
@@ -674,6 +677,7 @@ def train(config, stop_after=0):
                         "fvtr-training-v8",
                         "fvtr-training-v9",
                         "fvtr-training-v10",
+                        "fvtr-training-v11",
                     ):
                         state.update(
                             best_pose=best_pose,

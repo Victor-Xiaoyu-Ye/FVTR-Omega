@@ -90,6 +90,8 @@ def config_for_evaluation(config, spec, *, primary=False):
                 "detail_metrics",
                 "synchronized_errors",
                 "preview_sample_indices",
+                "refinement_diagnostics",
+                "consolidate_windows",
                 "at_steps",
             )
         }
@@ -118,6 +120,7 @@ def contract_evaluations(contract):
         "fvtr-training-v8",
         "fvtr-training-v9",
         "fvtr-training-v10",
+        "fvtr-training-v11",
     ):
         metrics = ("depth_absrel", "camera_relative_rotation_deg", "scene_point_l1")
         return [("val", metrics), ("val_8v", metrics)]

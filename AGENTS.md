@@ -10,9 +10,14 @@ show a clear gain. Do not treat this as failure of all HR features or make its
 Do not endlessly sweep one loss/LR: use bounded diagnostics, then decide how to
 advance the overall roadmap. Record encoder/token attribution and matched
 Omega/DA3 quality/latency as outstanding evidence, not completed work.
-doc/EXPERIMENT_RECOVERY_V13.md records the next matched fusion-location design;
-it is not yet a runnable v13 implementation. No old command may be relabeled
-v13. Reference loss layout/mask pitfalls are documented and regression-tested;
+v13 is implemented on main: train_recovery_suite.sh runs late/pyramid, each
+64-step engineering gate -> exact resume to1000 -> independent inference timing,
+then compares fixed windows and skip-off previews. Read doc/EXPERIMENT_RECOVERY_V13.md.
+Both arms use the pinned v12 control final1000, data seed3409, no extra detail loss,
+same432128 new parameters; new training schema v11 prevents cross-arm resume.
+Finite quality regression is recorded separately from engineering completion;
+no automatic model/multiframe promotion. Local checks do not imply cluster completion.
+Reference loss layout/mask pitfalls are documented and regression-tested;
 do not copy those losses or claim they caused our v12 blur. Preserve the same
 reference/frame identities, full weight initialization and engineering gates.
 

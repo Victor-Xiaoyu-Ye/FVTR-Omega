@@ -62,6 +62,7 @@ def read_complete(storage, roots, world, nodes):
                 "fvtr-training-v8",
                 "fvtr-training-v9",
                 "fvtr-training-v10",
+                "fvtr-training-v11",
             )
             or contract.get("world_size") != world
             or run.get("contract_sha256") != digest
@@ -151,4 +152,71 @@ def read_complete(storage, roots, world, nodes):
         checked_unix=time.time(),
         verification="pointer metadata, object size and Publisher SHA receipts; no fresh checkpoint rehash",
         **identity,
+    )
+
+
+def read_measurement_complete(storage, roots, world, nodes):
+    """All measurement replicas and launcher exits must be durably published."""
+    if len(set(roots)) != 2 or nodes < 1 or world < nodes or world % nodes:
+        raise ValueError("Invalid measurement completion destinations/topology")
+
+    def read(root, name):
+        return json.loads(storage.read_control(join(root, name)))
+
+    expected = None
+    for root in roots:
+        times = []
+        for rank in range(world):
+            prefix = "" if rank == 0 else f"workers/rank{rank}/"
+            result = read(root, prefix + "measurement.json")
+            status = read(root, prefix + "rank_status.json")
+            receipt = read(root, prefix + "publication_status.json")
+            identity = result["model_identity"]
+            if (
+                result.get("schema") != "fvtr-reconstruction-measurement-v1"
+                or result.get("status") != "complete"
+                or result["environment"]["rank"] != rank
+                or result["environment"]["world_size"] != world
+                or status.get("rank") != rank
+                or status.get("status") != "complete"
+                or receipt.get("status") != "synced"
+                or receipt.get("errors") != []
+                or _timestamp(receipt["unix_time"]) < _timestamp(status["unix_time"])
+                or not _sha(identity.get("sha256"))
+                or not _sha(identity.get("contract_sha256"))
+                or sorted(r["environment"]["rank"] for r in result["all_ranks"])
+                != list(range(world))
+            ):
+                raise ValueError(f"Measurement rank {rank} is not complete/published")
+            digest = hashlib.sha256(
+                json.dumps(result["all_ranks"], sort_keys=True).encode()
+            ).hexdigest()
+            current = dict(
+                step=identity["step"],
+                sha256=identity["sha256"],
+                contract_sha256=identity["contract_sha256"],
+                measurement_sha256=digest,
+            )
+            if expected is not None and expected != current:
+                raise ValueError("Measurement ranks/destinations disagree")
+            expected = current
+            times.append(status["unix_time"])
+        per_node = world // nodes
+        for node in range(nodes):
+            launcher = read(root, f"launcher/node{node}/exit.json")
+            if launcher.get("exit_code") != 0 or _timestamp(
+                launcher["unix_time"]
+            ) < max(times[node * per_node : (node + 1) * per_node]):
+                raise ValueError(
+                    f"Measurement node {node} has no successful launcher exit"
+                )
+    return dict(
+        schema="fvtr-measurement-completion-v1",
+        status="passed",
+        world=world,
+        nodes=nodes,
+        step=expected["step"],
+        contract_sha256=expected["contract_sha256"],
+        checkpoint=expected,
+        checked_unix=time.time(),
     )

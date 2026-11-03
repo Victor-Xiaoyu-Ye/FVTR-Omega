@@ -37,6 +37,7 @@ def prepare(
             if digest != run["contract_sha256"] or contract.get("schema") not in (
                 "fvtr-training-v9",
                 "fvtr-training-v10",
+                "fvtr-training-v11",
             ):
                 raise ValueError("Resume run contract identity differs")
             initialization = contract["initialization"]

@@ -36,6 +36,7 @@ def assess_metrics(rows, step, contract, resources, elapsed_seconds):
         "fvtr-training-v8",
         "fvtr-training-v9",
         "fvtr-training-v10",
+        "fvtr-training-v11",
     ):
         required += quality_metrics(contract["train"], contract["views"])[1:]
     else:
@@ -83,6 +84,7 @@ def assess_metrics(rows, step, contract, resources, elapsed_seconds):
                 f"Online data wait exceeds 70%: {wait_fraction:.1%}; optimize input before the long run"
             )
         quality = {}
+        regressions = []
         for phase, quality_names in contract_evaluations(contract):
             starts = [r for r in rows if r.get("phase") == phase and r["step"] == 0]
             ends = [r for r in rows if r.get("phase") == phase and r["step"] == step]
@@ -90,14 +92,16 @@ def assess_metrics(rows, step, contract, resources, elapsed_seconds):
                 raise ValueError(f"Missing initial or soak evaluation: {phase}")
             start, end = starts[0], ends[0]
             for metric in quality_names:
-                if (
-                    not _finite(start.get(metric))
-                    or not _finite(end.get(metric))
-                    or end[metric] > 1.10 * start[metric]
-                ):
+                if not _finite(start.get(metric)) or not _finite(end.get(metric)):
                     raise ValueError(
-                        f"Soak quality regressed by over 10%: {phase}/{metric}"
+                        f"Missing/nonfinite soak quality: {phase}/{metric}"
                     )
+                if end[metric] > 1.10 * start[metric]:
+                    if contract["schema"] != "fvtr-training-v11":
+                        raise ValueError(
+                            f"Soak quality regressed by over 10%: {phase}/{metric}"
+                        )
+                    regressions.append(f"{phase}/{metric}")
             quality[phase] = {key: end[key] for key in quality_names}
         remaining = contract["train"]["steps"] - step
         # Elapsed wall includes reload, validation and publication; use a 25% buffer.
@@ -117,6 +121,12 @@ def assess_metrics(rows, step, contract, resources, elapsed_seconds):
         if elapsed_seconds <= 0 or not math.isfinite(forecast_days):
             raise ValueError("Invalid elapsed time for the training forecast")
         report.update(quality=quality, estimated_remaining_days=forecast_days)
+        if contract["schema"] == "fvtr-training-v11":
+            report.update(
+                quality_status="regressed" if regressions else "within_guard",
+                quality_regressions=regressions,
+                automatic_model_promotion=False,
+            )
     report["estimated_checkpoint_bytes"] = max(
         r["estimated_checkpoint_bytes"] for r in resources
     )
@@ -149,6 +159,7 @@ def read_gate(storage, roots, step, world, elapsed_seconds):
             "fvtr-training-v8",
             "fvtr-training-v9",
             "fvtr-training-v10",
+            "fvtr-training-v11",
         ):
             raise ValueError("Pilot world size or longrun contract differs")
         for rank in range(world):
@@ -162,7 +173,8 @@ def read_gate(storage, roots, step, world, elapsed_seconds):
                 or status["status"]
                 != (
                     "complete"
-                    if contract["schema"] in ("fvtr-training-v9", "fvtr-training-v10")
+                    if contract["schema"]
+                    in ("fvtr-training-v9", "fvtr-training-v10", "fvtr-training-v11")
                     and step == contract["train"]["steps"]
                     else "paused"
                 )

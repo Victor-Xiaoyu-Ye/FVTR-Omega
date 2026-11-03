@@ -88,8 +88,16 @@ class GeometryBackend(nn.Module):
             with torch.random.fork_rng(devices=[]):
                 self.depth_skip = DepthSkip(depth_skip)
 
-    def forward(self, tokens, grid_hw, images, encoder_features=None):
+    def forward(
+        self,
+        tokens,
+        grid_hw,
+        images,
+        encoder_features=None,
+        refinement_diagnostics=False,
+    ):
         features, start = self.aggregator(tokens, grid_hw)
+        diagnostics = {} if refinement_diagnostics else None
         # Preserve pretrained FP32 heads; only the external grid is new.
         with torch.autocast(device_type=images.device.type, enabled=False):
             pose = self.camera_head(features, patch_token_start=start)
@@ -101,10 +109,16 @@ class GeometryBackend(nn.Module):
                 depth_feature_upsampler=getattr(self, "depth_upsampler", None),
                 depth_feature_refiner=getattr(self, "depth_skip", None),
                 encoder_features=encoder_features,
+                diagnostics=diagnostics,
             )
         depth_key = (
             "depth"
             if getattr(self, "depth_upsampler", None) is not None
             else "depth_coarse"
         )
-        return dict(pose_enc=pose, confidence_coarse=conf, **{depth_key: depth[..., 0]})
+        result = dict(
+            pose_enc=pose, confidence_coarse=conf, **{depth_key: depth[..., 0]}
+        )
+        if diagnostics is not None:
+            result["refinement"] = diagnostics
+        return result

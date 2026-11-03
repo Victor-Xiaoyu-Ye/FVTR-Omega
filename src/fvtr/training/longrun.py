@@ -36,6 +36,7 @@ def source_fingerprint(project=None, scientific_only=False):
             "src/fvtr/training/evaluation_specs.py",
             "src/fvtr/training/evaluation_protocol.py",
             "src/fvtr/training/depth_detail.py",
+            "src/fvtr/training/refinement.py",
         }
         files = [
             p

@@ -74,10 +74,9 @@ def load_inference_weights(
     requested = {k: v for k, v in model_config.items() if not k.endswith("_checkpoint")}
     source_policy = dict(requested)
     if initialize_depth_skip:
-        from fvtr.models.depth_skip import CONFIG
+        from fvtr.models.depth_skip import skip_placement
 
-        if source_policy.pop("depth_skip", None) != CONFIG:
-            raise ValueError("Only the explicit v1 depth skip extension is allowed")
+        skip_placement(source_policy.pop("depth_skip", None))
         if contract["model"] == requested:
             # A later stage must retain an already trained skip, never reset it.
             source_policy = requested

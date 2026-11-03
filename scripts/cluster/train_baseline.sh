@@ -172,6 +172,8 @@ elif [[ "${TASK_MODE}" == measure ]]; then
   fi
   [[ "${MEASURE_TIMING_ONLY:-0}" == 0 || "${MEASURE_TIMING_ONLY:-0}" == 1 ]] || exit 2
   if [[ "${MEASURE_TIMING_ONLY:-0}" == 1 ]]; then TASK_ARGS+=(--timing-only); fi
+  [[ "${MEASURE_COMPONENTS:-0}" == 0 || "${MEASURE_COMPONENTS:-0}" == 1 ]] || exit 2
+  if [[ "${MEASURE_COMPONENTS:-0}" == 1 ]]; then TASK_ARGS+=(--profile-components); fi
   # Final exit still double-publishes logs; stop background traffic for timing.
   kill "${SYNC_PID}" 2>/dev/null || true
   wait "${SYNC_PID}" 2>/dev/null || true

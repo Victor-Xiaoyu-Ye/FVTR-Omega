@@ -6,12 +6,14 @@ import os
 from pathlib import Path
 import platform
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import torch
 import yaml
 
 from fvtr.benchmark import benchmark_model
+from fvtr.component_benchmark import profile_components
 from fvtr.data.factory import create_dataset
 from fvtr.io.artifacts import Publisher, atomic_json, sha256
 from fvtr.io.inference_checkpoint import load_inference_weights
@@ -103,6 +105,7 @@ def main():
     parser.add_argument("--config", required=True)
     parser.add_argument("--source-receipt")
     parser.add_argument("--timing-only", action="store_true")
+    parser.add_argument("--profile-components", action="store_true")
     parser.add_argument("--windows-per-protocol", type=int, default=3)
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--iterations", type=int, default=50)
@@ -296,6 +299,14 @@ def main():
                         **measured,
                     )
                 )
+                if args.profile_components:
+                    timing[-1]["component_profile"] = collective_call(
+                        rt,
+                        "Separate component profile",
+                        lambda images=batch["images"]: profile_components(
+                            model, images, rt, bf16=cfg["train"]["bf16"]
+                        ),
+                    )
                 collective_call(
                     rt,
                     "Timing report write",
@@ -345,7 +356,10 @@ def main():
         status = "complete"
     finally:
         try:
-            atomic_json(local / "rank_status.json", dict(rank=rt.rank, status=status))
+            atomic_json(
+                local / "rank_status.json",
+                dict(rank=rt.rank, status=status, unix_time=time.time()),
+            )
         finally:
             try:
                 if publisher is not None:

@@ -7,7 +7,7 @@
 阈值变成永久停工条件，也不跳过新帧数/SP的身份与梯度验证。
 `tests/test_detail_invariants.py`覆盖逐像素变换、无效GT/预测孔洞与梯度隔离，防止参考loss的
 width-norm/Sobel邻域污染被迁入。当前训练实现和v12契约不变。
-v13分层融合与输出诊断仍为设计，实际实现必须更新模型入口、严格初始化、契约、恢复和报告。
+v13已同步实现模型入口、严格初始化、schema v11恢复契约、输出诊断、比较报告与独立推理测量，详见下方增量说明。
 
 ## v12 边缘质量归因，2026-11-02
 
@@ -127,6 +127,15 @@ tests/                          接口与故障行为测试
 ```
 
 ## 当前模型契约
+
+2026-11-03 v13增量：`depth_skip.version=2`显式指定`placement=late|pyramid`。
+两臂使用同形状S2/S3 adapter、同432128参数；旧v1继续表示末端融合。
+pyramid在DPT四级scratch投影之后、refinenet融合之前将S2/S3分别加到level1/2；
+相机不经过旁路，置信度保留原融合路径，因此pyramid需计算两次fusion，计时不能假定等成本。
+诊断只在no_grad评估的固定预览打开，额外解码同权重关闭旁路的depth，保留同pose/K/GT尺度。
+`refinement`输出不进入训练loss或主计时；全48窗口按样本ID聚合至rank0，六预览仍由所属rank保存。
+训练schema v11固定两臂位置、诊断策略和数据pin，旧权重strict迁移仅允许完整新skip模块缺失。
+v13的最终质量回退记录独立于工程完成，不自动推广模型。另见[实验协议](EXPERIMENT_RECOVERY_V13.md)。
 
 输入 RGB `[B,V,3,H,W]`，范围 `[0,1]`。基线输入 `[256,448]`，H/W 为 64 倍数。FastViTHD 使用官方五级结构，取分类扩展 `conv_exp` 前的 S4：stride 64、1536 通道。前端 checkpoint 中仅显式丢弃分类扩展和分类 head；所有使用到的参数 strict load。
 

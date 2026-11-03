@@ -12,6 +12,7 @@ from .evaluation_groups import load_groups
 from .depth_detail import detail_policy, detail_sums, detail_values
 from .evaluation_specs import VIEW_COUNTS, protocol_version
 from .observability import preview
+from .refinement import refinement_policy, diagnose, consolidate_rows
 
 METRICS = (
     "loss",
@@ -90,6 +91,9 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
     if label not in labels:
         raise ValueError("Unsupported evaluation output label")
     detail = detail_policy(config.get("evaluation", {}).get("detail_metrics"))
+    refinement = refinement_policy(config)
+    if refinement and not detail:
+        raise ValueError("Refinement diagnostics require detail metrics")
     if detail and protocol_version(config) != 2:
         raise ValueError("Detail metrics require evaluation protocol_version=2")
     rows = []
@@ -132,6 +136,11 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                 error = None
                 try:
                     if index is not None:
+                        is_preview = (
+                            index in preview_indices
+                            if preview_indices is not None
+                            else not rows
+                        )
                         batch = move(
                             torch.utils.data.default_collate([dataset[index]]),
                             runtime.device,
@@ -141,7 +150,14 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                             dtype=torch.bfloat16,
                             enabled=config["train"]["bf16"],
                         ):
-                            prediction = model(batch["images"])
+                            prediction = model(
+                                batch["images"],
+                                **(
+                                    {"refinement_diagnostics": True}
+                                    if refinement and is_preview
+                                    else {}
+                                ),
+                            )
                         _, metrics, target = reconstruction_loss(
                             prediction,
                             batch,
@@ -189,6 +205,26 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                                 },
                             }
                         )
+                        if refinement and is_preview:
+                            off, diagnostic = diagnose(
+                                prediction, batch, target, config, detail
+                            )
+                            rows[-1]["refinement"] = diagnostic
+                            preview(
+                                publisher,
+                                step,
+                                batch,
+                                off,
+                                target,
+                                max_views=config.get("evaluation", {}).get(
+                                    "preview_views", 2
+                                ),
+                                label=f"{label}_skip_off" if label else "skip_off",
+                                scene_preview=config.get("evaluation", {}).get(
+                                    "scene_preview", False
+                                ),
+                                sample_index=index,
+                            )
                         if (
                             index in preview_indices
                             if preview_indices is not None
@@ -255,6 +291,10 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                     }
                 )
 
+        all_rows = None
+        if config.get("evaluation", {}).get("consolidate_windows", False):
+            all_rows = consolidate_rows(runtime.all_objects(rows), int(totals[0, -1]))
+
         def publish_windows():
             with publisher.lock:
                 atomic_json(
@@ -270,6 +310,21 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                         "samples": rows,
                     },
                 )
+                if all_rows is not None and runtime.rank == 0:
+                    atomic_json(
+                        publisher.source
+                        / "evaluations"
+                        / (label or "")
+                        / f"all_step_{step:08d}.json",
+                        {
+                            "step": step,
+                            "window_sha256": getattr(
+                                dataset, "window_fingerprint", None
+                            ),
+                            "world_size": runtime.world,
+                            "samples": all_rows,
+                        },
+                    )
 
         if synchronized_errors:
             synchronized_evaluation_action(

@@ -79,6 +79,7 @@ class DenseHead(nn.Module):
         depth_feature_upsampler: nn.Module | None = None,
         depth_feature_refiner: nn.Module | None = None,
         encoder_features: dict | None = None,
+        diagnostics: dict | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if patch_token_start is None:
             raise ValueError("patch_token_start is required for DenseHead")
@@ -88,14 +89,17 @@ class DenseHead(nn.Module):
         if frames_chunk_size is None or frames_chunk_size >= num_frames:
             return self._forward_impl(aggregated_tokens_list, images, patch_token_start, grid_hw=grid_hw,
                                       depth_feature_upsampler=depth_feature_upsampler,
-                                      depth_feature_refiner=depth_feature_refiner, encoder_features=encoder_features)
+                                      depth_feature_refiner=depth_feature_refiner, encoder_features=encoder_features,
+                                      diagnostics=diagnostics)
 
         assert frames_chunk_size > 0
 
         depth_chunks = []
         depth_conf_chunks = []
+        diagnostic_chunks = []
         for frames_start_idx in range(0, num_frames, frames_chunk_size):
             frames_end_idx = min(frames_start_idx + frames_chunk_size, num_frames)
+            chunk_diagnostics = {} if diagnostics is not None else None
             depth_chunk, depth_conf_chunk = self._forward_impl(
                 aggregated_tokens_list,
                 images,
@@ -105,10 +109,16 @@ class DenseHead(nn.Module):
                 grid_hw=grid_hw,
                 depth_feature_upsampler=depth_feature_upsampler,
                 depth_feature_refiner=depth_feature_refiner, encoder_features=encoder_features,
+                diagnostics=chunk_diagnostics,
             )
             depth_chunks.append(depth_chunk)
             depth_conf_chunks.append(depth_conf_chunk)
+            if chunk_diagnostics is not None:
+                diagnostic_chunks.append(chunk_diagnostics)
 
+        if diagnostics is not None:
+            diagnostics.update({k: torch.cat([chunk[k] for chunk in diagnostic_chunks], dim=1)
+                                for k in diagnostic_chunks[0]})
         return torch.cat(depth_chunks, dim=1), torch.cat(depth_conf_chunks, dim=1)
 
     def _forward_impl(
@@ -122,6 +132,7 @@ class DenseHead(nn.Module):
         depth_feature_upsampler: nn.Module | None = None,
         depth_feature_refiner: nn.Module | None = None,
         encoder_features: dict | None = None,
+        diagnostics: dict | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if frames_start_idx is not None and frames_end_idx is not None:
             images = images[:, frames_start_idx:frames_end_idx].contiguous()
@@ -148,10 +159,10 @@ class DenseHead(nn.Module):
             x = self.resize_layers[feature_idx](x)
             multi_scale_features.append(x)
 
-        fused = self.scratch_forward(multi_scale_features)
-        fused = self._apply_pos_embed(fused, width, height)
-
-        depth_features = fused
+        if diagnostics is not None and (torch.is_grad_enabled() or depth_feature_refiner is None):
+            raise ValueError("Refinement diagnostics require a skip and no_grad evaluation")
+        branch_stats = {} if diagnostics is not None else None
+        local_features = None
         if depth_feature_refiner is not None:
             if encoder_features is None:
                 raise ValueError("Encoder features required by depth refiner")
@@ -160,7 +171,19 @@ class DenseHead(nn.Module):
                 if frames_start_idx is not None:
                     value = value[:, frames_start_idx:frames_end_idx]
                 local_features[name] = value.reshape(batch_size * num_frames, *value.shape[2:])
-            depth_features = depth_feature_refiner(fused, local_features)
+        pyramid = getattr(depth_feature_refiner, "placement", "late") == "pyramid"
+        if pyramid:
+            levels = self.scratch_project(multi_scale_features)
+            fused = self.scratch_fuse(levels)
+            depth_features = self.scratch_fuse(depth_feature_refiner.pyramid(levels, local_features, branch_stats))
+            depth_features = self._apply_pos_embed(depth_features, width, height)
+        else:
+            fused = self.scratch_forward(multi_scale_features)
+        fused = self._apply_pos_embed(fused, width, height)
+        if not pyramid:
+            depth_features = fused
+            if depth_feature_refiner is not None:
+                depth_features = depth_feature_refiner(fused, local_features, diagnostics=branch_stats)
         depth_features = depth_feature_upsampler(depth_features) if depth_feature_upsampler is not None else depth_features
         depth_logits = self.proj(depth_features)
         depth_logits = F.pixel_shuffle(depth_logits, self.final_shuffle_factor)
@@ -175,6 +198,11 @@ class DenseHead(nn.Module):
 
         depth = depth.view(batch_size, num_frames, *depth.shape[1:])
         depth_conf = depth_conf.view(batch_size, num_frames, *depth_conf.shape[1:])
+        if diagnostics is not None:
+            off_features = depth_feature_upsampler(fused) if depth_feature_upsampler is not None else fused
+            off = F.pixel_shuffle(self.proj(off_features), self.final_shuffle_factor).exp()
+            diagnostics["depth_skip_off"] = off[:, 0].reshape(batch_size, num_frames, *off.shape[-2:])
+            diagnostics.update({k: value.reshape(batch_size, num_frames) for k, value in branch_stats.items()})
 
         if depth.dtype != torch.float32 or depth_conf.dtype != torch.float32:
             raise TypeError(f"DenseHead outputs must be fp32, got depth={depth.dtype}, conf={depth_conf.dtype}")
@@ -191,13 +219,19 @@ class DenseHead(nn.Module):
         return x + pos_embed
 
     def scratch_forward(self, features: list[torch.Tensor]) -> torch.Tensor:
+        return self.scratch_fuse(self.scratch_project(features))
+
+    def scratch_project(self, features: list[torch.Tensor]) -> list[torch.Tensor]:
         layer_1, layer_2, layer_3, layer_4 = features
 
         layer_1_rn = self.scratch.layer1_rn(layer_1)
         layer_2_rn = self.scratch.layer2_rn(layer_2)
         layer_3_rn = self.scratch.layer3_rn(layer_3)
         layer_4_rn = self.scratch.layer4_rn(layer_4)
+        return [layer_1_rn, layer_2_rn, layer_3_rn, layer_4_rn]
 
+    def scratch_fuse(self, levels: list[torch.Tensor]) -> torch.Tensor:
+        layer_1_rn, layer_2_rn, layer_3_rn, layer_4_rn = levels
         out = self.scratch.refinenet4(layer_4_rn, size=layer_3_rn.shape[2:])
         out = self.scratch.refinenet3(out, layer_3_rn, size=layer_2_rn.shape[2:])
         out = self.scratch.refinenet2(out, layer_2_rn, size=layer_1_rn.shape[2:])
