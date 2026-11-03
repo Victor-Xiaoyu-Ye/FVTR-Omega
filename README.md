@@ -1,9 +1,16 @@
 # FVTR-Omega
 
-当前入口（2026-11-02）：[ScanNet++边缘细化四组对照](doc/EXPERIMENT_DETAIL_V12.md)。
-`train_detail_suite.sh`顺序执行同预算继续微调、边缘多尺度监督、S2/S3旁路、组合四组，
-均从已完成ScanNet++final1000初始化，各64步检查后续至1000；自动保存GT/深度/点云与跨组报告。
-暂不自动扩到多帧/SP；以下按日期保留历史设置。
+当前入口（2026-11-03）：[项目总路线与进度台账](doc/PROJECT_ROADMAP.md)。
+v12四组已完成，主要收益来自继续训练；新增细节loss收益微弱，末端S2/S3旁路未证明有效，
+见[结果复盘](doc/RESULT_DETAIL_V12.md)。下一步是[v13恢复路径设计](doc/EXPERIMENT_RECOVERY_V13.md)：
+比较末端与分层融合并记录支路贡献，运行实现尚待完成；不能用v12命令代替。
+后续持续推进原生高分辨率4/8/16帧、HR Memory、Scene Token、SP与真实推理加速，
+各自保留独立证据；单次细节消融失败不代表整条路线失败。
+
+以下按日期保留历史设置。数据/架构/完成状态以总路线和最新实验文档为准。
+
+2026-11-02：[ScanNet++边缘细化四组对照](doc/EXPERIMENT_DETAIL_V12.md)。
+`train_detail_suite.sh`完成control/loss/skip/combined四组各64→1000步及比较报告。
 
 2026-10-30：本轮改用 [ScanNet++ v2 原生高分辨率双帧实验](doc/EXPERIMENT_SCANNETPP_V11.md)。
 沿用 HR2 整模权重，1752×1168 内容补边至1792×1216，集群分片审计、64步检查后自动续至1000步，
@@ -47,7 +54,10 @@ OBS 中的处理后 DL3DV 是两个根目录的组合。RGB/camera 在 `DL3DV_v1
 
 平台会回收持续两小时利用率低于2%的作业。分配NPU的长CPU处理默认使用 [统一计算保活入口](doc/CPU_JOBS.md)，覆盖补齐和训练前准备，每卡持续GEMM并记录实际利用率；正式模型运行前停止释放。仅占显存已确认不能满足此条件。
 
-当前新实验入口是main上的 `scripts/cluster/train_upsampling_suite.sh`，三节点启动及测量命令见[v10协议](doc/EXPERIMENT_UPSAMPLING_V10.md)。历史 `train_acceleration_suite.sh` 的v9/归因控制保持独立。两套suite都按64/1000检查和完整恢复自动续训，完成全rank双写后换组。本机尚未提交v10集群作业。WAI补齐/审计属于数据历史工作，本阶段不增加reader或混训。v8已完成，历史启动过程见[v8入口](doc/EXPERIMENT_V8.md#集群准备与启动)；以下保留v5/pilot说明，已有依赖无需重建。
+最近完成的入口是main上的 `scripts/cluster/train_detail_suite.sh`，结果见[v12复盘](doc/RESULT_DETAIL_V12.md)。
+下一轮入口以[v13设计](doc/EXPERIMENT_RECOVERY_V13.md)完成实现后的状态为准，目前没有v13启动命令。
+`train_upsampling_suite.sh`和`train_acceleration_suite.sh`保留v10及v9历史协议，不能混用初始化、数据和恢复身份。
+以下保留v5/pilot启动说明；已有依赖无需因文档更新重建。
 
 v5 本次使用 3 节点 × 8 NPU，节点数可随平台分配更改。直接运行 `scripts/cluster/train_full_adapter.sh`：三个节点分片审计场景和验证窗口，node 0 校验汇总、导出 adapter 并双写输入，然后一起进入训练。按用户要求，准备阶段所有节点的每张卡默认保留 256 MiB 显存缓冲区，训练前退出占用进程并确认释放。所有处理都在集群完成，无需本地上传输入压缩包。完整命令和 Ω 对照见 [v5 实验](doc/EXPERIMENT_V5.md)；以下旧 pilot 的模型依赖 v1 已有副本可直接复用。
 

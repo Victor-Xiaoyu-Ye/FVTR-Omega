@@ -1,5 +1,21 @@
 # Working agreement
 
+2026-11-03: user explicitly requests staged incorporation of reference-repo
+lessons while preserving overall reconstruction-acceleration progress. Read
+doc/PROJECT_ROADMAP.md before preparing or reviewing any experiment, and update
+it plus PROJECT_CONTEXT.md at each stage. Distinguish implemented, locally tested,
+cluster-complete and quality-validated. v12 is complete; its late skip did not
+show a clear gain. Do not treat this as failure of all HR features or make its
+10% edge screening target a permanent block on multiframe/SP preparation.
+Do not endlessly sweep one loss/LR: use bounded diagnostics, then decide how to
+advance the overall roadmap. Record encoder/token attribution and matched
+Omega/DA3 quality/latency as outstanding evidence, not completed work.
+doc/EXPERIMENT_RECOVERY_V13.md records the next matched fusion-location design;
+it is not yet a runnable v13 implementation. No old command may be relabeled
+v13. Reference loss layout/mask pitfalls are documented and regression-tested;
+do not copy those losses or claim they caused our v12 blur. Preserve the same
+reference/frame identities, full weight initialization and engineering gates.
+
 2026-11-02: user authorized the detail-quality follow-up on main. Read
 doc/EXPERIMENT_DETAIL_V12.md. Four matched native ScanNet++ two-view arms
 (control/loss/skip/combined), each fresh-initialized from pinned v11 final1000,

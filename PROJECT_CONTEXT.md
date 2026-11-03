@@ -1,5 +1,25 @@
 # Project context
 
+## Current roadmap and v12 results, 2026-11-03
+
+- 当前状态统一见[PROJECT_ROADMAP](doc/PROJECT_ROADMAP.md)。用户要求吸收参考经验并逐步加模块，
+  每轮同时维护全项目进度；局部质量问题不能导致无限loss扫描或忘记多帧/SP/速度与论文证据。
+- v12 detail_20261102_01四组各1000步已完成，本地重算与suite比较一致。
+  control/loss/skip/combined双帧AbsRel=.073509/.072832/.073977/.073568，
+  边缘AbsRel=.169798/.169758/.170454/.169620。主要增益来自继续训练，新增方案未通过该轮10%边缘目标。
+  详见[结果](doc/RESULT_DETAIL_V12.md)。原生细节仍软；旁路有梯度不等于有效贡献。
+- 下一稳定父权重选v12 control final1000，SHA a559ef07fefd3669f16e5291c1890730d5e3aa8ba46478428cffdee2df1622cc。
+  v13登记末端/分层融合的同预算对照及coarse/skip-off诊断设计；尚未实现运行入口或提交集群，
+  不把已完成v12重新标成v13。详细状态见[设计](doc/EXPERIMENT_RECOVERY_V13.md)。
+- 参考repo自身仍有过平滑记录；这次CPU原函数探针发现边缘loss维度与mask污染问题。
+  我们未使用该函数，同例detail loss=0；新增独立不变量回归避免未来迁移引入，未改变训练loss语义。
+  [经验清单](doc/REFERENCE_DETAIL_LESSONS.md)区分已证据、条件风险与待测设计。
+- 共视4/8/16窗口和SP等价性可独立准备，但原生ScanNet++当前快照仍只有帧对，正式扩帧须新审计。
+  全局token预算/完整多帧几何/真实推理时延保持总目标；encoder-token三臂、Ω/DA3同协议及表面/泛化比较仍欠证据。
+- 本轮代码层仅增加监督不变量测试，运行源码/已有配置未变。下面各日期的“尚未提交”是当时状态，不覆盖本段。
+- 本地5项新不变量用例与8项原v12模型/初始化/分帧用例合计13项通过，基础lint/格式/diff检查通过。
+  不将此结果作为新结构或真实910B验证；v13仍处于设计登记状态。
+
 ## Detail quality attribution v12, 2026-11-02
 
 - v10四组与ScanNet++适应证明整体几何提升；同分辨率的多帧边缘收益仅约1%。
