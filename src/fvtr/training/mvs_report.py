@@ -95,9 +95,9 @@ def build_report(storage, roots, output, *, expected_dataset=None):
     if expected_dataset is not None and dataset != expected_dataset:
         raise ValueError(f"Review dataset differs: {dataset} != {expected_dataset}")
     description = DATASET_LABELS[dataset]
-    if config["data"].get("views") != 2:
+    if config["data"].get("views") not in (2, 4):
         raise ValueError(
-            "This before/after report requires a two-view primary protocol"
+            "This before/after report requires a two/four-view primary protocol"
         )
     metrics = [
         json.loads(line)
@@ -177,7 +177,7 @@ def build_report(storage, roots, output, *, expected_dataset=None):
         training=config["train"],
         model=contract["model"],
         evaluations=primary,
-        extra_evaluations=[r for r in metrics if r.get("phase") == "val_1v"],
+        extra_evaluations=[r for r in metrics if r.get("phase", "").startswith("val_")],
         preview_indices=indices,
         source_roots=roots,
         interpretation=description["interpretation"],
@@ -211,13 +211,40 @@ def _render(summary, cases):
         a, b = before.get(key), after.get(key)
         show = lambda x: f"{x:.5f}" if isinstance(x, (int, float)) else "未提供"
         rows.append(f"<tr><td>{label}</td><td>{show(a)}</td><td>{show(b)}</td></tr>")
+    nested = []
+    extra_rows = summary.get("extra_evaluations", [])
+    for phase in sorted({r["phase"] for r in extra_rows}):
+        values = sorted(
+            [r for r in extra_rows if r["phase"] == phase], key=lambda r: r["step"]
+        )
+        if (
+            not values
+            or values[0]["step"] != 0
+            or values[-1]["step"] != summary["final_step"]
+        ):
+            raise ValueError("Nested evaluation needs both step0 and final results")
+        body = []
+        for key, label in labels.items():
+            a, b = values[0].get(key), values[-1].get(key)
+            show = lambda x: (
+                f"{x:.5f}" if isinstance(x, (int, float)) else "不适用/未提供"
+            )
+            body.append(
+                f"<tr><td>{label}</td><td>{show(a)}</td><td>{show(b)}</td></tr>"
+            )
+        nested.append(
+            f"<h3>嵌套 {html.escape(phase.removeprefix('val_'))} 验证</h3>"
+            "<table><tr><th>指标</th><th>step 0</th><th>final</th></tr>"
+            + "".join(body)
+            + "</table>"
+        )
     cards = []
     for n, case in enumerate(cases):
         info = case["before"]["sample"]
         cards.append(f'''<section class="case"><h2>场景 {html.escape(info["scene_id"])}
         <small>固定窗口 {case["index"]} · {html.escape(" / ".join(info["frame_ids"]))}</small></h2>
         <p class="columns">每行依次：RGB　｜　GT 深度　｜　预测深度（全图）　｜　AbsRel 误差（蓝 0 → 红 ≥1）</p>
-        <h3>HR2 初始化 · step 0</h3><img src="{case["before"]["image"]}" alt="初始化预测与GT">
+        <h3>完整父权重初始化 · step 0</h3><img src="{case["before"]["image"]}" alt="初始化预测与GT">
         <h3>{dataset_name} 微调 · step {summary["final_step"]}</h3><img src="{case["after"]["image"]}" alt="微调预测与GT">
         <div class="clouds"><div>GT<canvas data-case="{n}" data-kind="target"></canvas></div>
         <div>初始化预测<canvas data-case="{n}" data-kind="before"></canvas></div>
@@ -262,7 +289,10 @@ canvas{display:block;width:100%;height:300px;background:#0d1726;touch-action:non
         + """</th></tr></thead><tbody>"""
         + "".join(rows)
         + """</tbody></table>
-<p class="note">数值来自完整固定验证窗口；下方为预先指定的定性样例，不按效果挑图。</p></section>"""
+<p class="note">数值来自完整固定验证窗口；下方为预先指定的定性样例，不按效果挑图。</p>"""
+        + "".join(nested)
+        + '<p class="note">不同帧数指标覆盖的帧集合不同，场景归一化尺度也可能不同；分别比较同协议 step 0 与 final。'
+        "嵌套验证不替代相同预算的双帧续训对照，不能把全部增益归因增加帧数。</p></section>"
         + "".join(cards)
         + """<section><details><summary>模型、数据、初始化与训练设置</summary><pre>"""
         + html.escape(json.dumps(settings, ensure_ascii=False, indent=2))
@@ -291,7 +321,10 @@ window.addEventListener('resize',()=>clouds.forEach((_,i)=>drawGroup(i)));
     return (
         page.replace("__DATASET__", dataset_name)
         .replace("__SUPERVISION__", supervision)
-        .replace("原生分辨率 · 双帧重建微调", f"{width}×{height} · 双帧重建微调")
+        .replace(
+            "原生分辨率 · 双帧重建微调",
+            f"{width}×{height} · {summary['data']['views']}帧重建微调",
+        )
         .replace(
             "1920×1080 内容，上下各补 4 像素至 1920×1088；",
             f"{width}×{height} 内容，网络输入 {net_w}×{net_h}；",

@@ -14,14 +14,14 @@ from fvtr.training.mvs_report import build_report, cloud_vertices
 from fvtr.training.observability import dashboard, preview
 
 
-def make_run(path, dataset="mvs_synth"):
+def make_run(path, dataset="mvs_synth", views=2):
     path.mkdir(parents=True)
     intrinsics = torch.tensor([[8.0, 0.0, 8.0], [0.0, 8.0, 8.0], [0.0, 0.0, 1.0]])[
         None, None
-    ].repeat(1, 2, 1, 1)
-    extrinsics = torch.eye(4)[None, None, :3].repeat(1, 2, 1, 1)
+    ].repeat(1, views, 1, 1)
+    extrinsics = torch.eye(4)[None, None, :3].repeat(1, views, 1, 1)
     y, x = torch.meshgrid(torch.arange(16), torch.arange(16), indexing="ij")
-    depth = (2 + x.float() / 16)[None, None].repeat(1, 2, 1, 1)
+    depth = (2 + x.float() / 16)[None, None].repeat(1, views, 1, 1)
     valid = torch.ones_like(depth, dtype=torch.bool)
     valid[:, :, :1] = False
     from fvtr.losses import scene_points
@@ -34,9 +34,9 @@ def make_run(path, dataset="mvs_synth"):
         points=scene_points(depth, extrinsics, intrinsics),
     )
     batch = dict(
-        images=torch.rand(1, 2, 3, 16, 16),
+        images=torch.rand(1, views, 3, 16, 16),
         scene_id=["0001"],
-        frame_ids=[("0002",), ("0004",)],
+        frame_ids=[(f"{2 * (i + 1):04d}",) for i in range(views)],
         supervision=[
             "ScanNet++ v2 rendered mesh GT"
             if dataset == "scannetpp"
@@ -63,7 +63,7 @@ def make_run(path, dataset="mvs_synth"):
                 sample_index=index,
             )
     config = dict(
-        data=dict(dataset=dataset, views=2, resolution=[16, 16]),
+        data=dict(dataset=dataset, views=views, resolution=[16, 16]),
         train=dict(steps=1000),
         evaluation=dict(preview_sample_indices=[0, 2]),
     )

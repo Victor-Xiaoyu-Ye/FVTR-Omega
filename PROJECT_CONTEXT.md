@@ -1,5 +1,26 @@
 # Project context
 
+## Native four-view continuation v14, 2026-11-04
+
+- 用户要求后续实验继续推进；main新增[四帧实验协议](doc/EXPERIMENT_MULTIFRAME_V14.md)。
+  不等待轻量诊断，保留较快的v13 Late架构，完整final1000权重c5760cd3…初始化新run。
+  原生1168×1752→pad1216×1792，固定4帧、SP1；loss/学习率/解冻范围不变，最多新增1000步。
+- 新共视窗口复用已发布v11逐帧审计，要求4帧两两都属于原共视pair图；保留ID、ordinal、首帧参考。
+  各节点分片准备；固定12×4窗口重读载荷SHA并检查全部12有向几何关系。
+  不满足四帧的场景显式排除，各split至少保留父快照80%，不自动降阈值。
+  独立snapshot与动态固定SHA配置；同窗口嵌套1/2/4v验证，不能与旧v13均值直接横比。
+- train_multiframe_v14.sh自动64步容量/梯度/发布检查→精确resume1000→全rank完成→
+  深度/GT/点云报告→独立1/2/4v计时→计时全rank完成。CPU阶段全卡计算保活、online读取、双写、DI沿用。
+  若4v OOM或reserved>85%停止，之后定位内存或做SP，不悄悄降档；不自动升8/16帧。
+- 3×8默认1000步为24000窗口/96000图，比双帧同step图像数翻倍。没有同预算2v续训对照，
+  不把所有收益归因帧数。先判断同协议step0→final的位姿/point收益和1/2v能力保留。
+- 数据reader变更使科学源码指纹改变，旧v13不得用此版本精确resume；推理诊断及新run严格初始化不受此限制。
+  尚未提交集群，未验证真实4v容量、吞吐或质量；本地OBS不可访问，交付脚本供用户启动。
+- 本地验证：新窗口/reader/报告最终28 tests、8 subtests通过；初始化/恢复/流程相关定向
+  49 tests、30 subtests通过；最后收尾工程门槛失败不启动计时的shell用例再次通过。
+  旧准备/轻量诊断回归已覆盖，新增代码lint、全部变更Python编译/YAML/shell/diff检查通过。
+  逐项核对本地导出的v13 final pointer和完整model policy与v14一致；未重新读取远端checkpoint载荷。
+
 ## Bounded recovery probe handoff, 2026-11-04
 
 - 用户授权先做一次轻量诊断，随后明确本地OBS不可访问，要求交付集群脚本。

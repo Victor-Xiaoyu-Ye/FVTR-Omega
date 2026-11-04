@@ -1,0 +1,153 @@
+# Materialized by prepare_multiframe_inputs.py with sealed data/window SHA256.
+model:
+  name: fastvithd_omega
+  encoder_checkpoint: ${FVTR_DEPS}/checkpoints/fastvithd_apple.safetensors
+  omega_checkpoint: ${FVTR_DEPS}/checkpoints/vggt_omega_1b_416_reproduce.pt
+  scene_parallel_size: 1
+  high_res_memory: false
+  activation_checkpointing: true
+  depth_upsampler:
+    type: pixelshuffle
+    scale: 4
+  freeze_encoder: false
+  freeze_backend: false
+  joint_finetune:
+    encoder_norm: frozen_stats
+  depth_skip:
+    version: 2
+    stages:
+    - s2
+    - s3
+    channels: 256
+    placement: late
+initialization:
+  full_model_receipt: ${FVTR_FULL_MODEL_RECEIPT}
+  expected_source_sha256: c5760cd3fec461e495394136d8fa342045356027f9bd1318c3f945c4172cb916
+  expected_source_step: 1000
+  expected_source_contract_sha256: 48b49c0c46c0dd1b0538e7bf597f125138dd414038780538aa83a207232cbadb
+data:
+  dataset: scannetpp
+  content_resolution:
+  - 1168
+  - 1752
+  manifest: ${FVTR_EXPERIMENT}/manifests/scannetpp.json
+  views: 4
+  resolution:
+  - 1216
+  - 1792
+  seed: 3409
+  max_stride: 8
+  backend: auto
+  io_retries: 6
+  min_valid_fraction: 0.1
+  invalid_geometry:
+    policy: error
+  window_policy: covisible4_v1
+evaluation:
+  protocol_version: 2
+  synchronized_errors: true
+  windows: ${FVTR_EXPERIMENT}/manifests/scannetpp_eval_4v.json
+  at_start: true
+  at_steps:
+  - 64
+  scene_preview: true
+  preview_views: 4
+  preview_sample_indices:
+  - 0
+  - 8
+  - 16
+  - 24
+  - 32
+  - 40
+  detail_metrics:
+    log_edge_threshold: 0.05
+  additional:
+  - name: 2v
+    views: 2
+    windows: ${FVTR_EXPERIMENT}/manifests/scannetpp_eval_2v.json
+    every: 250
+  - name: 1v
+    views: 1
+    windows: ${FVTR_EXPERIMENT}/manifests/scannetpp_eval_1v.json
+    every: 250
+  expected_data: {}
+  refinement_diagnostics:
+    version: 1
+    preview_only: true
+  consolidate_windows: true
+train:
+  seed: 3407
+  steps: 1000
+  warmup_steps: 50
+  learning_rate: 1.0e-05
+  weight_decay: 0.01
+  accumulation_steps: 1
+  scenes_per_rank: 1
+  workers: 2
+  loader_context: spawn
+  loader_timeout_seconds: 300
+  prefetch_factor: 1
+  bf16: true
+  gradient_clip: 1.0
+  save_every: 250
+  eval_every: 250
+  loss_weights:
+    depth: 1.0
+    camera: 1.0
+    gradient: 0.1
+    point: 0.5
+  sample_offset: 0
+  pose_metrics: true
+  parameter_groups:
+  - name: adapter
+    prefixes:
+    - adapter.
+    learning_rate: 1.0e-05
+    expected_parameters: 1579008
+  - name: encoder
+    prefixes:
+    - encoder.
+    learning_rate: 1.0e-06
+    expected_parameters: 121500576
+  - name: aggregator
+    prefixes:
+    - backend.aggregator.
+    learning_rate: 2.0e-06
+    expected_parameters: 604764160
+  - name: camera
+    prefixes:
+    - backend.camera_head.
+    learning_rate: 5.0e-06
+    expected_parameters: 203565065
+  - name: depth
+    prefixes:
+    - backend.dense_head.
+    learning_rate: 5.0e-06
+    expected_parameters: 32326672
+  - name: upsampler
+    prefixes:
+    - backend.depth_upsampler.
+    learning_rate: 1.0e-05
+    expected_parameters: 1123584
+  - name: detail_skip
+    prefixes:
+    - backend.depth_skip.
+    learning_rate: 1.0e-05
+    expected_parameters: 432128
+  detail_experiment: 1
+  recovery_experiment: 1
+longrun:
+  version: 1
+  local_keep_last: 3
+  minimum_free_gib: 60
+  publication_timeout_seconds: 1800
+  max_device_memory_fraction: 0.85
+runtime:
+  device: npu
+  output_dir: ${FVTR_RUN_DIR}
+  destinations:
+  - ${FVTR_CURRENT_OUTPUT}
+  - ${FVTR_MIRROR_OUTPUT}
+  require_dual_write: true
+  sync_seconds: 60
+  resume: false

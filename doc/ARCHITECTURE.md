@@ -1,5 +1,18 @@
 # 架构与修改规范
 
+## v14 原生高分辨率四帧，2026-11-04
+
+见[实验协议](EXPERIMENT_MULTIFRAME_V14.md)。模型参数结构不变，从v13 Late整模严格初始化。
+`data/scannet_windows.py`只定义确定性四帧clique策略；`io/scannet_multiframe.py`复用已封存逐帧审计，
+负责多节点准备、固定窗口12个方向几何检查、coverage排除报告与独立双写快照。
+`ScanNetPPOnline.window_policy=covisible4_v1`显式启用4帧训练/1、2、4帧嵌套验证；
+旧配置仍保持双帧限制，manifest与reader策略必须一致。所有源ID、ordinal、reference_index=0保持。
+不重定义像素变换/GT规则，不做全源RGB重复审计；online继续核对每个载荷SHA。
+生成后的配置固定新manifest及各窗口SHA，进入现有training-v11契约和科学源码指纹。
+父权重初始化与本run精确resume分开；不能用新科学源码resume旧v13。
+64步实际训练检验容量，超过85% reserved或非有限/发布失败停止；通过后自动1000步、报告与独立计时。
+本轮不实现/启用SP或8、16帧，后续根据容量和质量证据单独推进。
+
 ## 持续推进与参考经验，2026-11-03
 
 实验推进和整体状态以[项目总路线](PROJECT_ROADMAP.md)为入口；每轮必须保留问题、父权重、

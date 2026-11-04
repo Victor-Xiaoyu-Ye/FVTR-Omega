@@ -30,6 +30,7 @@ from .mvs_synth import (
     decode_depth,
 )
 from .sampling import InsufficientGeometryError, geometry_sampling_policy
+from .scannet_windows import POLICY, four_view_windows
 
 SCHEMA = "fvtr-scannetpp-v1"
 SUPERVISION = "ScanNet++ v2 rendered mesh GT z-depth; anonymous regions invalid; metric source; normalized scene evaluation"
@@ -209,7 +210,7 @@ def _checksum(value):
 
 
 class ScanNetPPOnline(SceneWindowDataset):
-    """Index-deterministic sampling exclusively from audited original-ID pairs."""
+    """Index-deterministic original-ID pairs or explicitly opted-in four-view cliques."""
 
     def __init__(
         self,
@@ -219,15 +220,21 @@ class ScanNetPPOnline(SceneWindowDataset):
         resolution=(1216, 1792),
         content_resolution=(1168, 1752),
         min_valid_fraction=0.1,
+        window_policy=None,
         **kwargs,
     ):
+        if window_policy not in (None, POLICY):
+            raise ValueError("Unsupported ScanNet++ window policy")
+        self.window_policy = window_policy
+        allowed = (1, 2, 4) if window_policy else (1, 2)
+        train_views = 4 if window_policy else 2
         if (
             split not in ("train", "val")
-            or views not in (1, 2)
-            or (split == "train" and views != 2)
+            or views not in allowed
+            or (split == "train" and views != train_views)
         ):
             raise ValueError(
-                "ScanNet++ supports two-view training and one/two-view evaluation"
+                "ScanNet++ requires two-view training (four-view with covisible4_v1) and supported evaluation views"
             )
         if min_valid_fraction != 0.1:
             raise ValueError(
@@ -272,6 +279,8 @@ class ScanNetPPOnline(SceneWindowDataset):
         )
         if any(self.manifest.get(key) != value for key, value in expected.items()):
             raise ValueError("Unsupported ScanNet++ manifest or geometry convention")
+        if self.manifest.get("window_policy") != self.window_policy:
+            raise ValueError("ScanNet++ manifest window policy differs")
         if (
             self.manifest.get("data_transform") != self.data_transform
             or self.manifest.get("data_transform_sha256")
@@ -353,6 +362,10 @@ class ScanNetPPOnline(SceneWindowDataset):
             seen.add(tuple(pair))
         if not seen or scene.get("pair_count", len(seen)) != len(seen):
             raise ValueError(f"Invalid ScanNet++ audited training pair count: {name}")
+        if self.window_policy:
+            windows = scene.get("training_windows")
+            if not windows or windows != four_view_windows(scene):
+                raise ValueError(f"Invalid ScanNet++ four-view cliques: {name}")
 
     def _scene_record(self, scene):
         if "record_path" not in scene:
@@ -391,6 +404,7 @@ class ScanNetPPOnline(SceneWindowDataset):
     def _validate_window_manifest(self, window_data):
         if (
             window_data.get("dataset") != "scannetpp"
+            or window_data.get("window_policy") != self.window_policy
             or window_data.get("data_transform") != self.data_transform
             or window_data.get("data_transform_sha256")
             != self.data_transform_fingerprint
@@ -404,7 +418,10 @@ class ScanNetPPOnline(SceneWindowDataset):
             return super().__getitem__(index)
         rng = np.random.default_rng(np.random.SeedSequence([self.seed, int(index)]))
         scene = self._scene_record(self.scenes[int(rng.integers(len(self.scenes)))])
-        pair = scene["training_pairs"][int(rng.integers(len(scene["training_pairs"])))]
+        candidates = scene[
+            "training_windows" if self.window_policy else "training_pairs"
+        ]
+        pair = candidates[int(rng.integers(len(candidates)))]
         return self._load_window(
             scene, [scene["frames"].index(f) for f in pair[: self.views]], index
         )
@@ -421,6 +438,12 @@ class ScanNetPPOnline(SceneWindowDataset):
     def _load_window(self, scene, ids, index):
         scene = self._scene_record(scene)
         chosen = [scene["frames"][i] for i in ids]
+        if self.window_policy and chosen not in [
+            window[: len(chosen)] for window in scene["training_windows"]
+        ]:
+            raise ValueError(
+                "ScanNet++ window is not a nested audited four-view clique"
+            )
         if len(chosen) == 2 and chosen not in scene["training_pairs"]:
             raise ValueError("ScanNet++ evaluation pair was not audited")
         loaded = [self._load_frame(scene, frame) for frame in chosen]

@@ -1,5 +1,20 @@
 # Working agreement
 
+2026-11-04 next stage: user authorized continued experiments. Read
+doc/EXPERIMENT_MULTIFRAME_V14.md. main now implements native ScanNet++ 4v,
+SP1, unchanged late architecture, full v13 late final1000 initialization.
+Build a new covisible4_v1 snapshot from the pinned published frame audit;
+all six pair edges required, original ordinals/reference preserved, fixed
+windows check all12 directions. No re-audit of the full RGB corpus. Explicit
+scene exclusions, >=80% parent split coverage, 48 nested1/2/4v windows.
+64-step capacity/stability gate -> exact resume1000 -> independent timing.
+No automatic8/16/SP launch or OOM-driven reduction of resolution/views.
+Data/window hashes are materialized into the config after sealed publication.
+New reader changes scientific source: do not resume oldv13 with newmain;
+strict full-weight initialization into a freshv14 run is intended.
+Local OBS remains inaccessible; local checks are not real NPU/OBS evidence.
+The older "four-frame preparation not implemented" paragraphs below are history.
+
 2026-11-04 follow-up: user authorized one bounded diagnostic and then requested
 a cluster script because local OBS is inaccessible. Read doc/DIAGNOSTIC_RECOVERY_V13.md.
 diagnose_recovery_v13.sh runs one pinned arm (default pyramid), six fixed 2v

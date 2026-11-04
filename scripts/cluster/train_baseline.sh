@@ -87,7 +87,16 @@ printf 'Dependency source (%s): %s\nDependency cache (%s): %s\n' "${DEPS_URL_ORI
 if [[ -n "${DEPS_MIRROR_URL:-}" ]]; then STAGE_ARGS+=(--root "${DEPS_MIRROR_URL}"); fi
 if [[ "${DEPS_REFRESH}" == 1 ]]; then STAGE_ARGS+=(--refresh); fi
 run_cpu_stage "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --local "${FVTR_DEPS}"
-if [[ "${RECOVERY_PROBE_PREPARE:-0}" == 1 ]]; then
+if [[ "${SCANNET_MULTIFRAME_PREPARE:-0}" == 1 ]]; then
+  run_cpu_stage "${PROJECT}/scripts/prepare_multiframe_inputs.py" \
+    --root "${EXPERIMENT_URL:?}" --root "${EXPERIMENT_MIRROR_URL:?}" \
+    --local "${FVTR_EXPERIMENT:?}" --parent-local "${SCANNET_PARENT_CACHE:?}" \
+    --parent-root "${SCANNET_PARENT_URL:?}" --parent-root "${SCANNET_PARENT_MIRROR_URL:?}" \
+    --nodes "${NNODES}" --node-rank "${NODE_RANK}" \
+    --attempt-id "${INPUT_ATTEMPT_ID:?}" --workers "${INPUT_WORKERS:-2}" \
+    --timeout "${INPUT_WAIT_SECONDS:-21600}" \
+    --config-template "${PROJECT}/configs/scannetpp_multiframe_v14.yaml" --config-output "${CONFIG:?}"
+elif [[ "${RECOVERY_PROBE_PREPARE:-0}" == 1 ]]; then
   run_cpu_stage "${PROJECT}/scripts/prepare_recovery_probe_inputs.py" \
     --local "${FVTR_EXPERIMENT:?Set the existing ScanNet++ cache}" \
     --root "${EXPERIMENT_URL:?Set published input root}" \
