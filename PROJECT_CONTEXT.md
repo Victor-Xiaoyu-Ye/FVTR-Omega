@@ -1,5 +1,32 @@
 # Project context
 
+## Independent queued continuation control v15, 2026-11-04
+
+- 用户希望在`multiframe_20261104_03`后排队不依赖其产物的新实验。选取已有证据欠账：
+  从v13共同父权重v12 control final1000（SHA a559ef07…、contract fa24d3b6…）训练无S2/S3旁路对照。
+  [完整方案](doc/EXPERIMENT_CONTINUATION_V15.md)。不等待v14权重、四帧manifest或质量结果。
+  8/16帧正式训练仍依赖四帧容量结果，本独立控制不成为后续结构准备的永久门槛。
+- 新配置`scannetpp_continuation_v15.yaml`模型与父v12 control一致，data seed3409/train seed3407、
+  六组LR、loss、1000步与v13两臂一致；默认3×8、原生2v，新增24000窗口/48000图。
+  使用现有v10契约和严格整模初始化，不修改模型/reader/trainer；科学源码应保持4fa81a52…。
+- `train_continuation_v15.sh`自动64步检查→精确resume1000→全rank/两目标验收→三模型计时→GT/深度/点云报告。
+  数据只复用已发布v11快照，不重审全库，不构造四帧；CPU环节均走全卡保活。
+- 训练后`measure_continuation_v15.sh`依次加载no_skip和已完成v13 Late/Pyramid的固定final权重，
+  在当前同一分配重新测1v/2v完整depth/camera/points，避免沿用旧硬件时延。
+  每种计时后必须全部rank/launcher完成并双写，再进入下一种。
+- `compare_continuation_v15.py`严格汇总无旁路各rank的48窗口，与历史两臂配对；双写比较HTML/JSON、
+  6案例18张GT/深度预览，附三份可旋转点云报告。node0构建，其他节点全卡保活等待并核验两目标。
+  历史科学源码不同、初始分数不一致或改world导致预算不同均显式报告，不据此声称严格源码因果或SOTA。
+- 为保护当前v14，交付源码包单独解压至`/cache/yexiaoyu/FVTR-Omega-v15`，训练缓存仍用已有/cache目录。
+  当前没有真实v15训练或提速结果；本地流程/比较/恢复校验不能替代910B运行。
+- 本地相关回归34项、22 subtests通过；报告顺序调整后v15定向15项通过，隔离报告目录再复查2项通过。
+  覆盖64→1000门槛/失败阻断、续训/测量恢复、3模型实际测量CLI路由、源码/预算差异标示、
+  全48窗口汇总、GT色域/帧匹配、三份点云报告、双目标发布与失败广播/等待校验。
+  最初3项测量测试缺少本地临时运行目录，补齐MEASURE_RUN_BASE测试参数后通过。
+  实际导出的旧v13元数据兼容性也已核对（新对照只构造测试元数据，不产生/声称新模型结果）。
+  Python/YAML编译、lint、Bash语法和diff检查通过；科学源码仍为63文件、SHA
+  `4fa81a5231e4b16856b93edee6bbfe0fbc10f3b2e9e6d5260c9ec9272869582a`。
+
 ## Small four-view preparation reuse optimization, 2026-11-04
 
 - 用户反馈准备约50分钟，授权仅做小范围复用优化。正常缓存回执仍核对两目标的配方身份与内容SHA，

@@ -1,5 +1,15 @@
 # Working agreement
 
+2026-11-04 user authorized an independent experiment queued after v14.
+Read doc/EXPERIMENT_CONTINUATION_V15.md. v15 trains one no-depth-skip control
+from the SAME pinned v12 control final1000 as completed v13 late/pyramid,
+same 2v data seed3409, schedule and1000 new steps. No v14 output dependency.
+Reuse published v11 inputs only;64-step gate -> exact resume1000 -> full-rank
+completion -> remeasure all3 models on this allocation -> paired GT/cloud report.
+Keep the active v14 source directory frozen; deliver v15 under a separate source
+directory. No model/trainer/data scientific changes are needed. Report historical
+scientific-source differences, initial mismatch and changed-world budgets honestly.
+
 2026-11-04 v14 second attempt reached publish_snapshot after merged geometry
 audit passed, then failed the record descriptor for e3e0617f98. The four-view
 writer added windows without enforcing the reader's 8 MiB record bound. Use

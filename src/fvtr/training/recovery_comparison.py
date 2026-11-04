@@ -185,13 +185,13 @@ def compare(documents):
     )
 
 
-def attach_measurements(result, documents, measurements):
+def attach_measurements(result, documents, measurements, *, arms=ARMS):
     if not measurements:
         return
-    if set(measurements) != set(ARMS):
-        raise ValueError("Provide both measurements or neither")
+    if set(measurements) != set(arms):
+        raise ValueError("Provide all selected measurements or none")
     reference = None
-    for arm in ARMS:
+    for arm in arms:
         doc = measurements[arm]
         pointer = documents[arm]["pointer"]
         identity = doc["model_identity"]
