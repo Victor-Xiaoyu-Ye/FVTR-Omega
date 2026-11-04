@@ -1,5 +1,19 @@
 # Working agreement
 
+2026-11-04: v13 recovery_20261103_01 results are reviewed. Read
+doc/RESULT_RECOVERY_V13.md and the updated roadmap. Both arms completed1000 steps;
+48-window comparison and 24-rank independent inference reproduce the suite JSON.
+Pyramid versus late: depth error -1.43%, edge error -0.31%, 2v latency +19.04%.
+Six-window skip-off contribution is weak despite nonzero gradients on all 1000 steps.
+Keep late as the faster control and pyramid as a quality candidate; no automatic
+promotion. Next suggested stage is one bounded bias/weight/feature-dependence
+diagnostic alongside real covisible 4/8/16-window preparation and 4v capacity checks;
+these are not yet implemented or launched. Current snapshot contains only pairs.
+Training export has rank0 receipts, not full worker/launcher or checkpoint bytes;
+recorded scientific source has 63 files versus 62 locally, without a file-level
+explanation. Do not claim full live publication/hash verification or exact local
+source equivalence. Runtime code was unchanged in this review.
+
 2026-11-03: user explicitly requests staged incorporation of reference-repo
 lessons while preserving overall reconstruction-acceleration progress. Read
 doc/PROJECT_ROADMAP.md before preparing or reviewing any experiment, and update

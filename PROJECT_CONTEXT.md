@@ -1,6 +1,30 @@
 # Project context
 
-## Current roadmap and v12 results, 2026-11-03
+## Current v13 results and next-stage bounds, 2026-11-04
+
+- 本次用户导出位于D:/中转站/fvtr_omega；recovery_20261103_01两组各连续1000步、
+  64步精确恢复、best=final1000，48窗口配对与每组24-rank独立推理完整，重算suite完全一致。
+  详见[结果](doc/RESULT_RECOVERY_V13.md)和[总台账](doc/PROJECT_ROADMAP.md)。
+- late/pyramid双帧AbsRel=.068566/.067585，边缘=.166074/.165557，相对旋转=.446221/.451333°。
+  对共同v12 control起点深度改善6.72%/8.06%；但没有同预算无旁路第三臂，不能全部归因新模块。
+  pyramid对late深度改善1.43%、边缘0.31%；32/48窗口、9/12场景深度更好，位姿略差。
+- 单卡独立SP1原生双帧P50=203.38/242.09ms（910B1，72 rank-window，中位数），pyramid慢19.04%。
+  dense head单独剖析多约38ms，对应当前保留confidence原路径后的额外fusion；不能相加剖析计时作精确占比。
+  训练峰值allocated=34.44/34.57GiB；DI=608.3/604.1 tokens/s/NPU，不是推理加速比。
+- 六窗口关闭旁路：开启后的双帧AbsRel仅相对改善.266%/.126%，边缘.141%/.103%。
+  1000/1000步旁路梯度非零，但细节贡献弱，原生窗帘/杯壶边界仍软。
+  late近均匀log depth偏移/跨场景近恒定RMS只提示bias/尺度路径假设，尚未确诊。
+- 保留late较快对照、pyramid质量候选，不自动选胜者。下一步建议一次有界权重/偏置/条件特征诊断，
+  并行准备真实共视4/8/16窗口与4帧容量测试；该阶段尚未实现/启动，当前快照仍仅帧对。
+  SP参考身份/尺度/梯度等价性可独立准备，后续Memory/Scene Token/cache按单变量推进。
+- 本地训练证据只有rank0完成和双目的地synced回执，无checkpoint载荷/全workers/launcher；
+  未重查远端发布或重算权重字节SHA。两臂源码指纹相同，集群科学63文件/本地62文件差异未定位。
+  encoder/token归因、Ω/DA3同协议质量—时延、跨域/表面/多种子仍未闭环。
+- 本轮只复盘并更新文档，训练源码未变。D盘报告及可复算脚本：
+  D:/workspace/FVTR-Omega-assets/validation/recovery-v13-review-20261104/；保留六案例深度/交互点云。
+  以下旧日期段落的“未提交”均是历史状态，不覆盖本段。
+
+## Roadmap and v12 results at implementation time, 2026-11-03
 
 - 当前状态统一见[PROJECT_ROADMAP](doc/PROJECT_ROADMAP.md)。用户要求吸收参考经验并逐步加模块，
   每轮同时维护全项目进度；局部质量问题不能导致无限loss扫描或忘记多帧/SP/速度与论文证据。
@@ -22,7 +46,7 @@
   [经验清单](doc/REFERENCE_DETAIL_LESSONS.md)区分已证据、条件风险与待测设计。
 - 共视4/8/16窗口和SP等价性可独立准备，但原生ScanNet++当前快照仍只有帧对，正式扩帧须新审计。
   全局token预算/完整多帧几何/真实推理时延保持总目标；encoder-token三臂、Ω/DA3同协议及表面/泛化比较仍欠证据。
-- 本轮代码层仅增加监督不变量测试，运行源码/已有配置未变。下面各日期的“尚未提交”是当时状态，不覆盖本段。
+- 在v13实现之前的一轮仅增加监督不变量测试，未改变当时训练源码/配置；这是历史检查，不是后续v13改动概述。
 - 本地5项新不变量用例与8项原v12模型/初始化/分帧用例合计13项通过，基础lint/格式/diff检查通过。
   这是上一轮mask回归验证；不将其作为v13结构或真实910B验证。v13实现/验收记录以上方最新状态为准。
 
