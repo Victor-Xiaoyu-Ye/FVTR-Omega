@@ -1,5 +1,18 @@
 # Project context
 
+## Bounded recovery probe handoff, 2026-11-04
+
+- 用户授权先做一次轻量诊断，随后明确本地OBS不可访问，要求交付集群脚本。
+  新入口`diagnose_recovery_v13.sh`默认pyramid，固定v13 final1000和6个双帧窗口、7种前向控制，
+  无优化器/训练/自动推进；可选late。见[运行说明](doc/DIAGNOSTIC_RECOVERY_V13.md)。
+- 只复用已发布ScanNet++快照，缺失即报错，不重新审计数据。复用旧测量权重缓存，
+  新run独立双写；CPU准备保持全卡计算保活，模型阶段停止。支持按实际分配改变节点/卡数。
+- hook只干预S2/S3旁路；新增repeat噪声、置零、空间打乱、末层bias-only/去bias对照，
+  输出参数/幅度统计、深度/边缘/point指标和首帧图。当前训练模型/配置/科学源码指纹保持不变。
+- 尚未在真实NPU执行，不把本地CPU/模拟流程检查写成真实诊断结论。4帧窗口/容量阶段仍待准备。
+- 本地定向31项/30子测试通过，收尾fresh-run不覆盖修正后CLI双写用例再次通过；
+  lint/格式/编译/shell/diff检查通过，科学源码指纹仍为62文件7dff55867ecf5d82bd8524419da166ed926526c5323bb7da08b98d01579c2317。
+
 ## Current v13 results and next-stage bounds, 2026-11-04
 
 - 本次用户导出位于D:/中转站/fvtr_omega；recovery_20261103_01两组各连续1000步、

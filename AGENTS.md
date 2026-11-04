@@ -1,5 +1,13 @@
 # Working agreement
 
+2026-11-04 follow-up: user authorized one bounded diagnostic and then requested
+a cluster script because local OBS is inaccessible. Read doc/DIAGNOSTIC_RECOVERY_V13.md.
+diagnose_recovery_v13.sh runs one pinned arm (default pyramid), six fixed 2v
+windows and seven forward-only controls. No optimizer, source-weight mutation,
+full-data re-audit or automatic training continuation. Reuse published snapshots
+and measurement checkpoint caches; CPU preparation keeps all allocated cards active.
+Do not describe local helper/fixture checks as completed real NPU diagnostics.
+
 2026-11-04: v13 recovery_20261103_01 results are reviewed. Read
 doc/RESULT_RECOVERY_V13.md and the updated roadmap. Both arms completed1000 steps;
 48-window comparison and 24-rank independent inference reproduce the suite JSON.

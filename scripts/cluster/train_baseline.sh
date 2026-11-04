@@ -87,7 +87,12 @@ printf 'Dependency source (%s): %s\nDependency cache (%s): %s\n' "${DEPS_URL_ORI
 if [[ -n "${DEPS_MIRROR_URL:-}" ]]; then STAGE_ARGS+=(--root "${DEPS_MIRROR_URL}"); fi
 if [[ "${DEPS_REFRESH}" == 1 ]]; then STAGE_ARGS+=(--refresh); fi
 run_cpu_stage "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --local "${FVTR_DEPS}"
-if [[ "${SCANNET_PREPARE:-0}" == 1 ]]; then
+if [[ "${RECOVERY_PROBE_PREPARE:-0}" == 1 ]]; then
+  run_cpu_stage "${PROJECT}/scripts/prepare_recovery_probe_inputs.py" \
+    --local "${FVTR_EXPERIMENT:?Set the existing ScanNet++ cache}" \
+    --root "${EXPERIMENT_URL:?Set published input root}" \
+    --root "${EXPERIMENT_MIRROR_URL:?Set second input root}"
+elif [[ "${SCANNET_PREPARE:-0}" == 1 ]]; then
   [[ "${MVS_PREPARE:-0}" != 1 ]] || { echo 'Select one dataset preparation mode' >&2; exit 2; }
   : "${FVTR_EXPERIMENT:?Set the ScanNet++ input cache}"
   : "${EXPERIMENT_URL:?Set the ScanNet++ primary input destination}"
@@ -155,31 +160,40 @@ if [[ "${TASK_MODE}" == train ]]; then
 elif [[ "${TASK_MODE}" == evaluate ]]; then
   [[ "${RESUME}" == 0 ]] || { echo 'Evaluation requires a new run' >&2; exit 2; }
   TASK_ARGS=("${PROJECT}/scripts/evaluate.py" --config "${CONFIG:?Evaluation CONFIG is required}")
-elif [[ "${TASK_MODE}" == measure ]]; then
+elif [[ "${TASK_MODE}" == measure || "${TASK_MODE}" == diagnose ]]; then
   [[ "${RESUME}" == 0 ]] || { echo 'Measurement requires a new run' >&2; exit 2; }
-  TASK_ARGS=("${PROJECT}/scripts/measure_reconstruction.py" --config "${CONFIG:?Measurement CONFIG is required}"
-    --warmup "${MEASURE_WARMUP:-10}" --iterations "${MEASURE_ITERATIONS:-50}"
-    --windows-per-protocol "${MEASURE_WINDOWS:-3}" --cpu-threads "${MEASURE_CPU_THREADS:-4}"
-    --output-tasks "${MEASURE_OUTPUT_TASKS:-depth_camera_points}")
+  if [[ "${TASK_MODE}" == diagnose ]]; then
+    : "${MEASURE_SOURCE_ROOT:?Diagnostic requires a trained source}"
+    : "${SOURCE_SHA256:?Diagnostic requires a pinned checkpoint}"
+    TASK_ARGS=("${PROJECT}/scripts/diagnose_recovery_v13.py" --config "${CONFIG:?Diagnostic CONFIG is required}"
+      --cpu-threads "${MEASURE_CPU_THREADS:-4}")
+  else
+    TASK_ARGS=("${PROJECT}/scripts/measure_reconstruction.py" --config "${CONFIG:?Measurement CONFIG is required}"
+      --warmup "${MEASURE_WARMUP:-10}" --iterations "${MEASURE_ITERATIONS:-50}"
+      --windows-per-protocol "${MEASURE_WINDOWS:-3}" --cpu-threads "${MEASURE_CPU_THREADS:-4}"
+      --output-tasks "${MEASURE_OUTPUT_TASKS:-depth_camera_points}")
+  fi
   if [[ -n "${MEASURE_SOURCE_ROOT:-}" ]]; then
     RECEIPT="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/inference-source.json"
     SOURCE_ARGS=(--root "${MEASURE_SOURCE_ROOT}" --pointer "${SOURCE_POINTER:-best}"
-      --cache "${FVTR_RUN_DIR}/.checkpoint-cache" --receipt "${RECEIPT}")
+      --cache "${INFERENCE_CACHE:-${FVTR_RUN_DIR}/.checkpoint-cache}" --receipt "${RECEIPT}")
     if [[ -n "${MEASURE_SOURCE_MIRROR_ROOT:-}" ]]; then SOURCE_ARGS+=(--root "${MEASURE_SOURCE_MIRROR_ROOT}"); fi
     if [[ -n "${SOURCE_SHA256:-}" ]]; then SOURCE_ARGS+=(--expected-sha256 "${SOURCE_SHA256}"); fi
     run_cpu_stage "${PROJECT}/scripts/prepare_inference_checkpoint.py" "${SOURCE_ARGS[@]}"
     TASK_ARGS+=(--source-receipt "${RECEIPT}")
   fi
-  [[ "${MEASURE_TIMING_ONLY:-0}" == 0 || "${MEASURE_TIMING_ONLY:-0}" == 1 ]] || exit 2
-  if [[ "${MEASURE_TIMING_ONLY:-0}" == 1 ]]; then TASK_ARGS+=(--timing-only); fi
-  [[ "${MEASURE_COMPONENTS:-0}" == 0 || "${MEASURE_COMPONENTS:-0}" == 1 ]] || exit 2
-  if [[ "${MEASURE_COMPONENTS:-0}" == 1 ]]; then TASK_ARGS+=(--profile-components); fi
+  if [[ "${TASK_MODE}" == measure ]]; then
+    [[ "${MEASURE_TIMING_ONLY:-0}" == 0 || "${MEASURE_TIMING_ONLY:-0}" == 1 ]] || exit 2
+    if [[ "${MEASURE_TIMING_ONLY:-0}" == 1 ]]; then TASK_ARGS+=(--timing-only); fi
+    [[ "${MEASURE_COMPONENTS:-0}" == 0 || "${MEASURE_COMPONENTS:-0}" == 1 ]] || exit 2
+    if [[ "${MEASURE_COMPONENTS:-0}" == 1 ]]; then TASK_ARGS+=(--profile-components); fi
+  fi
   # Final exit still double-publishes logs; stop background traffic for timing.
   kill "${SYNC_PID}" 2>/dev/null || true
   wait "${SYNC_PID}" 2>/dev/null || true
   SYNC_PID=""
 else
-  echo 'TASK_MODE must be train, evaluate or measure' >&2; exit 2
+  echo 'TASK_MODE must be train, evaluate, measure or diagnose' >&2; exit 2
 fi
 "${PYTHON_BIN}" "${PROJECT}/scripts/launch_distributed.py" \
   --nnodes "${NNODES}" --nproc_per_node "${NPROC_PER_NODE}" --node_rank "${NODE_RANK}" \
