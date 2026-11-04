@@ -146,6 +146,65 @@ def test_missing_fixed_frame_is_fatal_no_ready(source):
     assert report["failures"][0]["kind"] == "fatal_window_error"
 
 
+def test_failed_geometry_keeps_all_windows_directions_and_retries(source):
+    builder = multi.WindowBuilder(
+        source.local, source.storage, source.roots, evaluation_scenes=1
+    )
+    name = builder.selected[0]
+    frame_id = builder.windows[name][0][0]
+    load_frame = multi.load_frame
+
+    def corrupt(*args, **kwargs):
+        frame = load_frame(*args, **kwargs)
+        if args[2] == name and args[3]["frame_name"] == frame_id:
+            frame["depth"] = frame["depth"] * 0.5
+        return frame
+
+    with (
+        patch.object(multi, "load_frame", side_effect=corrupt),
+        pytest.raises(ValueError, match="source audit failed"),
+    ):
+        build(source)
+    local = source.base / "multi-0"
+    report = multi.read_json(local / "report.json")["report"]
+    failure = report["failures"][0]
+    assert failure["scene_id"] == name
+    details = failure["diagnostics"]
+    assert details["protocol"] == multi.PROTOCOL
+    assert len(details["geometry"]) == 4
+    assert all(len(w["directions"]) == 12 for w in details["geometry"])
+    failed = [
+        d for w in details["geometry"] for d in w["directions"] if not d["passed"]
+    ]
+    assert failed and any(
+        "free_space_violation" in d["failure_reasons"] for d in failed
+    )
+    assert all(d["source_frame_id"] != d["target_frame_id"] for d in failed)
+    for mirror in ("multi-a", "multi-b"):
+        root = source.base / mirror
+        assert not (root / "ready.json").exists()
+        path = root / f"window-diagnostics/{details['recipe_sha256']}/{name}.json"
+        assert multi.read_json(path) == details
+        assert not (
+            root / f"window-cache/{details['recipe_sha256']}/{name}.json"
+        ).exists()
+    assert multi.read_json(local / f"window-diagnostics/{name}.json") == details
+    # A failed audit never becomes a successful cache entry. A later attempt
+    # really reads the affected fixed frames again and can publish only on pass.
+    with patch.object(multi, "load_frame", wraps=load_frame) as loader:
+        local, _ = build(source)
+    assert loader.call_count == 16
+    multi.validate_payload(local, builder.recipe)
+
+
+def test_staging_rejects_old_geometry_recipe(source):
+    local, _ = build(source)
+    recipe = multi.read_json(local / "source/recipe.json")
+    recipe["schema"] = "fvtr-scannetpp-multiframe-recipe-v1"
+    with pytest.raises(ValueError, match="Unsupported four-view visibility recipe"):
+        multi.validate_payload(local, recipe)
+
+
 def test_no_cliques_publish_coverage_failure_without_relaxing_policy(source):
     with (
         patch.object(multi, "four_view_windows", return_value=[]),
@@ -204,8 +263,10 @@ def test_sealed_windows_reject_tampering_and_config_pins(source):
 def test_full_launcher_capacity_gate_then_train_then_measure(tmp_path):
     script, env = setup(tmp_path, "scannetpp")
     shutil.copyfile(ROOT / "scripts/cluster/train_multiframe_v14.sh", script)
+    env["TEST_INPUTS"] = (tmp_path / "input-roots").as_posix()
     (script.parent / "train_baseline.sh").write_text(
         'echo "train:$RESUME:$STOP_AFTER:$SCANNET_MULTIFRAME_PREPARE" >> "$TEST_EVENTS"\n'
+        'printf "%s\\n" "$FVTR_EXPERIMENT" "$EXPERIMENT_URL" "$EXPERIMENT_MIRROR_URL" > "$TEST_INPUTS"\n'
     )
     (script.parent / "measure_multiframe_v14.sh").write_text(
         'echo "measure:$SOURCE_RUN_NAME:$MEASURE_ID" >> "$TEST_EVENTS"\n'
@@ -213,6 +274,10 @@ def test_full_launcher_capacity_gate_then_train_then_measure(tmp_path):
     env.update(RUN_NAME="scannetpp_multiframe_v14_test")
     result, events = invoke(script, env)
     assert result.returncode == 0, result.stderr
+    input_roots = Path(env["TEST_INPUTS"]).read_text().splitlines()
+    assert len(input_roots) == 3 and all(
+        p.endswith("/scannetpp_multiframe_v14_visibility_v2") for p in input_roots
+    )
     assert events == [
         "train:0:64:1",
         "gate:64",
@@ -272,6 +337,10 @@ def test_shared_measurement_prepares_inputs_under_all_card_keepalive(tmp_path):
     assert len(wrappers) == 4
     assert all(case.option(row["args"], "--devices") == "8" for row in wrappers)
     prepare = case.named(events, "prepare_multiframe_inputs.py")[0]["args"]
+    roots = [prepare[i + 1] for i, arg in enumerate(prepare) if arg == "--root"]
+    assert len(roots) == 2 and all(
+        p.endswith("/scannetpp_multiframe_v14_visibility_v2") for p in roots
+    )
     assert case.option(prepare, "--nodes") == "3"
     assert case.option(prepare, "--node-rank") == "1"
     assert case.option(prepare, "--config-output").endswith(

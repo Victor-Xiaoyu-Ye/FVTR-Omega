@@ -1,7 +1,45 @@
 # ScanNet++ 原生高分辨率四帧，2026-11-04
 
-状态：已实现，CPU/模拟集群流程测试见 PROJECT_CONTEXT；尚未提交真实集群作业。
+状态：首轮集群准备在两个固定窗口几何检查处停止，训练尚未开始；可见性审计v2修复待集群重试。
 本机目前不能访问 OBS，本轮不将本地测试当作源对象可达、910B容量或质量证据。
+
+## 2026-11-04 准备失败与可见性修复
+
+用户日志中，`02f25e5fee`与`612f70fe00`分别出现相对z误差中位数.16846/.41092，
+超过原.1门槛；落在目标有效深度区域的比例.76010/.64830。317/317是node0处理进度，
+不是全节点验收成功。`NPU keepalive released`是失败退出后的正常清理；尚未进入模型训练。
+
+原检查把“投影在图内且目标深度有效”当作同一可见表面，直接比较所有投影深度。
+被近处物体挡住的背景点会与遮挡物深度比较，产生真实遮挡导致的误报。代码缺口已确认，
+但旧日志没有误差正负、具体帧对及遮挡比例，**不能断言这两个场景仅有遮挡问题或都能通过修复**。
+
+只对新四帧准备引入`fvtr-scannetpp-multiframe-recipe-v2`和显式`pair_geometry.version=2`：
+
+- 对每个投影点计算`signed=(projected_z-target_z)/target_z`。大于+.1的点视为可能被遮挡，
+  从可见点深度误差统计中移出；不改变原始GT有效mask或训练监督。
+  遮挡容差复用原10%误差容差，避免将原本容许的+7%差异全部当成遮挡而丢失支持。
+- 仍保留原始全点误差/有效投影比例，另报遮挡数、可见支持数、可见误差和有符号分位数。
+  可见点占采样源点至少.05，可见点相对z误差中位数仍不超过.1。
+- `signed<-.1`的点位于目标观测表面前方，属于自由空间矛盾，不能当作遮挡丢掉。
+  此类点不超过可见点的10%；这是项目新增的保守审计策略，不是官方数据集标准或由这两条日志拟合的阈值。
+- 四帧仍检查全部12个方向，四个固定窗口全部收集后再决定通过/失败。双向检查、可见支持
+  和自由空间比例共同防止单靠剔除后方点掩盖错配，但不声称由此证明全部像素/训练窗口正确。
+- 仍按原哈希选验证场景、按原规则选窗口，不删除上述两场景或换取容易的窗口。
+  10%单帧有效面积、6条共视边、80%场景覆盖、IO/解码/SHA失败规则不变。
+
+失败的逐方向证据在本地准备目录`window-diagnostics/<scene_id>.json`，并双写至
+两份输入根的`window-diagnostics/<recipe_sha256>/<scene_id>.json`；各节点`report.json`的
+`report.failures[].diagnostics`也包含相同证据。失败场景不生成成功缓存或`ready.json`。
+启动打印`four_view_audit_protocol`含版本、配方SHA和全部阈值，方便识别实际执行协议。
+
+新默认输入根为`scannetpp_multiframe_v14_visibility_v2`，旧v1回执不能当作v2验收。
+仍复用v11已经封存的逐帧审计，仅重读48个固定四帧窗口；不重新扫描全库RGB。
+新窗口文件SHA因审计协议记录而改变，使用下面的新campaign/attempt；不对旧run设置RESUME=1。
+模型、loss、初始化权重、帧数、分辨率、容量门槛均未修改。
+
+本地57项测试覆盖真实射线遮挡、错误深度/位姿、可见支持不足、双向容差、旧协议隔离、
+完整失败证据双写/不发ready、重试和三节点复用、旧v11/MVS准备、训练/计时入口；
+具体执行记录见PROJECT_CONTEXT。真实两场景是否通过、4帧NPU容量与收益仍需本次集群作业确认。
 
 ## 本轮回答的问题
 
@@ -50,9 +88,9 @@
 且必须有12个val场景各4个不同reference窗口，否则保存coverage报告并失败，不自动降低阈值。
 IO/解码/坐标错误直接失败。验证场景按原有scene哈希排序选择，split不变，具体窗口重新封存。
 
-独立输入目录为`dependencies/experiments/scannetpp_multiframe_v14`。
+独立输入目录为`dependencies/experiments/scannetpp_multiframe_v14_visibility_v2`。
 生成1/2/4v嵌套窗口及SHA；模板配置不能直接用于train，准备脚本将实际固定SHA写入
-`/cache/yexiaoyu/fvtr_omega/experiments/scannetpp_multiframe_v14/scannetpp_multiframe_v14.yaml`。
+`/cache/yexiaoyu/fvtr_omega/experiments/scannetpp_multiframe_v14_visibility_v2/scannetpp_multiframe_v14.yaml`。
 三协议共用新的manifest和参考帧。不能把新窗口分数直接与v13旧48窗口均值横比。
 
 ## 启动与恢复
@@ -60,8 +98,9 @@ IO/解码/坐标错误直接失败。验证场景按原有scene哈希排序选�
 更新整个仓库到本次main版本，在三个worker执行同一命令（平台环境提供各自节点编号）：
 
 ```bash
-CAMPAIGN_ID=multiframe_20261104_01 \
-INPUT_ATTEMPT_ID=multiframe_inputs_20261104_01 \
+CAMPAIGN_ID=multiframe_20261104_02 \
+INPUT_ATTEMPT_ID=multiframe_inputs_20261104_02 \
+RESUME=0 START_STAGE=pilot \
 NNODES=3 NPROC_PER_NODE=8 \
 bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_multiframe_v14.sh
 ```
@@ -85,7 +124,7 @@ OOM或超显存余量则停止，不偷降分辨率/帧数/训练模块。下一
 - `AUTO_MEASURE=0`：关闭自动计时。计时失败不重训，可单独重试，并用新的MEASURE_ID。
 
 ```bash
-SOURCE_RUN_NAME=scannetpp_multiframe_v14_multiframe_20261104_01 \
+SOURCE_RUN_NAME=scannetpp_multiframe_v14_multiframe_20261104_02 \
 MEASURE_ID=multiframe_20261104_retry01 \
 NNODES=3 NPROC_PER_NODE=8 \
 bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/measure_multiframe_v14.sh

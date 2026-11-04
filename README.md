@@ -1,7 +1,8 @@
 # FVTR-Omega
 
 当前入口（2026-11-04）：[项目总路线与进度台账](doc/PROJECT_ROADMAP.md)。
-[下一轮原生高分辨率4帧 v14](doc/EXPERIMENT_MULTIFRAME_V14.md)已实现，待集群执行：
+[原生高分辨率4帧 v14](doc/EXPERIMENT_MULTIFRAME_V14.md)首轮准备因两场景几何检查停止，尚未训练：
+已修复检查缺少遮挡处理的问题，新增可见性v2协议及独立输入目录；两个真实场景仍待集群复核。
 复用已审计帧构造真实共视窗口，v13 Late全权重初始化，64步容量检查→1000步→独立1/2/4v计时。
 [v13恢复路径两组已完成](doc/RESULT_RECOVERY_V13.md)，各1000步、48窗口配对及24-rank独立推理记录齐全。
 late/pyramid双帧AbsRel=.068566/.067585，910B1推理P50=203.38/242.09ms。

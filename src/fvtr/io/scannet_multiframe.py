@@ -15,8 +15,13 @@ from . import scannet_experiment as parent
 from .artifacts import atomic_json, sha256
 from .dependencies import prepare_dependencies, read_bundle, verify_local
 from .experiment import fingerprint, resolve_ready
-from .mvs_experiment import _verify_pair_geometry
 from .storage import Storage, join
+from .visibility_geometry import (
+    PROTOCOL,
+    WindowGeometryError,
+    measure_pair,
+    validate_result,
+)
 
 PARENT_MANIFEST_SHA = "bf1f6ef8cf74e46532a9661495202a784fcb76224786ed6ae1e71dde5247d668"
 MANIFEST = "manifests/scannetpp.json"
@@ -66,7 +71,7 @@ class WindowBuilder:
         self.manifest = read_json(self.source / MANIFEST)
         self.descriptors = {s["id"]: s for s in self.manifest["scenes"]}
         self.recipe = {
-            "schema": "fvtr-scannetpp-multiframe-recipe-v1",
+            "schema": "fvtr-scannetpp-multiframe-recipe-v2",
             "window_policy": POLICY,
             "parent_manifest_sha256": sha256(self.source / MANIFEST),
             "parent_bundle_sha256": sha256(self.source / "bundle.json"),
@@ -74,7 +79,7 @@ class WindowBuilder:
             "evaluation_scenes": evaluation_scenes,
             "windows_per_scene": windows_per_scene,
             "min_eligible_scene_fraction": 0.8,
-            "pair_geometry": parent.make_recipe()["pair_geometry"],
+            "pair_geometry": dict(PROTOCOL),
         }
         self.windows = {
             name: four_view_windows(self.record(name)) for name in self.descriptors
@@ -136,13 +141,33 @@ class WindowBuilder:
                 {
                     "source": i,
                     "target": j,
-                    **_verify_pair_geometry(
-                        frames[i], frames[j], self.recipe["pair_geometry"]
-                    ),
+                    "source_frame_id": window[i],
+                    "target_frame_id": window[j],
+                    "source_ordinal": record["source_indices"][window[i]],
+                    "target_ordinal": record["source_indices"][window[j]],
+                    **measure_pair(frames[i], frames[j], self.recipe["pair_geometry"]),
                 }
                 for i, j in permutations(range(4), 2)
             ]
             geometry.append({"frame_ids": window, "directions": directions})
+        if any(not d["passed"] for w in geometry for d in w["directions"]):
+            details = {
+                "scene_id": name,
+                "recipe_sha256": recipe_hash,
+                "protocol": self.recipe["pair_geometry"],
+                "geometry": geometry,
+                "status": "failed_geometry",
+                "source_record_sha256": self.descriptors[name]["record_sha256"],
+            }
+            # Keep every direction/window, including the evidence explaining a failure.
+            shared._write_dual(
+                self.storage,
+                self.roots,
+                self.local / f"window-diagnostics/{name}.json",
+                f"window-diagnostics/{recipe_hash}/{name}.json",
+                details,
+            )
+            raise WindowGeometryError(details)
         row = shared._seal(
             {
                 "identity": identity,
@@ -173,6 +198,11 @@ class WindowBuilder:
                             "scene_id": name,
                             "kind": "fatal_window_error",
                             "error": str(exc),
+                            **(
+                                {"diagnostics": exc.details}
+                                if isinstance(exc, WindowGeometryError)
+                                else {}
+                            ),
                         }
                     )
                 print(
@@ -285,6 +315,7 @@ class WindowBuilder:
                 verification={
                     "frame_payload_sha256_checked": True,
                     "cross_view_directions": "all_12",
+                    "geometry_protocol": recipe["pair_geometry"],
                     "source_frame_audit_reused": True,
                     "reference_first": True,
                     "normalized_geometry_checked": False,
@@ -306,6 +337,11 @@ class WindowBuilder:
 
 def validate_payload(local, recipe):
     local = Path(local)
+    if (
+        recipe.get("schema") != "fvtr-scannetpp-multiframe-recipe-v2"
+        or recipe.get("pair_geometry") != PROTOCOL
+    ):
+        raise ValueError("Unsupported four-view visibility recipe")
     if read_json(local / "source/recipe.json") != recipe:
         raise ValueError("Four-view recipe differs")
     manifest = read_json(local / MANIFEST)
@@ -371,17 +407,17 @@ def validate_payload(local, recipe):
                 ] != list(permutations(range(4), 2)):
                     raise ValueError("Four-view directed geometry coverage differs")
                 for d in directions:
-                    if not (
-                        d["sampled_source_points"] > 0
-                        and d["overlapping_valid_points"] > 0
-                        and recipe["pair_geometry"]["min_overlap_fraction"]
-                        <= d["overlap_fraction"]
-                        <= 1
-                        and 0
-                        <= d["median_relative_z_error"]
-                        <= recipe["pair_geometry"]["max_median_relative_z_error"]
-                    ):
-                        raise ValueError("Four-view geometry evidence invalid")
+                    for end in ("source", "target"):
+                        frame_id = ids[d[end]]
+                        if (
+                            d.get(f"{end}_frame_id") != frame_id
+                            or d.get(f"{end}_ordinal")
+                            != record["source_indices"][frame_id]
+                        ):
+                            raise ValueError(
+                                "Four-view directed frame identity differs"
+                            )
+                    validate_result(d, recipe["pair_geometry"])
     selected = recipe["selected_evaluation_scenes"]
     if len(selected) != recipe["evaluation_scenes"] or len(set(selected)) != len(
         selected
@@ -400,6 +436,8 @@ def validate_payload(local, recipe):
             or len(expected)
             != recipe["evaluation_scenes"] * recipe["windows_per_scene"]
             or payload["manifest_sha256"] != sha256(local / MANIFEST)
+            or payload.get("verification", {}).get("geometry_protocol")
+            != recipe["pair_geometry"]
         ):
             raise ValueError("Four-view nested windows differ")
         ScanNetPPOnline(
@@ -416,6 +454,17 @@ def prepare_inputs(roots, local, source, **kwargs):
         roots,
         evaluation_scenes=kwargs.pop("evaluation_scenes", 12),
         windows_per_scene=kwargs.pop("windows_per_scene", 4),
+    )
+    print(
+        json.dumps(
+            {
+                "event": "four_view_audit_protocol",
+                "recipe_sha256": fingerprint(builder.recipe),
+                "schema": builder.recipe["schema"],
+                "pair_geometry": builder.recipe["pair_geometry"],
+            }
+        ),
+        flush=True,
     )
     recipe = builder.recipe
     operations = SimpleNamespace(

@@ -13,6 +13,14 @@
 64步实际训练检验容量，超过85% reserved或非有限/发布失败停止；通过后自动1000步、报告与独立计时。
 本轮不实现/启用SP或8、16帧，后续根据容量和质量证据单独推进。
 
+首轮准备失败后的审计修复：`io/visibility_geometry.py`独立实现visibility v2，
+只接入multiframe recipe v2。保留raw统计，后方点遮挡筛选、可见支持和前方自由空间矛盾分别统计；
+固定四窗口×12方向全部保留，包括失败证据。失败场景不封存成功cache/ready，不静默换窗口。
+验证快照时核对协议、计数/比例、source/target原ID与ordinal及每方向通过状态。
+输入默认根升级为`scannetpp_multiframe_v14_visibility_v2`，避免覆写旧immutable发布；
+window SHA变更要求新run。旧v11/MVS审计、训练GT mask、模型/损失与科学源码保持不变。
+详见实验协议，不能凭代码修复声称两个真实失败场景已经通过。
+
 ## 持续推进与参考经验，2026-11-03
 
 实验推进和整体状态以[项目总路线](PROJECT_ROADMAP.md)为入口；每轮必须保留问题、父权重、

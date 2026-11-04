@@ -1,5 +1,17 @@
 # Working agreement
 
+2026-11-04 v14 preparation failure: read doc/EXPERIMENT_MULTIFRAME_V14.md.
+Two fixed validation scenes failed the old raw depth reprojection median gate;
+training has NOT started. Confirmed audit omission: no target-view occlusion filter.
+Actual cause of both scenes is unproven without new per-direction evidence.
+Use visibility_geometry.py protocol2 only for new multiframe inputs; old v11/MVS
+protocols remain unchanged. Preserve raw/visible/signed/free-space diagnostics,
+all12 directions/all4 fixed windows and fail on insufficient visible support or
+free-space contradictions. No silent scene/window replacement or GT mask changes.
+Default input namespace is scannetpp_multiframe_v14_visibility_v2; use fresh
+campaign/attempt IDs, never treat old v1 success cache as v2. Model/loss/weights
+are unchanged. Local tests are not real source, NPU, or OBS verification.
+
 2026-11-04 probe reviewed: read doc/RESULT_RECOVERY_PROBE_V13.md.
 Pyramid six-window/42-forward diagnostic completed with all24 rank receipts and
 three launcher exit0 records. Repeat depth and camera/K/conf changes are zero.
