@@ -210,6 +210,12 @@ def test_large_parent_record_compacts_and_reuses_passed_audits(source, capsys):
         multi, "load_frame", side_effect=AssertionError("Reuse passed geometry")
     ):
         local, roots = build(source, nodes=3, attempt="compact-writer", timeout=60)
+    reports = [
+        multi.read_json(source.base / f"multi-{i}/report.json")["report"]
+        for i in range(3)
+    ]
+    assert sum(report["cache_hits"] for report in reports) == len(manifest["scenes"])
+    assert sum(report["computed_scenes"] for report in reports) == 0
     final_manifest = multi.read_json(local / multi.MANIFEST)
     final_desc = next(s for s in final_manifest["scenes"] if s["id"] == desc["id"])
     assert final_desc["record_bytes"] < RECORD_LIMIT

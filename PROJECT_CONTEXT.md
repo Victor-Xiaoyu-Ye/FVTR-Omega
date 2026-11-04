@@ -1,5 +1,23 @@
 # Project context
 
+## Small four-view preparation reuse optimization, 2026-11-04
+
+- 用户反馈准备约50分钟，授权仅做小范围复用优化。正常缓存回执仍核对两目标的配方身份与内容SHA，
+  一致时不重复上传或写后回读；只修复缺失/损坏副本，本地缺失或损坏只恢复本地文件。
+- 四帧`window-cache/<recipe_sha256>/<scene>.json`是封存不可变回执：显式使用常规字节读取，
+  避开每文件启动MoXing新进程；若缓存字节读取/校验失败，再走fresh读取确认后决定修复。
+  两份有效回执冲突仍失败。首次无缓存保留完整准备及双写fresh回读。
+  ready/status/训练断点指针继续fresh读取；此次没有全局关闭缓存校验或实时性保护。
+- 控制台场景行新增`[cached]`/`[prepared]`/`[failed]`，结束打印每节点cache_hits、computed_scenes、
+  failed_scenes和elapsed_seconds；同字段写入node report，耗时仅覆盖场景回执准备循环。
+  正常命中回执的该处理环节从2次重复上传/4次fresh控制读取降为0，仍读取并校验两份远端回执。
+- 模型、科学源码、几何配方和输入快照身份保持，继续使用visibility v2目录及原有效回执。
+  此次不增加训练变量，也不承诺50分钟的实际缩短幅度；真实OBS耗时待集群验证。
+- 本地回归覆盖37项、24 subtests通过：首次准备/三节点重试/大记录恢复、正常回执零上传和零fresh读取、
+  单坏副本定向修复、旧损坏数据缓存fresh复核、冲突失败和mutable fresh路径，以及旧MVS/v11缓存回归。
+  执行记录为首组36项通过，再增加旧损坏缓存用例并定向复跑13项通过；编译/格式/diff检查通过，
+  新代码lint通过，共享旧文件按已有风格规则豁免。科学源码SHA保持`4fa81a5231e4b16856b93edee6bbfe0fbc10f3b2e9e6d5260c9ec9272869582a`。
+
 ## Four-view record size and quiet keepalive, 2026-11-04
 
 - 用户重试日志已进入合并后`publish_snapshot -> validate_payload`，说明前置几何审计回执通过；

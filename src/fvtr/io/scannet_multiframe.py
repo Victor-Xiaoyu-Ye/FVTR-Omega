@@ -2,6 +2,7 @@
 
 import copy
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from itertools import permutations
 from pathlib import Path
@@ -112,10 +113,16 @@ class WindowBuilder:
         relative = f"window-cache/{recipe_hash}/{name}.json"
         local = self.local / relative
         cached = shared._read_mirrors(
-            self.storage, self.roots, relative, identity, local, repair=True
+            self.storage,
+            self.roots,
+            relative,
+            identity,
+            local,
+            repair=True,
+            immutable=True,
         )
         if cached is not None:
-            return {"scene_id": name, "receipt_path": relative}
+            return {"scene_id": name, "receipt_path": relative, "cache_hit": True}
         windows = self.windows[name]
         anchors = (
             fixed_anchors(windows, self.recipe["windows_per_scene"])
@@ -181,19 +188,26 @@ class WindowBuilder:
             }
         )
         shared._write_dual(self.storage, self.roots, local, relative, row)
-        return {"scene_id": name, "receipt_path": relative}
+        return {"scene_id": name, "receipt_path": relative, "cache_hit": False}
 
     def audit_shard(self, storage, roots, local, recipe, node_rank, nodes, workers):
         self.local = Path(local)
         assigned = recipe["scene_ids"][node_rank::nodes]
         refs, failures = [], []
+        started, cache_hits, computed = time.monotonic(), 0, 0
         with ThreadPoolExecutor(max_workers=workers) as pool:
             pending = {pool.submit(self.audit_scene, name): name for name in assigned}
             for future in as_completed(pending):
                 name = pending[future]
                 try:
-                    refs.append(future.result())
+                    ref = future.result()
+                    reused = ref.pop("cache_hit")
+                    cache_hits += int(reused)
+                    computed += int(not reused)
+                    refs.append(ref)
+                    action = "cached" if reused else "prepared"
                 except Exception as exc:  # noqa: BLE001 - publish every worker failure to peers.
+                    action = "failed"
                     failures.append(
                         {
                             "scene_id": name,
@@ -207,14 +221,31 @@ class WindowBuilder:
                         }
                     )
                 print(
-                    f"Four-view preparation node {node_rank}: {len(refs) + len(failures)}/{len(assigned)}; {name}",
+                    f"Four-view preparation node {node_rank}: {len(refs) + len(failures)}/{len(assigned)}; {name} [{action}]",
                     flush=True,
                 )
+        timing = {
+            "cache_hits": cache_hits,
+            "computed_scenes": computed,
+            "elapsed_seconds": time.monotonic() - started,
+        }
+        print(
+            json.dumps(
+                {
+                    "event": "four_view_preparation_summary",
+                    "node_rank": node_rank,
+                    "failed_scenes": len(failures),
+                    **timing,
+                }
+            ),
+            flush=True,
+        )
         return {
             "node_rank": node_rank,
             "nodes": nodes,
             "scenes": sorted(refs, key=lambda r: r["scene_id"]),
             "failures": failures,
+            **timing,
         }
 
     def merge_shards(self, recipe, reports):
@@ -246,6 +277,7 @@ class WindowBuilder:
                 ref["receipt_path"],
                 {"recipe_sha256": fingerprint(recipe), "scene_id": name},
                 require_dual=True,
+                immutable=True,
             )
             if row is None:
                 raise ValueError(f"Four-view receipt missing: {name}")

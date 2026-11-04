@@ -27,7 +27,7 @@ def _checked(row, identity):
 
 
 def _write_dual(storage, roots, local, relative, row):
-    """Attempt both destinations even after the first fails; verify fresh reads."""
+    """Attempt every destination independently and verify each with fresh reads."""
     local = Path(local)
     atomic_json(local, row)
     errors = []
@@ -44,31 +44,58 @@ def _write_dual(storage, roots, local, relative, row):
 
 
 def _read_mirrors(
-    storage, roots, relative, identity, local=None, repair=False, require_dual=False
+    storage,
+    roots,
+    relative,
+    identity,
+    local=None,
+    repair=False,
+    require_dual=False,
+    immutable=False,
 ):
-    found, errors, remote_found = [], [], 0
+    found, errors, valid_roots = [], [], []
+    local_valid = False
     if local is not None and Path(local).exists():
         try:
             found.append(
                 _checked(json.loads(Path(local).read_text(encoding="utf-8")), identity)
             )
+            local_valid = True
         except (ValueError, OSError) as exc:
             errors.append(str(exc))
     for root in roots:
         folder, name = relative.rsplit("/", 1)
         try:
-            row = read_optional_json(storage, join(root, folder), name)
+            try:
+                row = read_optional_json(
+                    storage, join(root, folder), name, immutable=immutable
+                )
+                if row is not None:
+                    _checked(row, identity)
+            except Exception:
+                if not immutable:
+                    raise
+                # A data cache can retain old corrupt bytes after mirror repair.
+                # Recheck failures freshly before repairing or rejecting a copy.
+                row = _checked(
+                    json.loads(storage.read_control(join(root, relative))), identity
+                )
             if row is not None:
-                found.append(_checked(row, identity))
-                remote_found += 1
+                found.append(row)
+                valid_roots.append(root)
         except Exception as exc:
             errors.append(str(exc))
     if found:
         if any(row != found[0] for row in found[1:]):
             raise ValueError("Valid Dataset preparation mirrors disagree")
         if repair:
-            _write_dual(storage, roots, local, relative, found[0])
-        if require_dual and remote_found != len(roots):
+            missing = [root for root in roots if root not in valid_roots]
+            if missing:
+                _write_dual(storage, missing, local, relative, found[0])
+                valid_roots.extend(missing)
+            elif not local_valid:
+                atomic_json(local, found[0])
+        if require_dual and len(valid_roots) != len(roots):
             if errors:
                 raise IOError(f"Dataset exchange mirror is invalid: {errors}")
             return None

@@ -64,7 +64,7 @@ def validate_ready(value, recipe_hash):
     return value
 
 
-def read_optional_json(storage, root, name):
+def read_optional_json(storage, root, name, *, immutable=False):
     # Listing distinguishes a missing marker from permission/network failures.
     if not root.startswith("obs://") and not Path(root).exists():
         return None
@@ -73,7 +73,10 @@ def read_optional_json(storage, root, name):
         r["uri"].replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] == name for r in rows
     ):
         return None
-    return json.loads(storage.read_control(join(root, name)))
+    # Only callers checking a sealed, recipe-keyed receipt may opt out of fresh
+    # mutable-control reads. Ready/status/pointers keep the default fresh path.
+    read = storage.read_bytes if immutable else storage.read_control
+    return json.loads(read(join(root, name)))
 
 
 def resolve_ready(storage, roots, recipe_hash):

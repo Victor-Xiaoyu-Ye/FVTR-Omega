@@ -27,6 +27,10 @@ window SHA变更要求新run。旧v11/MVS审计、训练GT mask、模型/损失�
 配方、输入根和成功几何回执沿用visibility v2；用新attempt，避免读取旧失败广播。
 保活控制台精简为一行，原始JSON/设备表继续落盘双写，计算与释放协议保持。
 
+四帧封存回执显式`immutable=True`复用常规字节读取，并继续核对recipe identity/content SHA；
+检查失败fresh复核，缺失/损坏副本才补写，正常副本不重写。默认所有mutable control读取方式保持。
+缓存/重算/耗时仅进入node report，不进入封存场景回执或科学契约，不改变快照语义。
+
 ## 持续推进与参考经验，2026-11-03
 
 实验推进和整体状态以[项目总路线](PROJECT_ROADMAP.md)为入口；每轮必须保留问题、父权重、
