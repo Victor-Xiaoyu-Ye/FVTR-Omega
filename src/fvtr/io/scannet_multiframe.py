@@ -15,6 +15,7 @@ from . import scannet_experiment as parent
 from .artifacts import atomic_json, sha256
 from .dependencies import prepare_dependencies, read_bundle, verify_local
 from .experiment import fingerprint, resolve_ready
+from .scannet_records import write_four_view_record
 from .storage import Storage, join
 from .visibility_geometry import (
     PROTOCOL,
@@ -254,10 +255,7 @@ class WindowBuilder:
                 record["training_windows"] = self.windows[name]
                 desc = copy.deepcopy(self.descriptors[name])
                 path = local / "manifests" / desc["record_path"]
-                atomic_json(path, record)
-                desc.update(
-                    record_sha256=sha256(path), record_bytes=path.stat().st_size
-                )
+                desc.update(write_four_view_record(path, record))
                 descriptors.append(desc)
         coverage = {}
         for split in ("train", "val"):

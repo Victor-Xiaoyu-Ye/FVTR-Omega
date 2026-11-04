@@ -6,7 +6,7 @@
 
 `scripts/hold_npu_memory.py` 每张可见逻辑NPU启动一个独立Python进程。每卡保留256MiB缓冲区，另分配三张4096×4096 FP16矩阵（合计96MiB），反复执行矩阵乘法并同步。框架/context还有额外显存开销，256MiB不是总显存上限。
 
-默认 `HOLD_NPU_ACTIVE_SECONDS=2`、`HOLD_NPU_PERIOD_SECONDS=2`，没有计划中的休眠间隔。每个周期记录已同步完成的迭代数；所有卡均成功执行后才发布ready。保活不依赖MoXing线程或数据处理速度。主监控每30秒打印各卡心跳和 `npu-smi info`，保存原始设备信息；不能把计算周期比例直接等同于设备实际利用率。真实利用率是否稳定超过2%，以本次910B监控为准，本机模拟测试不能证明。
+默认 `HOLD_NPU_ACTIVE_SECONDS=2`、`HOLD_NPU_PERIOD_SECONDS=2`，没有计划中的休眠间隔。每个周期记录已同步完成的迭代数；所有卡均成功执行后才发布ready。保活不依赖MoXing线程或数据处理速度。主监控每30秒输出一行摘要，例如 `NPU keepalive: active=8/8, heartbeat_age_max=0.3s, mode=gemm`。完整各卡心跳保存在 `keepalive/status.json`，完整设备表每30秒更新至 `keepalive/npu-smi.txt`，随CPU阶段日志双写；正常时不再把整表或workers长JSON打印到控制台，查询失败仍输出错误详情。心跳检查和保活计算频率不变。不能把计算周期比例直接等同于设备实际利用率；真实利用率是否稳定超过2%，以本次910B监控为准，本机模拟测试不能证明。
 
 `scripts/run_cpu_job.py` 监督CPU命令与保活进程：启动超时、任意卡退出或心跳超过120秒未更新时停止CPU任务，返回非零。CPU任务结束、信号中断或父进程退出时，由 `io/keepalive_release.py` 执行有界回收。正常释放不发送进程组TERM：外层写holder的 `stop.request.json`，holder为每张卡写独立停止请求；worker停止计算、释放张量并正常退出。
 

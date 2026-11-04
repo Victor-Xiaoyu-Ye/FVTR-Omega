@@ -1,7 +1,28 @@
 # ScanNet++ 原生高分辨率四帧，2026-11-04
 
-状态：首轮集群准备在两个固定窗口几何检查处停止，训练尚未开始；可见性审计v2修复待集群重试。
+状态：可见性v2重试已到合并后发布阶段，被场景记录8 MiB限制阻止；训练仍未开始。大小修复待集群重试。
 本机目前不能访问 OBS，本轮不将本地测试当作源对象可达、910B容量或质量证据。
+
+## 2026-11-04 第二次准备：大场景记录超限
+
+新日志在`publish_snapshot -> validate_payload -> ScanNetPPOnline`报
+`Invalid ScanNet++ record descriptor: e3e0617f98`。这一步位于全部节点审计成功并合并之后，
+说明本次通过了前置几何门槛；尚未导出逐方向数值，不能进一步声称所有训练窗口几何都已检查。
+
+旧reader要求每场景JSON≤8 MiB；父记录满足上限，但添加`training_windows`后的缩进版JSON可能超限。
+新writer此前漏了大小检查。其他descriptor字段均继承已验父记录或由刚写出的文件重算，
+据此定位到大小约束；本地已用接近8 MiB的完整帧/相机/共视记录复现相同异常。
+该真实场景的精确字节数还未获取；下次`four_view_record_compacted`会打印实际值。
+
+`io/scannet_records.py`保留小记录原字节格式，仅对超限记录使用紧凑JSON；去掉排版空白，
+不删除帧/窗口/相机/校验和。依然执行8 MiB上限和完整SHA验证，紧凑后仍超限则明确失败。
+模型、reader、几何策略、科学源码、配方和输入根保持不变。三节点模拟已验证：
+失败前已通过的几何回执可复用，新attempt完成双写及reader加载，全程不再读取固定窗口RGB。
+不删除输入目录；新attempt/campaign见下方`20261104_03`命令，避开旧失败广播和run目录。
+
+按用户要求，CPU保活每30秒只打印一行卡数/心跳状态；完整表保存在各CPU阶段的
+`keepalive/npu-smi.txt`，各卡详细心跳在`keepalive/status.json`，继续随日志双写。
+计算、健康检查和训练前释放行为保持；查询错误仍可在控制台看到。见[CPU作业说明](CPU_JOBS.md)。
 
 ## 2026-11-04 准备失败与可见性修复
 
@@ -98,8 +119,8 @@ IO/解码/坐标错误直接失败。验证场景按原有scene哈希排序选�
 更新整个仓库到本次main版本，在三个worker执行同一命令（平台环境提供各自节点编号）：
 
 ```bash
-CAMPAIGN_ID=multiframe_20261104_02 \
-INPUT_ATTEMPT_ID=multiframe_inputs_20261104_02 \
+CAMPAIGN_ID=multiframe_20261104_03 \
+INPUT_ATTEMPT_ID=multiframe_inputs_20261104_03 \
 RESUME=0 START_STAGE=pilot \
 NNODES=3 NPROC_PER_NODE=8 \
 bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_multiframe_v14.sh
@@ -124,7 +145,7 @@ OOM或超显存余量则停止，不偷降分辨率/帧数/训练模块。下一
 - `AUTO_MEASURE=0`：关闭自动计时。计时失败不重训，可单独重试，并用新的MEASURE_ID。
 
 ```bash
-SOURCE_RUN_NAME=scannetpp_multiframe_v14_multiframe_20261104_02 \
+SOURCE_RUN_NAME=scannetpp_multiframe_v14_multiframe_20261104_03 \
 MEASURE_ID=multiframe_20261104_retry01 \
 NNODES=3 NPROC_PER_NODE=8 \
 bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/measure_multiframe_v14.sh

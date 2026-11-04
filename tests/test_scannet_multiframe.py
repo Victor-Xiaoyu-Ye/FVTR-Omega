@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from itertools import combinations
@@ -14,12 +15,14 @@ import test_scannet_experiment as scannet_fixtures
 import torch
 import yaml
 from test_mvs_launcher import ROOT, invoke, setup
+from test_scannet_records import large_scene
 
 from fvtr.data.scannet_windows import POLICY, four_view_windows
 from fvtr.data.scannetpp import ScanNetPPOnline
 from fvtr.geometry import normalize_targets
 from fvtr.io import scannet_multiframe as multi
 from fvtr.io.artifacts import atomic_json
+from fvtr.io.scannet_records import RECORD_LIMIT
 
 
 @pytest.fixture
@@ -31,7 +34,7 @@ def source():
     case.doCleanups()
 
 
-def build(case, nodes=1):
+def build(case, nodes=1, attempt="four", timeout=10):
     roots = [str(case.base / "multi-a"), str(case.base / "multi-b")]
 
     def one(rank):
@@ -41,9 +44,9 @@ def build(case, nodes=1):
             case.local,
             nodes=nodes,
             node_rank=rank,
-            attempt_id="four",
+            attempt_id=attempt,
             workers=1,
-            timeout=10,
+            timeout=timeout,
             interval=0.01,
             backend="local",
             storage=case.storage,
@@ -144,6 +147,88 @@ def test_missing_fixed_frame_is_fatal_no_ready(source):
     assert not (source.base / "multi-a/ready.json").exists()
     report = multi.read_json(source.base / "multi-0/report.json")["report"]
     assert report["failures"][0]["kind"] == "fatal_window_error"
+
+
+def test_large_parent_record_compacts_and_reuses_passed_audits(source, capsys):
+    manifest = multi.read_json(source.local / multi.MANIFEST)
+    desc = next(s for s in manifest["scenes"] if s["split"] == "train")
+    path = source.local / "manifests" / desc["record_path"]
+    base = multi.read_json(path)
+
+    def pretty_bytes(value):
+        return (
+            json.dumps(value, indent=2, ensure_ascii=False)
+            .replace("\n", os.linesep)
+            .encode()
+        )
+
+    # Fit a realistic long sequence just below the legacy reader limit.
+    probe = large_scene(base, 4000)
+    count = int(4000 * RECORD_LIMIT * 0.98 / len(pretty_bytes(probe)))
+    record = large_scene(base, count)
+    windows = four_view_windows(record)
+    derived = dict(record, training_windows=windows)
+    assert len(pretty_bytes(record)) < RECORD_LIMIT < len(pretty_bytes(derived))
+    atomic_json(path, record)
+    desc.update(
+        {key: record[key] for key in ("frames", "source_indices", "pair_count")}
+    )
+    desc.update(record_bytes=path.stat().st_size, record_sha256=multi.sha256(path))
+    atomic_json(source.local / multi.MANIFEST, manifest)
+    bundle = multi.read_json(source.local / "bundle.json")
+    for item in bundle["files"]:
+        item["sha256"] = multi.sha256(source.local / item["path"])
+    atomic_json(source.local / "bundle.json", bundle)
+    options = {
+        "resolution": (40, 48),
+        "content_resolution": (32, 40),
+        "backend": "local",
+    }
+    parent = ScanNetPPOnline(source.local / multi.MANIFEST, "train", views=2, **options)
+    assert parent._scene_record(desc) == record
+
+    def old_write(output, value):
+        atomic_json(output, value)
+        return {
+            "record_bytes": output.stat().st_size,
+            "record_sha256": multi.sha256(output),
+        }
+
+    # Reproduce the exact cluster failure after all geometry receipts passed.
+    with (
+        patch.object(multi, "write_four_view_record", side_effect=old_write),
+        pytest.raises(
+            ValueError, match=f"Invalid ScanNet\\+\\+ record descriptor: {desc['id']}"
+        ),
+    ):
+        build(source, attempt="old-writer", timeout=60)
+    assert not (source.base / "multi-a/ready.json").exists()
+    assert not (source.base / "multi-b/ready.json").exists()
+
+    # A fresh attempt/topology uses existing success receipts, with no RGB reread.
+    with patch.object(
+        multi, "load_frame", side_effect=AssertionError("Reuse passed geometry")
+    ):
+        local, roots = build(source, nodes=3, attempt="compact-writer", timeout=60)
+    final_manifest = multi.read_json(local / multi.MANIFEST)
+    final_desc = next(s for s in final_manifest["scenes"] if s["id"] == desc["id"])
+    assert final_desc["record_bytes"] < RECORD_LIMIT
+    reader = ScanNetPPOnline(
+        local / multi.MANIFEST, "train", views=4, window_policy=POLICY, **options
+    )
+    assert reader._scene_record(final_desc) == derived
+    ready = multi.read_json(source.base / "multi-a/ready.json")
+    assert ready == multi.read_json(source.base / "multi-b/ready.json")
+    for root in roots:
+        published = Path(root) / ready["snapshot"] / "manifests" / desc["record_path"]
+        assert multi.sha256(published) == final_desc["record_sha256"]
+    events = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if '"event": "four_view_record_compacted"' in line
+    ]
+    assert len(events) == 1
+    assert events[0]["pretty_bytes"] > RECORD_LIMIT > events[0]["compact_bytes"]
 
 
 def test_failed_geometry_keeps_all_windows_directions_and_retries(source):

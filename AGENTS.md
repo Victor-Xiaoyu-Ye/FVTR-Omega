@@ -1,5 +1,16 @@
 # Working agreement
 
+2026-11-04 v14 second attempt reached publish_snapshot after merged geometry
+audit passed, then failed the record descriptor for e3e0617f98. The four-view
+writer added windows without enforcing the reader's 8 MiB record bound. Use
+io/scannet_records.py: preserve small-record bytes; compact oversized JSON
+losslessly, enforce the same reader bound, and hash the exact written bytes.
+Same visibility-v2 recipe/input root; reuse passed receipts with a new attempt.
+No scene exclusion, reader-limit increase, model/data-policy or scientific change.
+User also requests quieter keepalive: one short console status every30s; full
+worker JSON and npu-smi table stay in dual-published files, query errors visible.
+Do not alter compute/health/release behavior to reduce log volume.
+
 2026-11-04 v14 preparation failure: read doc/EXPERIMENT_MULTIFRAME_V14.md.
 Two fixed validation scenes failed the old raw depth reprojection median gate;
 training has NOT started. Confirmed audit omission: no target-view occlusion filter.

@@ -153,7 +153,12 @@ def supervise(a, stopping):
                     atomic_json(out / "ready.json", value)
                     ready = True
                 if time.monotonic() - last_print >= 30:
-                    print("NPU keepalive: " + json.dumps(value), flush=True)
+                    age = max(0.0, max(time.time() - row["unix_time"] for row in rows))
+                    print(
+                        f"NPU keepalive: active={len(rows)}/{a.devices}, "
+                        f"heartbeat_age_max={age:.1f}s, mode=gemm",
+                        flush=True,
+                    )
                     try:
                         smi = subprocess.run(
                             ["npu-smi", "info"],
@@ -165,7 +170,13 @@ def supervise(a, stopping):
                         (out / "npu-smi.txt").write_text(
                             smi.stdout + smi.stderr, encoding="utf-8"
                         )
-                        print(smi.stdout or smi.stderr, flush=True)
+                        if smi.returncode != 0:
+                            print(
+                                f"NPU utilization query failed (exit_code={smi.returncode}): "
+                                + smi.stdout
+                                + smi.stderr,
+                                flush=True,
+                            )
                     except (OSError, subprocess.TimeoutExpired) as error:
                         print(f"NPU utilization query unavailable: {error}", flush=True)
                     last_print = time.monotonic()

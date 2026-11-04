@@ -1,8 +1,10 @@
+import io
 import json
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -140,6 +142,7 @@ class MemoryHoldTest(unittest.TestCase):
         module = script("hold_npu_memory.py")
         stopped = [False]
         children = []
+        console = io.StringIO()
         with tempfile.TemporaryDirectory() as temp:
 
             def spawn(command, **kwargs):
@@ -165,7 +168,7 @@ class MemoryHoldTest(unittest.TestCase):
                     module.subprocess,
                     "run",
                     return_value=SimpleNamespace(
-                        stdout="utilization sample", stderr=""
+                        stdout="utilization sample", stderr="", returncode=0
                     ),
                 ),
                 patch.object(module.os, "getppid", return_value=123),
@@ -175,6 +178,7 @@ class MemoryHoldTest(unittest.TestCase):
                     side_effect=lambda _: stopped.__setitem__(0, True),
                 ),
                 patch.object(module, "release_workers") as release,
+                redirect_stdout(console),
             ):
                 module.supervise(args(temp), lambda: stopped[0])
             ready = json.loads((Path(temp) / "ready.json").read_text())
@@ -183,7 +187,12 @@ class MemoryHoldTest(unittest.TestCase):
             release.assert_called_once_with(children, Path(temp))
             for child in children:
                 child.terminate.assert_not_called()
-            self.assertTrue((Path(temp) / "npu-smi.txt").exists())
+            self.assertEqual(
+                (Path(temp) / "npu-smi.txt").read_text(), "utilization sample"
+            )
+            self.assertIn("NPU keepalive: active=8/8", console.getvalue())
+            self.assertNotIn("utilization sample", console.getvalue())
+            self.assertNotIn('"workers"', console.getvalue())
 
     def test_cooperative_stop_before_start_does_not_allocate_device(self):
         module = script("hold_npu_memory.py")

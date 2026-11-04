@@ -1,5 +1,25 @@
 # Project context
 
+## Four-view record size and quiet keepalive, 2026-11-04
+
+- 用户重试日志已进入合并后`publish_snapshot -> validate_payload`，说明前置几何审计回执通过；
+  随后`e3e0617f98`触发`Invalid ScanNet++ record descriptor`，训练仍未开始。
+  descriptor其余条件来自已验父记录或重算SHA，新增窗口唯一扩大的字段是record_bytes，
+  writer未适配reader的8 MiB上限。本地构造真实多帧元数据复现同一路径报错；
+  未直接读取该远端场景文件，不能提供它的确切字节数或逐方向几何统计。
+- 新`io/scannet_records.py`保留小记录字节格式，超限记录改用紧凑JSON，内容完整不变；
+  写出前仍强制8 MiB上限，原子落盘后descriptor使用实际载荷SHA/大小。大记录事件打印压缩前后字节数；
+  紧凑格式仍超限则明确失败。reader、科学源码、训练配置和visibility v2配方不变。
+- 重试继续使用`scannetpp_multiframe_v14_visibility_v2`输入根，无需删除缓存或重审已通过窗口。
+  新campaign/attempt后缀`20261104_03`避开失败广播和已有run目录；从父权重新初始化，RESUME=0。
+- 用户明确要求保活少刷屏。每30秒仅一行活跃卡数/最大心跳年龄/mode；完整worker状态及
+  `npu-smi.txt`仍落盘双写，查询失败仍打印详情。全卡GEMM、健康门槛和退出协议完全保持。
+- 新4项本地回归已通过：临界大记录复现/无损恢复/三节点双写与cache复用、旧小记录字节一致、
+  紧凑后仍超限拒绝、原子替换失败保护。其他reader/四帧流程/保活与释放回归52项、15 subtests通过；
+  共56项用例通过。编译、格式和diff检查通过；新增代码lint通过，旧保活文件按原有风格规则豁免检查。
+  科学源码仍为63文件、SHA `4fa81a5231e4b16856b93edee6bbfe0fbc10f3b2e9e6d5260c9ec9272869582a`。
+  本机OBS不可访问，本次改动未完成真实集群再验证。
+
 ## Four-view preparation audit repair, 2026-11-04
 
 - 用户首轮v14日志：node0完成317个场景准备后，两验证场景`02f25e5fee`/`612f70fe00`
