@@ -1,5 +1,17 @@
 # Working agreement
 
+2026-11-04 probe reviewed: read doc/RESULT_RECOVERY_PROBE_V13.md.
+Pyramid six-window/42-forward diagnostic completed with all24 rank receipts and
+three launcher exit0 records. Repeat depth and camera/K/conf changes are zero.
+Skip-off depth/edge errors rise .12572%/.10344%; spatial shuffle only .00668%/.00806%;
+zero input slightly improves these means. Spatial RMS is3.357%/1.588% of S2/S3 total.
+Near-spatial-constant corrections dominate; bias_only resembles skip_off while
+feature_only resembles normal, so do not claim final-projection bias alone dominates.
+feature_only retains upstream biases. Do not extrapolate six pyramid windows to
+late/all data or replace retraining ablations with this immediate intervention.
+v14 remains unchanged; next detail candidate separates image-independent correction
+from conditional spatial residuals. No automatic new module/sweep is authorized by this review.
+
 2026-11-04 next stage: user authorized continued experiments. Read
 doc/EXPERIMENT_MULTIFRAME_V14.md. main now implements native ScanNet++ 4v,
 SP1, unchanged late architecture, full v13 late final1000 initialization.

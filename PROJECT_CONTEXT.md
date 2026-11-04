@@ -1,5 +1,20 @@
 # Project context
 
+## Recovery probe results, 2026-11-04
+
+- 用户导出的Pyramid诊断已完成复核，见[结果](doc/RESULT_RECOVERY_PROBE_V13.md)：
+  24rank complete/synced、三节点exit0；6个双帧窗口×7前向，0优化器步。
+  固定f710dd76…完整final1000，case/汇总及均值一致；repeat深度变化、camera/K/conf变化均为0。
+- 关闭旁路：六窗口等权深度误差+.12572%、边缘+.10344%；打乱空间仅+.00668%/+.00806%，
+  输入置零反而−.03255%/−.03575%。6/6 shuffle边缘更差但幅度弱，不能说空间完全无用。
+- 正常S2/S3旁路空间RMS占总RMS仅3.357%/1.588%，空间能量比例.1141%/.0252%；
+  置零输入仍输出近同量级、跨窗口相同统计的残差。bias_only接近skip_off，feature_only接近normal：
+  支持上游bias经投影产生近空间常量修正的解释，不是“只有最后bias”；feature_only仍含上游bias。
+- 仅6窗口Pyramid机制探针，不能替代无旁路重新训练、全48窗口或Late诊断，也不提供速度结论。
+  本地导出回执齐全，未重查远端权重字节/桶。保留较快Late，v14四帧计划不变；
+  后续细节候选集中分离图像无关修正/条件空间残差，再考虑辅助监督/Memory，不自动改现有模型。
+  本轮结果复算脚本/analysis.json位于D:/workspace/FVTR-Omega-assets/validation/recovery-probe-review-20261104；训练源码未改。
+
 ## Native four-view continuation v14, 2026-11-04
 
 - 用户要求后续实验继续推进；main新增[四帧实验协议](doc/EXPERIMENT_MULTIFRAME_V14.md)。
