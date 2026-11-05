@@ -1,5 +1,7 @@
-from torch import nn
+import torch
 from safetensors.torch import load_file
+from torch import nn
+from torch.utils.checkpoint import checkpoint
 
 from fvtr.models.vendor import apple_module
 
@@ -36,6 +38,23 @@ class FastViTHDEncoder(nn.Module):
         )
 
     def forward(self, images):
+        if (
+            getattr(self, "checkpoint_activations", False)
+            and self.training
+            and torch.is_grad_enabled()
+        ):
+            if any(
+                m.training
+                for m in self.modules()
+                if isinstance(m, nn.modules.batchnorm._BatchNorm)
+            ):
+                raise ValueError("Encoder recomputation requires frozen BN statistics")
+            # Non-reentrant checkpointing supports nested outputs and image inputs
+            # without requires_grad. RNG preservation also covers stochastic depth.
+            return checkpoint(self._forward, images, use_reentrant=False)
+        return self._forward(images)
+
+    def _forward(self, images):
         if images.ndim != 5:
             raise ValueError("Expected B,V,3,H,W")
         b, v, c, h, w = images.shape

@@ -44,7 +44,7 @@ AUTO_MEASURE="${AUTO_MEASURE:-1}"
 [[ "${AUTO_MEASURE}" == 0 || "${AUTO_MEASURE}" == 1 ]] || exit 2
 [[ "${AUTO_CONTINUE}" == 0 || "${AUTO_CONTINUE}" == 1 ]] || exit 2
 [[ "${START_STAGE}" == pilot || "${START_STAGE}" == train || "${START_STAGE}" == review ]] || exit 2
-if [[ "${TASK_MODE}" == prepare ]]; then
+if [[ "${TASK_MODE}" == prepare || "${TASK_MODE}" == capacity ]]; then
   RESUME=0 bash "${SCRIPT_DIR}/train_baseline.sh"
   exit 0
 fi
@@ -99,18 +99,6 @@ directory="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/${attempt}"
   --output "${directory}/complete.json" \
   --exchange-root "${FVTR_MIRROR_OUTPUT}/launcher/campaign/${CAMPAIGN_ID}/completion" \
   --timeout "${INPUT_WAIT_SECONDS}"
-if [[ "${NODE_RANK}" == 0 ]]; then
-  directory="${FVTR_RUN_DIR}/launcher/node0/report-$(date +%s)-${BASHPID}"
-  "${PYTHON_BIN}" "${PROJECT}/scripts/run_cpu_job.py" \
-    --devices "${NPROC_PER_NODE}" --directory "${directory}" \
-    --root "${FVTR_CURRENT_OUTPUT}/launcher/node0/visualization" \
-    --root "${FVTR_MIRROR_OUTPUT}/launcher/node0/visualization" \
-    -- "${PYTHON_BIN}" "${PROJECT}/scripts/build_scannet_report.py" \
-    --run-root "${FVTR_MIRROR_OUTPUT}" --run-root "${FVTR_CURRENT_OUTPUT}" \
-    --output "${FVTR_RUN_DIR}/review" \
-    --publish-root "${FVTR_CURRENT_OUTPUT}/review" --publish-root "${FVTR_MIRROR_OUTPUT}/review"
-fi
-echo "ScanNet++ run complete: ${FVTR_MIRROR_OUTPUT}/review/report.html"
 if [[ "${AUTO_MEASURE}" == 1 && "${quality_exit}" == 0 ]]; then
   measure_id="${MEASURE_ID:-${CAMPAIGN_ID}}"
   SOURCE_RUN_NAME="${RUN_NAME}" MEASURE_ID="${measure_id}" \
@@ -129,4 +117,17 @@ if [[ "${AUTO_MEASURE}" == 1 && "${quality_exit}" == 0 ]]; then
     --exchange-root "${OWNER_ROOT}/fvtr_omega/runs/${measure_name}/launcher/completion" \
     --timeout "${INPUT_WAIT_SECONDS}"
 fi
+# All nodes finish device measurement before node0 starts the CPU report.
+if [[ "${NODE_RANK}" == 0 ]]; then
+  directory="${FVTR_RUN_DIR}/launcher/node0/report-$(date +%s)-${BASHPID}"
+  "${PYTHON_BIN}" "${PROJECT}/scripts/run_cpu_job.py" \
+    --devices "${NPROC_PER_NODE}" --directory "${directory}" \
+    --root "${FVTR_CURRENT_OUTPUT}/launcher/node0/visualization" \
+    --root "${FVTR_MIRROR_OUTPUT}/launcher/node0/visualization" \
+    -- "${PYTHON_BIN}" "${PROJECT}/scripts/build_scannet_report.py" \
+    --run-root "${FVTR_MIRROR_OUTPUT}" --run-root "${FVTR_CURRENT_OUTPUT}" \
+    --output "${FVTR_RUN_DIR}/review" \
+    --publish-root "${FVTR_CURRENT_OUTPUT}/review" --publish-root "${FVTR_MIRROR_OUTPUT}/review"
+fi
+echo "ScanNet++ run complete: ${FVTR_MIRROR_OUTPUT}/review/report.html"
 exit "${quality_exit}"

@@ -501,7 +501,7 @@ def prepare_inputs(roots, local, source, **kwargs):
         files=FILES,
         validate_payload=validate_payload,
         publish_snapshot=lambda s, r, l, p: shared.publish_snapshot(
-            s, r, l, p, FILES, validate_payload
+            s, r, l, p, FILES, validate_payload, reuse_existing=True
         ),
         stage_snapshot=lambda s, r, l, p, ready, b: shared.stage_snapshot(
             s, r, l, p, ready, b, FILES, validate_payload

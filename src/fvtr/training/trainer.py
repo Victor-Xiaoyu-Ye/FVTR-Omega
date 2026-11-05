@@ -47,6 +47,7 @@ from .observability import (
 from .evaluation import evaluate as evaluate_model
 from .sampling_log import record_geometry_sampling
 from .optimizer import build_optimizer, group_statistics
+from .memory import configure_memory_policy, check_memory
 from .evaluation_groups import load_groups
 from fvtr.models.initialization import adapter_metadata, initialize_adapter
 from fvtr.models.stage_initialization import stage_metadata, initialize_stage
@@ -450,6 +451,7 @@ def train(config, stop_after=0):
             if rt.rank == 0:
                 print(json.dumps(dict(view_sampling=report)), flush=True)
         model = build_model(cfg["model"])
+        configure_memory_policy(model, cfg["train"])
         resources = None
         if longrun:
             error = None
@@ -721,6 +723,14 @@ def train(config, stop_after=0):
         def validation():
             nonlocal best, best_pose
             result = evaluate_model(model, evalset, cfg, rt, pub, step, move)
+            if longrun and rt.device.type != "cpu":
+                check_memory(
+                    rt,
+                    local_root,
+                    phase="validation",
+                    step=step,
+                    limit=longrun["max_device_memory_fraction"],
+                )
             improved = result["depth_absrel"] < best
             if improved:
                 best = result["depth_absrel"]
@@ -741,6 +751,14 @@ def train(config, stop_after=0):
                 if step % item["every"] != 0 and step != total and step not in at_steps:
                     continue
                 extra = evaluate_model(model, dataset, extra_cfg, rt, pub, step, move)
+                if longrun and rt.device.type != "cpu":
+                    check_memory(
+                        rt,
+                        local_root,
+                        phase="validation_" + item["name"],
+                        step=step,
+                        limit=longrun["max_device_memory_fraction"],
+                    )
                 if rt.rank == 0:
                     phase = "val_" + item["name"]
                     append_metrics(pub, dict(extra, step=step, phase=phase))
@@ -783,6 +801,7 @@ def train(config, stop_after=0):
                     resampled_windows += resampled
                     rejected_windows += rejected
                 batch = move(cpu_batch, rt.device)
+                batch_views = batch["images"].shape[1]
                 data_seconds += time.perf_counter() - tick
                 read_bytes += int(batch["bytes_read"].sum())
                 sync = (
@@ -802,6 +821,10 @@ def train(config, stop_after=0):
                     local_patch_tokens += images * encoder_patch_tokens_per_view(
                         prediction
                     )
+                    patch_count = prediction["patch_tokens_per_view"]
+                    native_patch_count = prediction.get(
+                        "native_encoder_patch_tokens_per_view"
+                    )
                     loss, metrics, target = reconstruction_loss(
                         prediction,
                         batch,
@@ -810,6 +833,9 @@ def train(config, stop_after=0):
                     )
                     (loss / accum).backward()
                     records.append(metrics)
+                # No device-sized previous microbatch may survive into the next
+                # forward, optimizer update or validation. Scalar metrics detach.
+                del prediction, target, loss, batch, cpu_batch
             group_record = group_statistics(optimizer) if grouped else {}
             norm = torch.nn.utils.clip_grad_norm_(
                 params, cfg["train"]["gradient_clip"], error_if_nonfinite=True
@@ -833,14 +859,12 @@ def train(config, stop_after=0):
                 obs_bytes_per_step=int(rt.reduce(read_bytes, average=False)),
                 gradient_norm=float(rt.reduce(norm)),
                 learning_rate=scheduler.get_last_lr()[0],
-                patch_tokens_per_view=prediction["patch_tokens_per_view"],
+                patch_tokens_per_view=patch_count,
             )
-            if "native_encoder_patch_tokens_per_view" in prediction:
-                record["native_encoder_patch_tokens_per_view"] = (
-                    encoder_patch_tokens_per_view(prediction)
-                )
+            if native_patch_count is not None:
+                record["native_encoder_patch_tokens_per_view"] = native_patch_count
             if cfg["data"].get("view_counts") or protocol_version(cfg) == 2:
-                record["views_per_scene"] = batch["images"].shape[1]
+                record["views_per_scene"] = batch_views
             record.update({k: float(rt.reduce(v)) for k, v in group_record.items()})
             record.update(
                 training_throughput(
@@ -866,20 +890,16 @@ def train(config, stop_after=0):
                     )
                 )
                 if longrun:
-                    fraction = (
-                        getattr(torch, rt.device.type).max_memory_reserved()
-                        / resources["device_total_bytes"]
+                    memory = check_memory(
+                        rt,
+                        local_root,
+                        phase="train",
+                        step=step,
+                        limit=longrun["max_device_memory_fraction"],
                     )
                     record["peak_reserved_fraction"] = float(
-                        rt.reduce(fraction, maximum=True)
+                        rt.reduce(memory["peak_reserved_fraction"], maximum=True)
                     )
-                    if (
-                        record["peak_reserved_fraction"]
-                        > longrun["max_device_memory_fraction"]
-                    ):
-                        raise RuntimeError(
-                            "Longrun memory safety margin exceeded; choose a new explicit experiment configuration"
-                        )
             if longrun:
                 error = None
                 try:

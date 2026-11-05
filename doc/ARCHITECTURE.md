@@ -1,5 +1,17 @@
 # 架构与修改规范
 
+## v14 capacity-first启动，2026-11-05
+
+见[V14_STARTUP_RELIABILITY.md](V14_STARTUP_RELIABILITY.md)。fresh目录/输出预检在权重与输入准备之前，
+随后独立进程执行全拓扑3步完整训练容量测试及带Adam状态的1/2/4v验证；通过才准备数据和真实64步pilot。
+`training/capacity.py`仅合成形状容量证据，不生成正式run/断点，不向主训练转移参数或RNG；
+复用真实model/optimizer/loss/evaluation路径。evaluation可注入仅计算设备点云的预览writer，默认真实输出保持。
+`training/memory.py`负责显式encoder重计算开关和带rank/阶段/原始字节的显存保护证据。
+`train.encoder_activation_checkpointing`进入恢复契约；FastViTHD非重入重计算要求frozen BN，保留RNG，
+不新增参数、不改变推理路径。trainer/encoder/helper改变科学源码，必须新run严格整模初始化。
+训练与验证及时释放上一窗口大张量；原85%保护保留，最终验证同样检查。已封存数据的正确字节不重新PUT，
+仍全量SHA双读，缺失/损坏才补写。v14全节点测量先结束，再做node0报告。旧v15源码不随之替换。
+
 ## v15独立继续训练对照，2026-11-04
 
 见[协议](EXPERIMENT_CONTINUATION_V15.md)。只新增配置/编排/比较，不改变模型、data reader或trainer。

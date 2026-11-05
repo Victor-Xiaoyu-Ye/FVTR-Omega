@@ -31,6 +31,7 @@ def source_fingerprint(project=None, scientific_only=False):
             "src/fvtr/training/optimizer.py",
             "src/fvtr/training/trainer.py",
             "src/fvtr/training/runtime.py",
+            "src/fvtr/training/memory.py",
             "src/fvtr/training/evaluation.py",
             "src/fvtr/training/evaluation_groups.py",
             "src/fvtr/training/evaluation_specs.py",

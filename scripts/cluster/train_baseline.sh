@@ -70,6 +70,10 @@ SYNC_PID=$!
 HOLD_NPU_MEMORY="${HOLD_NPU_MEMORY:-1}"
 [[ "${HOLD_NPU_MEMORY}" == 0 || "${HOLD_NPU_MEMORY}" == 1 ]] || { echo 'HOLD_NPU_MEMORY must be 0 or 1' >&2; exit 2; }
 run_cpu_stage() {
+  local stage_name stage_started
+  stage_name=$(basename "$1")
+  stage_started=${SECONDS}
+  printf '[startup] begin %s\n' "${stage_name}"
   if [[ "${HOLD_NPU_MEMORY}" == 0 ]]; then
     "${PYTHON_BIN}" "$@"
   else
@@ -81,12 +85,50 @@ run_cpu_stage() {
       --directory "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/cpu-stage-${BASHPID}-${RANDOM}" \
       -- "${PYTHON_BIN}" "$@"
   fi
+  printf '[startup] end %s elapsed_seconds=%s\n' "${stage_name}" "$((SECONDS - stage_started))"
+}
+TASK_MODE="${TASK_MODE:-train}"
+EARLY_CAPACITY=0
+if [[ "${SCANNET_MULTIFRAME_PREPARE:-0}" == 1 && "${RESUME}" == 0 && ( "${TASK_MODE}" == train || "${TASK_MODE}" == capacity ) ]]; then
+  EARLY_CAPACITY=1
+  run_cpu_stage "${PROJECT}/scripts/check_run_start.py" --local "${FVTR_RUN_DIR}" \
+    --root "${FVTR_CURRENT_OUTPUT}" --root "${FVTR_MIRROR_OUTPUT}"
+  run_cpu_stage "${PROJECT}/scripts/check_publication_storage.py" \
+    --local "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/control-preflight" \
+    --root "${FVTR_CURRENT_OUTPUT}/launcher/node${NODE_RANK}" \
+    --root "${FVTR_MIRROR_OUTPUT}/launcher/node${NODE_RANK}"
+fi
+prepare_full_source() {
+  : "${SOURCE_SHA256:?Pin the full-model initialization SHA256}"
+  export FVTR_FULL_MODEL_RECEIPT="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/full-model-source.json"
+  local source_args=(--source-root "${FULL_INIT_SOURCE_ROOT}" --pointer "${SOURCE_POINTER:-final}"
+    --expected-sha256 "${SOURCE_SHA256}"
+    --resume "${RESUME}" --run-root "${FVTR_CURRENT_OUTPUT}" --run-root "${FVTR_MIRROR_OUTPUT}"
+    --cache "${FULL_INIT_CACHE:-/cache/yexiaoyu/fvtr_omega/initialization-cache}"
+    --receipt "${FVTR_FULL_MODEL_RECEIPT}")
+  if [[ -n "${FULL_INIT_MIRROR_ROOT:-}" ]]; then source_args+=(--source-root "${FULL_INIT_MIRROR_ROOT}"); fi
+  run_cpu_stage "${PROJECT}/scripts/prepare_full_model_source.py" "${source_args[@]}"
 }
 STAGE_ARGS=(--root "${DEPS_URL}")
 printf 'Dependency source (%s): %s\nDependency cache (%s): %s\n' "${DEPS_URL_ORIGIN}" "${DEPS_URL}" "${DEPS_CACHE_ORIGIN}" "${FVTR_DEPS}"
 if [[ -n "${DEPS_MIRROR_URL:-}" ]]; then STAGE_ARGS+=(--root "${DEPS_MIRROR_URL}"); fi
 if [[ "${DEPS_REFRESH}" == 1 ]]; then STAGE_ARGS+=(--refresh); fi
 run_cpu_stage "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --local "${FVTR_DEPS}"
+if [[ "${EARLY_CAPACITY}" == 1 ]]; then
+  : "${FULL_INIT_SOURCE_ROOT:?Capacity probe requires pinned initialization}"
+  prepare_full_source
+  capacity_output="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/capacity-${BASHPID}"
+  printf '[startup] capacity probe before dataset preparation: %s\n' "${capacity_output}"
+  "${PYTHON_BIN}" "${PROJECT}/scripts/launch_distributed.py" \
+    --nnodes "${NNODES}" --nproc_per_node "${NPROC_PER_NODE}" --node_rank "${NODE_RANK}" \
+    --master_addr "${MASTER_ADDR}" --master_port "${MASTER_PORT}" \
+    "${PROJECT}/scripts/check_training_capacity.py" \
+    --config "${PROJECT}/configs/scannetpp_multiframe_v14.yaml" --output "${capacity_output}"
+  if [[ "${TASK_MODE}" == capacity ]]; then
+    echo 'Capacity-only check passed; no dataset preparation or training checkpoint was created.'
+    exit 0
+  fi
+fi
 if [[ "${SCANNET_MULTIFRAME_PREPARE:-0}" == 1 ]]; then
   run_cpu_stage "${PROJECT}/scripts/prepare_multiframe_inputs.py" \
     --root "${EXPERIMENT_URL:?}" --root "${EXPERIMENT_MIRROR_URL:?}" \
@@ -142,24 +184,17 @@ elif [[ -n "${EXPERIMENT_URL:-}" ]]; then
       --local "${FVTR_EXPERIMENT}" --sha256 "${EXPERIMENT_SHA256}"
   fi
 fi
-if [[ -n "${FULL_INIT_SOURCE_ROOT:-}" ]]; then
-  : "${SOURCE_SHA256:?Pin the full-model initialization SHA256}"
-  export FVTR_FULL_MODEL_RECEIPT="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/full-model-source.json"
-  SOURCE_ARGS=(--source-root "${FULL_INIT_SOURCE_ROOT}" --pointer "${SOURCE_POINTER:-final}"
-    --expected-sha256 "${SOURCE_SHA256}"
-    --resume "${RESUME}" --run-root "${FVTR_CURRENT_OUTPUT}" --run-root "${FVTR_MIRROR_OUTPUT}"
-    --cache "${FULL_INIT_CACHE:-/cache/yexiaoyu/fvtr_omega/initialization-cache}"
-    --receipt "${FVTR_FULL_MODEL_RECEIPT}")
-  if [[ -n "${FULL_INIT_MIRROR_ROOT:-}" ]]; then SOURCE_ARGS+=(--source-root "${FULL_INIT_MIRROR_ROOT}"); fi
-  run_cpu_stage "${PROJECT}/scripts/prepare_full_model_source.py" "${SOURCE_ARGS[@]}"
+if [[ -n "${FULL_INIT_SOURCE_ROOT:-}" && "${EARLY_CAPACITY}" == 0 ]]; then
+  prepare_full_source
 fi
 # Verify mutable metadata freshness with the actual credentials and destinations
 # before torchrun/model allocation. CPU preparation keeps every NPU active.
-run_cpu_stage "${PROJECT}/scripts/check_publication_storage.py" \
+if [[ "${EARLY_CAPACITY}" == 0 ]]; then
+  run_cpu_stage "${PROJECT}/scripts/check_publication_storage.py" \
   --local "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/control-preflight" \
   --root "${FVTR_CURRENT_OUTPUT}/launcher/node${NODE_RANK}" \
   --root "${FVTR_MIRROR_OUTPUT}/launcher/node${NODE_RANK}"
-TASK_MODE="${TASK_MODE:-train}"
+fi
 if [[ "${TASK_MODE}" == prepare ]]; then
   printf 'Input preparation complete; no NPU training processes launched.\n'
   exit 0

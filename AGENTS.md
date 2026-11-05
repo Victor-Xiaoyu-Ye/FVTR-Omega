@@ -1,5 +1,16 @@
 # Working agreement
 
+2026-11-05 v14 reached step1 then the reserved-memory safeguard stopped a later update.
+Read doc/V14_STARTUP_RELIABILITY.md. First-step fraction .809068 is NOT the failing value.
+Do not call this proven OOM or claim an exact root contribution without per-rank evidence.
+Fresh v14 launches now check run/output -> stage pinned models -> disposable all-rank
+3-update capacity probe (synthetic, no saved training state) -> prepare data ->64/1000.
+The explicit train.encoder_activation_checkpointing=true requires frozen BN and new run;
+all weights strictly initialize from v13 Late; never exact-resume old scientific source.
+Drop device-sized temporary outputs between microbatches/evaluation windows. Preserve85%.
+Reuse valid snapshot bytes, repair missing/corrupt mirrors, retain full SHA verification.
+Keep old v15 archive/source isolated. Capacity local tests are not NPU/OBS validation.
+
 2026-11-04 user authorized an independent experiment queued after v14.
 Read doc/EXPERIMENT_CONTINUATION_V15.md. v15 trains one no-depth-skip control
 from the SAME pinned v12 control final1000 as completed v13 late/pyramid,

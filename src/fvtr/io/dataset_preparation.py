@@ -105,7 +105,9 @@ def _read_mirrors(
     return None
 
 
-def publish_snapshot(storage, roots, local, recipe, files, validate_payload):
+def publish_snapshot(
+    storage, roots, local, recipe, files, validate_payload, *, reuse_existing=False
+):
     local = Path(local)
     bundle = read_bundle(local / "bundle.json", files, "fvtr-experiment-v1")
     verify_local(local, bundle)
@@ -125,6 +127,14 @@ def publish_snapshot(storage, roots, local, recipe, files, validate_payload):
                 raise ValueError("Published Dataset inputs differ; use a new prefix")
             for item in bundle["files"] + [dict(path="bundle.json", sha256=digest)]:
                 uri = join(root, ready["snapshot"], item["path"])
+                if reuse_existing:
+                    try:
+                        if storage.checksum(uri)["sha256"] == item["sha256"]:
+                            continue
+                    except Exception:
+                        # Missing/corrupt candidates are repaired, then fully
+                        # read back below. No ready marker bypasses payload SHA.
+                        pass
                 storage.copy(str(local / item["path"]), uri)
                 if storage.checksum(uri)["sha256"] != item["sha256"]:
                     raise ValueError(

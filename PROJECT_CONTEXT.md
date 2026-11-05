@@ -1,5 +1,16 @@
 # Project context
 
+## v14 capacity-first repair, 2026-11-05
+
+本次已进入真实四帧更新：step1 allocated峰值43.83 GiB、全局reserved比例80.91%；后续超过85%主动停止。
+原异常未记录触发步和各卡数值，不能把step1当失败值或当作已证实OOM。
+[启动修复](doc/V14_STARTUP_RELIABILITY.md)：fresh身份/双写检查提前；同形状/全拓扑3次完整更新的独立容量测试
+先于数据准备，并覆盖带Adam状态的验证；不保存探针训练状态、不改变正式起始权重/数据流。
+显式开启FastViT训练激活重计算，BN统计冻结，缩短prediction/target/skip-off张量生命周期；
+训练与验证显存失败保存逐卡原始字节。新train策略和科学源码要求新run，不resume旧v14。
+封存快照正确载荷不重传，坏副本按SHA修复。所有节点完成测量后再生成报告，避免阶段错位。
+v15原196ac9c包保持独立源码；本轮没有真实910B/OBS新验证、没有新质量结果。
+
 ## Independent queued continuation control v15, 2026-11-04
 
 - 用户希望在`multiframe_20261104_03`后排队不依赖其产物的新实验。选取已有证据欠账：

@@ -75,6 +75,28 @@ def test_graph_requires_all_six_edges_and_preserves_ordinals():
         four_view_windows(scene)
 
 
+def test_ready_retry_reuses_snapshot_bytes_and_repairs_corruption(source):
+    local, roots = build(source)
+    copied = []
+    original = source.storage.copy
+
+    def copy_recorded(src, dst):
+        copied.append(str(dst))
+        return original(src, dst)
+
+    with patch.object(source.storage, "copy", side_effect=copy_recorded):
+        build(source, attempt="reuse")
+    assert not [p for p in copied if "/snapshots/" in p]
+    ready = multi.read_json(Path(roots[0]) / "ready.json")
+    damaged = Path(roots[1]) / ready["snapshot"] / multi.WINDOWS[4]
+    damaged.write_bytes(b"corrupt")
+    copied.clear()
+    with patch.object(source.storage, "copy", side_effect=copy_recorded):
+        build(source, attempt="repair")
+    assert [Path(p) for p in copied if "/snapshots/" in p] == [damaged]
+    assert damaged.read_bytes() == (local / multi.WINDOWS[4]).read_bytes()
+
+
 def test_three_nodes_reuse_audits_nested_windows_and_geometry(source):
     local, roots = build(source, nodes=3)
     recipe = multi.read_json(local / "source/recipe.json")
@@ -376,9 +398,9 @@ def test_full_launcher_capacity_gate_then_train_then_measure(tmp_path):
         "train:1:0:1",
         "gate:1000",
         "complete:",
-        "report:",
         "measure:scannetpp_multiframe_v14_test:test",
         "complete:",
+        "report:",
     ]
     Path(env["TEST_EVENTS"]).unlink()
     env["FAIL_ACTION"] = "gate:64"
@@ -397,7 +419,9 @@ def test_v14_model_and_budget_are_explicit():
     )
     cfg = yaml.safe_load((ROOT / "configs/scannetpp_multiframe_v14.yaml").read_text())
     assert cfg["model"] == old["model"]
-    assert cfg["train"] == old["train"]
+    train = dict(cfg["train"])
+    assert train.pop("encoder_activation_checkpointing") is True
+    assert train == old["train"]
     assert cfg["initialization"]["expected_source_sha256"].startswith("c5760cd3")
     assert (
         cfg["evaluation"]["expected_data"] == {}

@@ -76,6 +76,8 @@ evaluation:
     preview_only: true
   consolidate_windows: true
 train:
+  # Explicit compute-for-memory policy; all model tensors/outputs stay identical.
+  encoder_activation_checkpointing: true
   seed: 3407
   steps: 1000
   warmup_steps: 50

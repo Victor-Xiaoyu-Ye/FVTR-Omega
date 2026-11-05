@@ -67,7 +67,10 @@ def synchronized_evaluation_action(runtime, phase, action):
     return result
 
 
-def evaluate(model, dataset, config, runtime, publisher, step, move):
+def evaluate(
+    model, dataset, config, runtime, publisher, step, move, *, preview_writer=None
+):
+    write_preview = preview if preview_writer is None else preview_writer
     started = time.perf_counter()
     rng = runtime.rng_state()
     was_training = model.training
@@ -210,7 +213,7 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                                 prediction, batch, target, config, detail
                             )
                             rows[-1]["refinement"] = diagnostic
-                            preview(
+                            write_preview(
                                 publisher,
                                 step,
                                 batch,
@@ -225,12 +228,13 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                                 ),
                                 sample_index=index,
                             )
+                            del off
                         if (
                             index in preview_indices
                             if preview_indices is not None
                             else len(rows) == 1
                         ):
-                            preview(
+                            write_preview(
                                 publisher,
                                 step,
                                 batch,
@@ -247,6 +251,7 @@ def evaluate(model, dataset, config, runtime, publisher, step, move):
                                 if preview_indices is not None
                                 else None,
                             )
+                        del batch, prediction, target, metrics, values
                 except Exception as exc:
                     if not synchronized_errors:
                         raise
