@@ -1,5 +1,15 @@
 # Working agreement
 
+2026-11-05 user stresses reference-driven memory engineering is a core objective,
+not reactive OOM patching. Read doc/RECONSTRUCTION_MEMORY_ENGINEERING.md before
+the next expansion. User confirms ad07a69 v14 is launched/queued; preserve that run.
+The latest audit changes docs only. Next: DDP bucket views/update-boundary grad
+release and recorded allocator policy; then fixed SP2 equivalence on existing4v,
+including Omega CameraHead prefix interaction, global scene normalization and
+per-loss gradients; only then SP4/8/multiscene and8/16v capacity. Prepare SP in
+parallel with quality work, not after higher-frame failures. Do not call E1–E3
+implemented or turn on dormant prototype wholesale. Source reference has no Git.
+
 2026-11-05 latest capacity log: all24 ranks stop at step2 after_backward,
 peak allocated54615442944/reserved58680410112, fraction.89653957 versus.85.
 Step1->2 peak increase7.158GiB matches two FP32 Adam moments7.192GiB (965291193 params).

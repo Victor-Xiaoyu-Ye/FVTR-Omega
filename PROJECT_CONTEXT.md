@@ -1,5 +1,15 @@
 # Project context
 
+## Reference-driven memory engineering priority, 2026-11-05
+
+用户指出显存工程本属核心目标，不接受反复报错后才补救；已重新沿原PathB guiYang启动链路核查。
+见[工程对照与接入顺序](doc/RECONSTRUCTION_MEMORY_ENGINEERING.md)。用户确认ad07a69 v14已启动/排队；
+本轮只更新文档，不改代码/配置/续训契约。E1 bucket views＋更新后清grad＋allocator记录待接入；
+E2以当前4帧验证固定SP2，含Ω CameraHead跨帧prefix、全scene尺度/各loss归约；E3再SP4/8与8/16帧。
+参考确有DDP桶复用、local-frame预算和SP本地稠密计算；所选geometry路径并未启用Encoder checkpoint或DPT chunk。
+两端head都保持FP32；参考NPU math SDPA fallback并非省显存招数，不能盲抄。
+已有prototype分支早于当前upsampler/skip等接口，不可直接合并当成可用SP。E1–E3没有新设备测量或实现完成声明。
+
 集群工作流（2026-11-05用户明确）：在`/cache/yexiaoyu/FVTR-Omega`正常git pull，运行原入口。
 不要求改目录名、上传源码包或换脚本；容量预检由原入口自动完成。新run只更换campaign/attempt编号，
 命名派生规则保持。上次回复中的`FVTR-Omega-v14-memory`是额外交付安排，已撤回作为默认操作流程。
