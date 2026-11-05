@@ -1,5 +1,12 @@
 # Working agreement
 
+2026-11-05 user clarified the normal cluster workflow: git pull in
+/cache/yexiaoyu/FVTR-Omega and run the existing entry script. Keep this source
+directory and external launch interface stable. Do not introduce renamed source
+directories or archive-upload workflows as the default. Internal preflight stays
+automatic. New campaign/attempt IDs distinguish fresh runs; existing naming rules
+derive RUN_NAME and output paths. Never update a source tree while its job is active.
+
 2026-11-05 v14 reached step1 then the reserved-memory safeguard stopped a later update.
 Read doc/V14_STARTUP_RELIABILITY.md. First-step fraction .809068 is NOT the failing value.
 Do not call this proven OOM or claim an exact root contribution without per-rank evidence.

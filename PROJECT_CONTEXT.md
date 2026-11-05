@@ -1,5 +1,9 @@
 # Project context
 
+集群工作流（2026-11-05用户明确）：在`/cache/yexiaoyu/FVTR-Omega`正常git pull，运行原入口。
+不要求改目录名、上传源码包或换脚本；容量预检由原入口自动完成。新run只更换campaign/attempt编号，
+命名派生规则保持。上次回复中的`FVTR-Omega-v14-memory`是额外交付安排，已撤回作为默认操作流程。
+
 ## v14 capacity-first repair, 2026-11-05
 
 本次已进入真实四帧更新：step1 allocated峰值43.83 GiB、全局reserved比例80.91%；后续超过85%主动停止。

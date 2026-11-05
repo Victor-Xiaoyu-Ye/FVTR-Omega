@@ -1,6 +1,7 @@
 # FVTR-Omega
 
 当前入口（2026-11-05）：[项目总路线与进度台账](doc/PROJECT_ROADMAP.md)。
+集群继续在`/cache/yexiaoyu/FVTR-Omega`拉取main并运行原入口，目录和外部启动方式保持。
 [v14启动可靠性修复与新命令](doc/V14_STARTUP_RELIABILITY.md)：四帧已跑第1步，后续触发85%显存保护。
 容量验证提前到数据准备之前，显式FastViT训练重计算、完整逐卡显存证据，正确快照载荷不重传。
 需新run；本地测试不代表910B容量已通过。旧v15冻结源码继续独立使用。

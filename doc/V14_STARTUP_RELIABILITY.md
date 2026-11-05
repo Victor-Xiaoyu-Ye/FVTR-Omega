@@ -52,19 +52,22 @@ v15原交付`FVTR-Omega-v15-196ac9c.zip`继续使用冻结的独立源码目录�
 
 ## 启动
 
-将本次完整源码包解压为`/cache/yexiaoyu/FVTR-Omega-v14-memory`，所有节点相同版本。
+沿用现有集群仓库`/cache/yexiaoyu/FVTR-Omega`，各节点正常拉取main后运行原入口。
+不需要重命名源码目录、上传压缩包或换启动脚本；容量检查由原入口自动执行。
 保留`/cache/yexiaoyu/fvtr_omega/{dependencies,initialization-cache,experiments}`。
 
 ```bash
-CAMPAIGN_ID=multiframe_mem_20261105_01 \
-RUN_NAME=scannetpp_multiframe_v14_multiframe_mem_20261105_01 \
-FVTR_RUN_DIR=/cache/yexiaoyu/fvtr_omega/runs/scannetpp_multiframe_v14_multiframe_mem_20261105_01 \
-INPUT_ATTEMPT_ID=multiframe_inputs_mem_20261105_01 \
-TASK_MODE=train RESUME=0 START_STAGE=pilot \
+git -C /cache/yexiaoyu/FVTR-Omega pull --ff-only
+
+CAMPAIGN_ID=multiframe_20261105_02 \
+INPUT_ATTEMPT_ID=multiframe_inputs_20261105_02 \
+RESUME=0 START_STAGE=pilot \
 NNODES=3 NPROC_PER_NODE=8 \
-bash /cache/yexiaoyu/FVTR-Omega-v14-memory/scripts/cluster/train_multiframe_v14.sh
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_multiframe_v14.sh
 ```
 
+只有实验campaign/attempt换未使用的编号；RUN_NAME与输出目录继续由原脚本按原规则派生。
+新编号用于保留已失败run的证据，并区分新的训练执行策略，不代表源码目录或外部操作流程变化。
 默认自动先做容量测试，通过才进入数据准备、64步与1000步。只想检查设备容量时改`TASK_MODE=capacity`；
 它不准备数据、不产生训练断点，不能把结果当作pilot通过。失败不会自动重跑或改配置。
 
