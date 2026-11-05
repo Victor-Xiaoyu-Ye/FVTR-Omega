@@ -81,6 +81,7 @@ def probe(config, directory, updates=3):
     directory = Path(directory) / f"rank{rt.rank}"
     directory.mkdir(parents=True, exist_ok=True)
     history, phase, step = [], "setup", 0
+    identity = None
     limit = safety["max_device_memory_fraction"]
     source_tree = source_fingerprint()
     started = time.monotonic()
@@ -111,6 +112,30 @@ def probe(config, directory, updates=3):
             scientific_source=safety["scientific_source"],
         )
         rt.require_consensus(identity, "Capacity policy")
+        atomic_json(directory / "policy.json", identity)
+        if rt.rank == 0:
+            print(
+                "[capacity policy] "
+                + json.dumps(
+                    dict(
+                        views=identity["views"],
+                        resolution=identity["resolution"],
+                        updates=updates,
+                        encoder_recompute=(
+                            "block"
+                            if cfg["train"].get("encoder_activation_checkpointing")
+                            else "off"
+                        ),
+                        depth_recompute=(
+                            "per_frame"
+                            if cfg["train"].get("depth_head_activation_checkpointing")
+                            else "off"
+                        ),
+                        scientific_source=identity["scientific_source"],
+                    )
+                ),
+                flush=True,
+            )
         rt.seed(cfg["train"]["seed"])
         model = build_model(cfg["model"])
         configure_memory_policy(model, cfg["train"])
@@ -267,6 +292,7 @@ def probe(config, directory, updates=3):
             error=f"{type(exc).__name__}: {exc}",
             history=history,
             source_tree=source_tree,
+            identity=identity,
         )
         try:
             report["failure_memory"] = memory_snapshot(rt, phase=phase, step=step)

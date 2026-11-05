@@ -6,6 +6,18 @@
 
 ## v14 capacity-first repair, 2026-11-05
 
+最新日志定位为合成容量预检第2步after_backward：24rank peak allocated=54,615,442,944 B，
+reserved=58,680,410,112 B，占总量89.65%，free约3.4 GiB。第1→2步峰值增量7.158 GiB，
+与965,291,193可训练参数的两份Adam moment理论7.192 GiB几乎一致；不是已证明的OOM或泄漏。
+整encoder单段重算不足，现改stem+block非重入重算，并显式开启
+`train.depth_head_activation_checkpointing`（训练DPT逐帧解码+checkpoint，含learned upsampler/skip）。
+模型state keys、数据/窗口、4帧、FP32 head、全部训练参数保持；eval/inference原路径保持。
+容量policy启动打印且失败时落盘；85%门槛、三步+常驻Adam验证不放松。当前尚无新910B容量结果。
+只留下launcher的容量失败可原campaign以RESUME=0重试，fresh guard继续检查；正式旧run不能跨源码resume。
+本地回归覆盖65项及29 subtests（分批执行）：encoder含CPU bf16前向的精确梯度/RNG一致性、
+真实DPT分帧梯度/默认Adam更新、双rank Gloo三步、容量先行/阻断、全权重初始化、恢复和四帧配置。
+配置不变量测试已显式加入新的训练显存开关；网络/学习率/预算仍与父配置一致。lint、编译、Bash语法通过。
+
 本次已进入真实四帧更新：step1 allocated峰值43.83 GiB、全局reserved比例80.91%；后续超过85%主动停止。
 原异常未记录触发步和各卡数值，不能把step1当失败值或当作已证实OOM。
 [启动修复](doc/V14_STARTUP_RELIABILITY.md)：fresh身份/双写检查提前；同形状/全拓扑3次完整更新的独立容量测试

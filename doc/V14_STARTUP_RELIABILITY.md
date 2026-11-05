@@ -6,6 +6,20 @@
 
 ## 已知事实与未证实项
 
+2026-11-05追加容量日志：此前整encoder重计算版本在数据准备前、第二步反传主动停止。
+24 rank的peak allocated/reserved均相同，已取得真正的触发数值：
+
+| 阶段 | peak allocated | peak reserved | reserved / total |
+|---|---:|---:|---:|
+| 第1步更新后 | 46,929,678,848 B（43.707 GiB） | 49,970,937,856 B（46.539 GiB） | 76.35% |
+| 第2步反传后 | 54,615,442,944 B（50.865 GiB） | 58,680,410,112 B（54.650 GiB） | 89.65% |
+
+总量65,452,113,920 B；失败时free约3.4 GiB。峰值allocated增量7.158 GiB，
+与965,291,193个可训练参数的两份FP32 Adam moment理论7.192 GiB吻合99.53%。
+这支持“首次更新后优化器状态常驻，第二步与反传激活叠加”的解释；没有持续图泄漏或坏卡的证据。
+reserved包含缓存，但不能因此忽略实际余量，也不能通过reset_peak/empty_cache或抬高85%来过门槛。
+以下首轮数值保留为历史，不能与这次合成容量测试混用。
+
 - 本次已有四帧第1步：allocated峰值47063482368字节（43.83 GiB），全局reserved峰值比例80.9068%。
   低于85%保护线。这一行不是实际触发值；后续触发步、设备和数值原错误没有保存。
   抛出的是程序主动保护，不是日志证明的设备OOM，不能直接归因于坏卡或数据。
@@ -41,11 +55,21 @@
 
 ## 显式显存策略与兼容性
 
-v14新增`train.encoder_activation_checkpointing: true`。官方FastViTHD训练前向用non-reentrant checkpoint，
+v14使用`train.encoder_activation_checkpointing: true`。此次从整个encoder一个checkpoint改为
+stem和每个stage内的block分别non-reentrant checkpoint，避免反传重算同时展开整个编码器。
 保留RNG、要求冻结BN运行统计；eval/inference不重计算。参数名、形状、训练范围、4帧原分辨率、
 损失和数据保持；以反向重算换激活显存，训练吞吐可能降低，推理速度须仍独立测量。
+新增`train.depth_head_activation_checkpointing: true`：训练时DPT每次解码一帧，
+对每帧完整深度路径做non-reentrant checkpoint，包括可学习上采样和S2/S3旁路。
+仅分帧但保留全部反向激活不足，因此两项一起启用。场景attention仍处理完整四帧，
+相机路径、FP32 head、输出顺序及loss不改；验证和独立推理沿用原chunk=8路径。
+当前不启用SP、优化器状态分片或DDP梯度bucket view，不引入新的分布式算法变量。
+容量开始时打印`encoder_recompute=block`、`depth_recompute=per_frame`，并在各rank
+`policy.json`及失败`result.json`保留实际配置和科学源码，避免只凭“已拉代码”判断开关生效。
 父模型严格初始化接口不变；策略写入train契约，trainer/encoder/memory helper属于科学源码。
 **必须新run，不能用此版本精确resume旧v14。**不提高85%阈值、不自动降分辨率/帧数。
+若此次只失败在容量预检、目录里仅有launcher证据，没有正式run/checkpoint，则可沿用该campaign
+以`RESUME=0 START_STAGE=pilot`重试；原fresh guard会检查此条件。已经有正式训练产物的旧run仍需新编号。
 若仍过线，用新报告定位encoder/DPT/优化器或allocator余量，再选下一项显存措施；SP是后续单独等价性验证。
 
 v15原交付`FVTR-Omega-v15-196ac9c.zip`继续使用冻结的独立源码目录；不要给已启动/排队的旧实验混入新科学代码。
@@ -66,7 +90,7 @@ NNODES=3 NPROC_PER_NODE=8 \
 bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_multiframe_v14.sh
 ```
 
-只有实验campaign/attempt换未使用的编号；RUN_NAME与输出目录继续由原脚本按原规则派生。
+已有正式训练产物时，实验campaign/attempt换未使用的编号；RUN_NAME与输出目录继续由原脚本按原规则派生。
 新编号用于保留已失败run的证据，并区分新的训练执行策略，不代表源码目录或外部操作流程变化。
 默认自动先做容量测试，通过才进入数据准备、64步与1000步。只想检查设备容量时改`TASK_MODE=capacity`；
 它不准备数据、不产生训练断点，不能把结果当作pilot通过。失败不会自动重跑或改配置。
@@ -74,6 +98,9 @@ bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_multiframe_v14.sh
 ## 本地验收边界
 
 测试覆盖：无输入梯度时编码器重计算的输出/梯度/RNG/BN buffer与state key一致；eval绕过重计算；
+44-block代表结构的连续重算跨度从44变为1（非设备显存节省测量）；实际DPT+非零Late/Pyramid
+旁路+learned upsampler的B2/V3输出、全参数/输入梯度和Adam更新一致，置信度保持冻结；
+两rank Gloo共享DPT逐帧checkpoint连续3步更新及参数一致。保存激活storage代理降低不等于NPU峰值保证。
 真实tiny模型3步Adam+嵌套验证；跨rank超限报告；Bash容量失败阻断数据准备；fresh目录保护；
 完整快照重复发布零载荷重传与坏副本修复；原trainer精确resume、四帧准备及v15独立编排回归。
 这些测试不能证明真实910B容量通过或OBS耗时改善；本轮没有本机连接集群或远端数据的能力。

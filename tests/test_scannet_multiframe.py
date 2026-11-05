@@ -421,6 +421,7 @@ def test_v14_model_and_budget_are_explicit():
     assert cfg["model"] == old["model"]
     train = dict(cfg["train"])
     assert train.pop("encoder_activation_checkpointing") is True
+    assert train.pop("depth_head_activation_checkpointing") is True
     assert train == old["train"]
     assert cfg["initialization"]["expected_source_sha256"].startswith("c5760cd3")
     assert (

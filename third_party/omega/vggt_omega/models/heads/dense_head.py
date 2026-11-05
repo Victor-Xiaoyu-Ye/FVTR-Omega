@@ -7,11 +7,13 @@
 # Inspired by https://github.com/DepthAnything/Depth-Anything-V2
 
 import math
+from functools import partial
 from typing import Tuple
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 
 from .utils import create_uv_grid, position_grid_to_embed
 
@@ -80,14 +82,22 @@ class DenseHead(nn.Module):
         depth_feature_refiner: nn.Module | None = None,
         encoder_features: dict | None = None,
         diagnostics: dict | None = None,
+        checkpoint_frames: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if patch_token_start is None:
             raise ValueError("patch_token_start is required for DenseHead")
 
         _, num_frames, _, _, _ = images.shape
 
+        # Each frame is decoded independently after scene attention. Bound the
+        # recomputation region as well as the forward chunk: chunking alone still
+        # retains every chunk's dense activations until the shared loss backward.
+        run = self._forward_impl
+        if checkpoint_frames and self.training and torch.is_grad_enabled():
+            run = partial(checkpoint, run, use_reentrant=False)
+
         if frames_chunk_size is None or frames_chunk_size >= num_frames:
-            return self._forward_impl(aggregated_tokens_list, images, patch_token_start, grid_hw=grid_hw,
+            return run(aggregated_tokens_list, images, patch_token_start, grid_hw=grid_hw,
                                       depth_feature_upsampler=depth_feature_upsampler,
                                       depth_feature_refiner=depth_feature_refiner, encoder_features=encoder_features,
                                       diagnostics=diagnostics)
@@ -100,7 +110,7 @@ class DenseHead(nn.Module):
         for frames_start_idx in range(0, num_frames, frames_chunk_size):
             frames_end_idx = min(frames_start_idx + frames_chunk_size, num_frames)
             chunk_diagnostics = {} if diagnostics is not None else None
-            depth_chunk, depth_conf_chunk = self._forward_impl(
+            depth_chunk, depth_conf_chunk = run(
                 aggregated_tokens_list,
                 images,
                 patch_token_start,

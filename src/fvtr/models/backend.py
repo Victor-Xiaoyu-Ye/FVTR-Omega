@@ -98,6 +98,11 @@ class GeometryBackend(nn.Module):
     ):
         features, start = self.aggregator(tokens, grid_hw)
         diagnostics = {} if refinement_diagnostics else None
+        checkpoint_depth = (
+            getattr(self, "depth_head_activation_checkpointing", False)
+            and self.training
+            and torch.is_grad_enabled()
+        )
         # Preserve pretrained FP32 heads; only the external grid is new.
         with torch.autocast(device_type=images.device.type, enabled=False):
             pose = self.camera_head(features, patch_token_start=start)
@@ -110,6 +115,8 @@ class GeometryBackend(nn.Module):
                 depth_feature_refiner=getattr(self, "depth_skip", None),
                 encoder_features=encoder_features,
                 diagnostics=diagnostics,
+                frames_chunk_size=1 if checkpoint_depth else 8,
+                checkpoint_frames=checkpoint_depth,
             )
         depth_key = (
             "depth"

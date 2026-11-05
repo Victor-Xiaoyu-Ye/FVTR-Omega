@@ -9,6 +9,11 @@
 `training/memory.py`负责显式encoder重计算开关和带rank/阶段/原始字节的显存保护证据。
 `train.encoder_activation_checkpointing`进入恢复契约；FastViTHD非重入重计算要求frozen BN，保留RNG，
 不新增参数、不改变推理路径。trainer/encoder/helper改变科学源码，必须新run严格整模初始化。
+最新容量证据：整encoder重算版第2步反传reserved89.65%，首次Adam状态常驻与峰值增量吻合。
+改为stem+每个stage内部block分段重算；`train.depth_head_activation_checkpointing`使训练DPT按帧
+非重入重算，含上采样/旁路，每帧切片规则沿用DenseHead，场景attention仍联合全部帧。
+两项只改变训练计算/存储调度，无新参数，eval/推理chunk策略不变。policy同时用于capacity和trainer，
+进入train契约和科学源码；容量失败保留policy及阶段显存。只有launcher产物的预检失败允许原fresh编号重试。
 训练与验证及时释放上一窗口大张量；原85%保护保留，最终验证同样检查。已封存数据的正确字节不重新PUT，
 仍全量SHA双读，缺失/损坏才补写。v14全节点测量先结束，再做node0报告。旧v15源码不随之替换。
 

@@ -19,6 +19,15 @@ def configure_memory_policy(model, train_config):
         if getattr(model, "joint_finetune", None) != {"encoder_norm": "frozen_stats"}:
             raise ValueError("Encoder recomputation requires frozen_stats joint tuning")
         model.encoder.checkpoint_activations = True
+    depth_enabled = train_config.get("depth_head_activation_checkpointing", False)
+    if type(depth_enabled) is not bool:
+        raise ValueError("depth_head_activation_checkpointing must be boolean")
+    if depth_enabled:
+        from fvtr.models.backend import GeometryBackend
+
+        if not isinstance(getattr(model, "backend", None), GeometryBackend):
+            raise ValueError("Depth recomputation requires GeometryBackend")
+        model.backend.depth_head_activation_checkpointing = True
 
 
 def memory_snapshot(runtime, *, phase, step):

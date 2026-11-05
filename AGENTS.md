@@ -1,5 +1,15 @@
 # Working agreement
 
+2026-11-05 latest capacity log: all24 ranks stop at step2 after_backward,
+peak allocated54615442944/reserved58680410112, fraction.89653957 versus.85.
+Step1->2 peak increase7.158GiB matches two FP32 Adam moments7.192GiB (965291193 params).
+Whole-encoder checkpoint was insufficient. Use stem/block encoder recomputation and
+explicit train.depth_head_activation_checkpointing for per-frame DPT recomputation;
+keep 4v/native input, all trainable tensors, pretrained initialization and85% threshold.
+Eval/inference remain unchanged. New source requires fresh training, but capacity-only
+failure with solely launcher artifacts may retry its campaign under the existing guard.
+Current local checks are not910B capacity proof. No new launcher/source directory.
+
 2026-11-05 user clarified the normal cluster workflow: git pull in
 /cache/yexiaoyu/FVTR-Omega and run the existing entry script. Keep this source
 directory and external launch interface stable. Do not introduce renamed source
