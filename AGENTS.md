@@ -1,5 +1,61 @@
 # Working agreement
 
+2026-11-06 latest user steering: prioritize actual quality and keep increasing
+modules/views when measured memory permits. Read doc/PLAN_QUALITY_SCALE.md.
+This supersedes E1/SP2 as a prerequisite for every expansion and one-component
+ablation before each advance. Next candidate: true /8+C192 and /16+C384 detail
+restoration with coarse/GT edge/multiscale/normal supervision, short frozen
+warmup then joint tuning; keep Omega24 pairs, full v14 weights and existing Late.
+Prepare real8v concurrently, then16v maximum; use short complete-update capacity
+checks, insert E1/SP only when needed, and never silently lower views/resolution.
+SP correctness checks remain required when SP is introduced. Significant quality
+gain is the goal, not a promise; component ablations follow a useful package.
+2026-11-06 implementation: main now has v16; read doc/EXPERIMENT_QUALITY_V16.md.
+Standard checkout train_quality_v16.sh runs warm4 200 -> joint4 1800 -> joint8 2000
+in one allocation. v14 final1000 SHA4238818e... is the full parent; only the new
+928128-parameter detail module starts at zero residual, then every stage inherits
+ALL previous tensors. Warmup freezes the upstream stack; joint reopens it (BN
+stats fixed, confidence projection frozen). New training schema v12 pins policies.
+Eight-view graph reuses frame audits, preserves IDs/reference and audited redundant
+connectivity. Extra1/2/4v eval keeps the OLD v14 cohort, separately pinned; eight-view
+primary uses its own48 windows, so do not mix means as a view-count ablation.
+Each phase capacity3 + real64 gate; full-rank completion, dual writes, independent
+timing and GT/cloud reports precede the next phase. TASK_MODE=prepare START_PHASE=joint8
+can prepare8 before its training parent exists. All CPU stages retain full-card
+keepalive. Local CPU tests are not910B/OBS evidence. No cluster run launched here.
+16v/SP/HR Memory/Scene Token remain future; do not claim implemented by this suite.
+
+2026-11-06 v15 continuation_20261104_01 is reviewed; read doc/RESULT_CONTINUATION_V15.md.
+1000 continuous updates, all3 node gates/completion/launcher0 and all24-rank
+measurements for no_skip/Late/Pyramid are exported. Standard FVTR-Omega path used.
+No-skip2v AbsRel .067319 vs Late .068566/Pyramid .067585; parent gain8.42%.
+Pyramid edge advantage vs no-skip only.040%, interval crosses0, latency+19.31%.
+No independent overall skip quality benefit established; seed/source differences
+remain. v15 last250 still improves1.105% depth: do not copy v14 plateau claim.
+Keep v14 trained Late baseline; do not remove its branch in place. Next E1 then
+existing4v SP2, conditional-detail research must prove spatial quality/cost gain.
+v15 train34.41GiB has no v14 encoder/head recomputation, so memory is not a views-only
+comparison. Docs/site only this turn; no new training or automatic model promotion.
+
+2026-11-06 v15 launch-path correction: use the normal /cache/yexiaoyu/FVTR-Omega
+checkout and scripts/cluster/train_continuation_v15.sh. The old separate-source
+delivery was temporary protection for active v14, not a runtime dependency or
+default workflow. Keep campaign/run IDs, caches and outputs unchanged for a
+path-only correction. Never update an active job's source; existing checkpoints
+still require matching scientific source and resume contracts.
+
+2026-11-06 v14 multiframe_20261105_02 export reviewed: read doc/RESULT_MULTIFRAME_V14.md.
+Continuous1000 updates,18x48-window evaluations and24rank raw inference verified.
+4v depth/relative-rotation/point errors improve6.86%/12.26%/7.44%; last250 plateau;
+two preserved4v depth previews regress. Training peak26.37GiB/reserved48.11%;
+4v resident-input inference P50=303.15ms on independentSP1 replicas, notSP.
+Onlyrank0 training/publication receipts exported; no complete worker/launcher/capacity
+or checkpoint-payload verification. Export scientific30026b82/65 files differs from
+local4c23c153/64, so do not call it exact local-source reproduction or resume across
+unknown source changes. Next E1 then existing4v fixedSP2; v15 independent control
+remains awaiting results. Do not blindly extend plateau or jump to8/16v unverified.
+This review changes docs/site only. Earlier launched/queued status below is historical.
+
 2026-11-05 user stresses reference-driven memory engineering is a core objective,
 not reactive OOM patching. Read doc/RECONSTRUCTION_MEMORY_ENGINEERING.md before
 the next expansion. User confirms ad07a69 v14 is launched/queued; preserve that run.
@@ -44,8 +100,9 @@ from the SAME pinned v12 control final1000 as completed v13 late/pyramid,
 same 2v data seed3409, schedule and1000 new steps. No v14 output dependency.
 Reuse published v11 inputs only;64-step gate -> exact resume1000 -> full-rank
 completion -> remeasure all3 models on this allocation -> paired GT/cloud report.
-Keep the active v14 source directory frozen; deliver v15 under a separate source
-directory. No model/trainer/data scientific changes are needed. Report historical
+The then-active v14 source was frozen with a separate v15 delivery; this historical
+delivery is superseded by the 2026-11-06 normal-checkout correction above.
+No model/trainer/data scientific changes are needed. Report historical
 scientific-source differences, initial mismatch and changed-world budgets honestly.
 
 2026-11-04 v14 second attempt reached publish_snapshot after merged geometry

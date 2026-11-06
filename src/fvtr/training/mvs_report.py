@@ -95,9 +95,9 @@ def build_report(storage, roots, output, *, expected_dataset=None):
     if expected_dataset is not None and dataset != expected_dataset:
         raise ValueError(f"Review dataset differs: {dataset} != {expected_dataset}")
     description = DATASET_LABELS[dataset]
-    if config["data"].get("views") not in (2, 4):
+    if config["data"].get("views") not in (2, 4, 8):
         raise ValueError(
-            "This before/after report requires a two/four-view primary protocol"
+            "This before/after report requires a two/four/eight-view primary protocol"
         )
     metrics = [
         json.loads(line)
@@ -178,6 +178,7 @@ def build_report(storage, roots, output, *, expected_dataset=None):
         model=contract["model"],
         evaluations=primary,
         extra_evaluations=[r for r in metrics if r.get("phase", "").startswith("val_")],
+        evaluation=config["evaluation"],
         preview_indices=indices,
         source_roots=roots,
         interpretation=description["interpretation"],
@@ -204,6 +205,8 @@ def _render(summary, cases):
         "scene_point_l1": "归一化点 L1 ↓",
         "scene_point_l2": "归一化点 L2 ↓",
         "depth_edge_absrel": "边缘 AbsRel ↓",
+        "surface_normal_loss": "有效连续表面法向误差 ↓",
+        "coarse_depth_absrel": "细化前 AbsRel ↓",
         "valid_fraction": "监督有效比例",
     }
     rows = []
@@ -222,7 +225,7 @@ def _render(summary, cases):
             or values[0]["step"] != 0
             or values[-1]["step"] != summary["final_step"]
         ):
-            raise ValueError("Nested evaluation needs both step0 and final results")
+            raise ValueError("Additional evaluation needs both step0 and final results")
         body = []
         for key, label in labels.items():
             a, b = values[0].get(key), values[-1].get(key)
@@ -232,8 +235,13 @@ def _render(summary, cases):
             body.append(
                 f"<tr><td>{label}</td><td>{show(a)}</td><td>{show(b)}</td></tr>"
             )
+        independent = any(
+            x.get("data_override") and "val_" + x["name"] == phase
+            for x in summary.get("evaluation", {}).get("additional", [])
+        )
+        anchor_label = "沿用 4 帧阶段固定窗口的" if independent else "嵌套"
         nested.append(
-            f"<h3>嵌套 {html.escape(phase.removeprefix('val_'))} 验证</h3>"
+            f"<h3>{anchor_label} {html.escape(phase.removeprefix('val_'))} 验证</h3>"
             "<table><tr><th>指标</th><th>step 0</th><th>final</th></tr>"
             + "".join(body)
             + "</table>"

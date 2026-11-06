@@ -138,6 +138,9 @@ def probe(config, directory, updates=3):
             )
         rt.seed(cfg["train"]["seed"])
         model = build_model(cfg["model"])
+        from .quality import configure_quality_training
+
+        configure_quality_training(model, cfg["train"])
         configure_memory_policy(model, cfg["train"])
         resources = resource_report(
             model, directory, rt, cfg["longrun"], cfg["data"], cfg["train"]

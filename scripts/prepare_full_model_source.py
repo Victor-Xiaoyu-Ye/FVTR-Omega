@@ -38,6 +38,7 @@ def prepare(
                 "fvtr-training-v9",
                 "fvtr-training-v10",
                 "fvtr-training-v11",
+                "fvtr-training-v12",
             ):
                 raise ValueError("Resume run contract identity differs")
             initialization = contract["initialization"]

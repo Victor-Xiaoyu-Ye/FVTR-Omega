@@ -50,7 +50,13 @@ def prepare_inference_checkpoint(storage, roots, alias, cache, expected_sha256=N
 
 
 def load_inference_weights(
-    model, model_config, receipt, base_hashes, *, initialize_depth_skip=False
+    model,
+    model_config,
+    receipt,
+    base_hashes,
+    *,
+    initialize_depth_skip=False,
+    initialize_detail_recovery=False,
 ):
     """Only SHA-verified checkpoints from the user's own training runs are trusted."""
     from .npu_checkpoint import load_trusted_cpu
@@ -73,13 +79,22 @@ def load_inference_weights(
         raise ValueError("Checkpoint/pointer training identity mismatch")
     requested = {k: v for k, v in model_config.items() if not k.endswith("_checkpoint")}
     source_policy = dict(requested)
+    if initialize_detail_recovery:
+        from fvtr.models.detail_recovery import CONFIG
+
+        if source_policy.get("detail_recovery") != CONFIG:
+            raise ValueError("Invalid detail recovery policy")
+        if "detail_recovery" in contract["model"]:
+            initialize_detail_recovery = False
+        else:
+            source_policy.pop("detail_recovery")
     if initialize_depth_skip:
         from fvtr.models.depth_skip import skip_placement
 
         skip_placement(source_policy.pop("depth_skip", None))
-        if contract["model"] == requested:
+        if contract["model"].get("depth_skip") == requested.get("depth_skip"):
             # A later stage must retain an already trained skip, never reset it.
-            source_policy = requested
+            source_policy["depth_skip"] = requested["depth_skip"]
             initialize_depth_skip = False
     if contract["model"] != source_policy:
         raise ValueError("Evaluation model configuration differs from trained model")
@@ -88,14 +103,22 @@ def load_inference_weights(
             raise ValueError(f"Inference base weight mismatch: {key}")
     payload = state["model"]
     added = []
-    if initialize_depth_skip:
+    if initialize_depth_skip or initialize_detail_recovery:
         current = model.state_dict()
         added = sorted(set(current) - set(payload))
-        module = model.backend.depth_skip
-        expected = {"backend.depth_skip." + key for key in module.state_dict()}
+        expected = set()
+        for enabled, name in (
+            (initialize_depth_skip, "depth_skip"),
+            (initialize_detail_recovery, "detail_recovery"),
+        ):
+            if enabled:
+                expected.update(
+                    f"backend.{name}." + key
+                    for key in getattr(model.backend, name).state_dict()
+                )
         if set(added) != expected or not expected or set(payload) - set(current):
             raise ValueError(
-                "Initialization may add only the complete depth skip module"
+                "Initialization may add only the complete declared depth skip/detail modules"
             )
         for key, tensor in payload.items():
             if tensor.shape != current[key].shape or tensor.dtype != current[key].dtype:
@@ -113,5 +136,5 @@ def load_inference_weights(
         training_data={
             key: contract.get(key) for key in ("views", "view_counts", "resolution")
         },
-        **({"new_initialized_tensors": added} if initialize_depth_skip else {}),
+        **({"new_initialized_tensors": added} if added else {}),
     )

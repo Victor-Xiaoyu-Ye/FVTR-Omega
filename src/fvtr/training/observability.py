@@ -253,6 +253,13 @@ def dashboard(output):
         "depth_edge_absrel",
         "depth_valid_neighbor_pairs",
         "depth_edge_pixels",
+        "surface_normal_loss",
+        "surface_normal_valid_fraction",
+        "coarse_depth_log_l1",
+        "coarse_depth_absrel",
+        "quality_aux_loss",
+        "peak_memory_bytes",
+        "peak_reserved_fraction",
     )
     keys += tuple(
         sorted(

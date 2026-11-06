@@ -70,13 +70,15 @@ class FastViTHDEncoder(nn.Module):
                     x = self._run_layer(layer, x, recompute=True)
             else:
                 x = self._run_layer(block, x, recompute)
-            if i in (4, 7, 10):
-                maps[{4: "s2", 7: "s3", 10: "s4"}[i]] = x
+            if i in (4, 7, 10) or (i == 2 and getattr(self, "return_s1", False)):
+                maps[{2: "s1", 4: "s2", 7: "s3", 10: "s4"}[i]] = x
         gh, gw = x.shape[-2:]
         if (gh, gw) != (h // 64, w // 64):
             raise ValueError("Unexpected official encoder grid")
         return {
-            "tokens": x.flatten(2).transpose(1, 2).reshape(b, v, gh * gw, self.channels),
+            "tokens": x.flatten(2)
+            .transpose(1, 2)
+            .reshape(b, v, gh * gw, self.channels),
             "grid_hw": (gh, gw),
             "features": maps,
         }

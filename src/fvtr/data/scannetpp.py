@@ -30,7 +30,7 @@ from .mvs_synth import (
     decode_depth,
 )
 from .sampling import InsufficientGeometryError, geometry_sampling_policy
-from .scannet_windows import POLICY, four_view_windows
+from .scannet_windows import POLICY, EIGHT_POLICY, windows_for_policy
 
 SCHEMA = "fvtr-scannetpp-v1"
 SUPERVISION = "ScanNet++ v2 rendered mesh GT z-depth; anonymous regions invalid; metric source; normalized scene evaluation"
@@ -223,11 +223,17 @@ class ScanNetPPOnline(SceneWindowDataset):
         window_policy=None,
         **kwargs,
     ):
-        if window_policy not in (None, POLICY):
+        if window_policy not in (None, POLICY, EIGHT_POLICY):
             raise ValueError("Unsupported ScanNet++ window policy")
         self.window_policy = window_policy
-        allowed = (1, 2, 4) if window_policy else (1, 2)
-        train_views = 4 if window_policy else 2
+        allowed = (
+            (1, 2, 4, 8)
+            if window_policy == EIGHT_POLICY
+            else (1, 2, 4)
+            if window_policy
+            else (1, 2)
+        )
+        train_views = 8 if window_policy == EIGHT_POLICY else 4 if window_policy else 2
         if (
             split not in ("train", "val")
             or views not in allowed
@@ -364,7 +370,7 @@ class ScanNetPPOnline(SceneWindowDataset):
             raise ValueError(f"Invalid ScanNet++ audited training pair count: {name}")
         if self.window_policy:
             windows = scene.get("training_windows")
-            if not windows or windows != four_view_windows(scene):
+            if not windows or windows != windows_for_policy(scene, self.window_policy):
                 raise ValueError(f"Invalid ScanNet++ four-view cliques: {name}")
 
     def _scene_record(self, scene):

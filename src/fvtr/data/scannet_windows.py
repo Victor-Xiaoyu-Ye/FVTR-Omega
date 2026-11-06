@@ -3,6 +3,67 @@
 from itertools import combinations, pairwise
 
 POLICY = "covisible4_v1"
+EIGHT_POLICY = "covisible8_connected_v1"
+
+
+def windows_for_policy(scene, policy):
+    if policy == POLICY:
+        return four_view_windows(scene)
+    if policy != EIGHT_POLICY:
+        raise ValueError("Unknown native multiframe policy")
+    return eight_view_windows(scene)
+
+
+def eight_view_windows(scene):
+    """A four-view clique extended by four locally redundant covisible frames.
+
+    Each addition links to the previous frame AND at least one other retained
+    frame. Every link is an audited pair (ordinal gap <=8). This yields a
+    connected graph with redundant local support without demanding a tiny-baseline
+    all-pairs eight-view clique. Deterministic bounded beam search avoids a greedy
+    dead end; missing windows are explicit exclusions, never repeated frames.
+    """
+    edges = {tuple(p) for p in scene["training_pairs"]}
+    idx = scene["source_indices"]
+    neighbors = {}
+    for a, b in edges:
+        if not 0 < idx[b] - idx[a] <= 8:
+            raise ValueError("Eight-view graph contains invalid original ordinals")
+        neighbors.setdefault(a, []).append(b)
+    result = []
+    for core in four_view_windows(scene):
+        beam = [core]
+        for _ in range(4):
+            expanded = [
+                w + [n]
+                for w in beam
+                for n in neighbors.get(w[-1], ())
+                if sum((f, n) in edges for f in w) >= 2
+            ]
+            beam = sorted(
+                expanded,
+                key=lambda w: (idx[w[-1]] - idx[w[0]], tuple(idx[f] for f in w)),
+                reverse=True,
+            )[:32]
+            if not beam:
+                break
+        if beam and len(beam[0]) == 8:
+            result.append(beam[0])
+    return result
+
+
+def geometry_directions(scene, window, policy):
+    if policy == POLICY:
+        return [(i, j) for i in range(4) for j in range(4) if i != j]
+    if policy != EIGHT_POLICY or len(window) != 8:
+        raise ValueError("Unsupported directed-window geometry policy")
+    edges = {tuple(p) for p in scene["training_pairs"]}
+    return [
+        (i, j)
+        for i in range(8)
+        for j in range(8)
+        if i != j and (window[min(i, j)], window[max(i, j)]) in edges
+    ]
 
 
 def four_view_windows(scene):

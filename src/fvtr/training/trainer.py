@@ -155,10 +155,12 @@ def train(config, stop_after=0):
         ),
     )
     additional_evaluations = []
+    from .evaluation_specs import evaluation_data
+
     for item in eval_specs[1:]:
         dataset = create_dataset(
             split="val",
-            **dict(eval_data, views=item["views"]),
+            **evaluation_data(eval_data, item),
             window_manifest=item["windows"],
         )
         extra_cfg = config_for_evaluation(cfg, item)
@@ -284,6 +286,14 @@ def train(config, stop_after=0):
                 every=item["every"],
                 samples=len(ds),
                 resolution=list(ds.resolution),
+                **(
+                    {
+                        "manifest_sha256": ds.fingerprint,
+                        "window_policy": ds.window_policy,
+                    }
+                    if item.get("data_override")
+                    else {}
+                ),
             )
             for item, ds, _ in additional_evaluations
         ]
@@ -340,6 +350,10 @@ def train(config, stop_after=0):
                 x["window_sha256"] for x in contract["evaluation"]["additional"]
             ],
         }
+        if any(s.get("data_override") for s in eval_specs):
+            actual["additional_manifest_sha256"] = [
+                ds.fingerprint for _, ds, _ in additional_evaluations
+            ]
         if expected != actual:
             raise ValueError(
                 "Detail experiment data/windows differ from pinned ScanNet++ baseline"
@@ -347,7 +361,10 @@ def train(config, stop_after=0):
         contract["detail_data_pin"] = expected
     from .refinement import recovery_contract
 
-    recovery_contract(cfg, contract)
+    from .quality import quality_contract
+
+    if not quality_contract(cfg, contract):
+        recovery_contract(cfg, contract)
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     try:
         rt.require_consensus(digest, "Training contract")
@@ -451,6 +468,9 @@ def train(config, stop_after=0):
             if rt.rank == 0:
                 print(json.dumps(dict(view_sampling=report)), flush=True)
         model = build_model(cfg["model"])
+        from .quality import configure_quality_training
+
+        configure_quality_training(model, cfg["train"])
         configure_memory_policy(model, cfg["train"])
         resources = None
         if longrun:
@@ -680,6 +700,7 @@ def train(config, stop_after=0):
                         "fvtr-training-v9",
                         "fvtr-training-v10",
                         "fvtr-training-v11",
+                        "fvtr-training-v12",
                     ):
                         state.update(
                             best_pose=best_pose,

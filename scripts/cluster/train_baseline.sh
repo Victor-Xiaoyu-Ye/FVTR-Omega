@@ -123,13 +123,18 @@ if [[ "${EARLY_CAPACITY}" == 1 ]]; then
     --nnodes "${NNODES}" --nproc_per_node "${NPROC_PER_NODE}" --node_rank "${NODE_RANK}" \
     --master_addr "${MASTER_ADDR}" --master_port "${MASTER_PORT}" \
     "${PROJECT}/scripts/check_training_capacity.py" \
-    --config "${PROJECT}/configs/scannetpp_multiframe_v14.yaml" --output "${capacity_output}"
+    --config "${MULTIFRAME_CONFIG_TEMPLATE:-${PROJECT}/configs/scannetpp_multiframe_v14.yaml}" --output "${capacity_output}"
   if [[ "${TASK_MODE}" == capacity ]]; then
     echo 'Capacity-only check passed; no dataset preparation or training checkpoint was created.'
     exit 0
   fi
 fi
 if [[ "${SCANNET_MULTIFRAME_PREPARE:-0}" == 1 ]]; then
+  MULTIFRAME_ANCHOR_ARGS=()
+  if [[ -n "${MULTIFRAME_ANCHOR_LOCAL:-}" ]]; then
+    MULTIFRAME_ANCHOR_ARGS+=(--anchor-local "${MULTIFRAME_ANCHOR_LOCAL}"
+      --anchor-root "${MULTIFRAME_ANCHOR_URL:?}" --anchor-root "${MULTIFRAME_ANCHOR_MIRROR_URL:?}")
+  fi
   run_cpu_stage "${PROJECT}/scripts/prepare_multiframe_inputs.py" \
     --root "${EXPERIMENT_URL:?}" --root "${EXPERIMENT_MIRROR_URL:?}" \
     --local "${FVTR_EXPERIMENT:?}" --parent-local "${SCANNET_PARENT_CACHE:?}" \
@@ -137,7 +142,8 @@ if [[ "${SCANNET_MULTIFRAME_PREPARE:-0}" == 1 ]]; then
     --nodes "${NNODES}" --node-rank "${NODE_RANK}" \
     --attempt-id "${INPUT_ATTEMPT_ID:?}" --workers "${INPUT_WORKERS:-2}" \
     --timeout "${INPUT_WAIT_SECONDS:-21600}" \
-    --config-template "${PROJECT}/configs/scannetpp_multiframe_v14.yaml" --config-output "${CONFIG:?}"
+    --config-template "${MULTIFRAME_CONFIG_TEMPLATE:-${PROJECT}/configs/scannetpp_multiframe_v14.yaml}" --config-output "${CONFIG:?}" \
+    "${MULTIFRAME_ANCHOR_ARGS[@]}"
 elif [[ "${RECOVERY_PROBE_PREPARE:-0}" == 1 ]]; then
   run_cpu_stage "${PROJECT}/scripts/prepare_recovery_probe_inputs.py" \
     --local "${FVTR_EXPERIMENT:?Set the existing ScanNet++ cache}" \

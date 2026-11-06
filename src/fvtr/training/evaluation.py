@@ -85,6 +85,10 @@ def evaluate(
             "detail_weighted_loss",
             "detail_edge_fraction",
         )
+    if "quality" in config["train"]["loss_weights"]:
+        from fvtr.quality_losses import METRICS as QUALITY_METRICS
+
+        metric_names += QUALITY_METRICS
     label = config.get("evaluation", {}).get("label")
     labels = (
         (None, "8v")
@@ -156,6 +160,11 @@ def evaluate(
                             prediction = model(
                                 batch["images"],
                                 **(
+                                    {"quality_auxiliary": True}
+                                    if "quality" in config["train"]["loss_weights"]
+                                    else {}
+                                ),
+                                **(
                                     {"refinement_diagnostics": True}
                                     if refinement and is_preview
                                     else {}
@@ -208,6 +217,33 @@ def evaluate(
                                 },
                             }
                         )
+                        if (
+                            config["train"].get("quality_experiment")
+                            and is_preview
+                            and detail
+                        ):
+                            from .quality_diagnostics import detail_contribution
+
+                            coarse, contribution = detail_contribution(
+                                prediction, target, detail
+                            )
+                            rows[-1]["detail_contribution"] = contribution
+                            write_preview(
+                                publisher,
+                                step,
+                                batch,
+                                coarse,
+                                target,
+                                max_views=config.get("evaluation", {}).get(
+                                    "preview_views", 2
+                                ),
+                                label=f"{label}_pre_detail" if label else "pre_detail",
+                                scene_preview=config.get("evaluation", {}).get(
+                                    "scene_preview", False
+                                ),
+                                sample_index=index,
+                            )
+                            del coarse
                         if refinement and is_preview:
                             off, diagnostic = diagnose(
                                 prediction, batch, target, config, detail

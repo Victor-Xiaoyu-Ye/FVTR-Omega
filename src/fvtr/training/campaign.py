@@ -37,6 +37,7 @@ def assess_metrics(rows, step, contract, resources, elapsed_seconds):
         "fvtr-training-v9",
         "fvtr-training-v10",
         "fvtr-training-v11",
+        "fvtr-training-v12",
     ):
         required += quality_metrics(contract["train"], contract["views"])[1:]
     else:
@@ -97,7 +98,10 @@ def assess_metrics(rows, step, contract, resources, elapsed_seconds):
                         f"Missing/nonfinite soak quality: {phase}/{metric}"
                     )
                 if end[metric] > 1.10 * start[metric]:
-                    if contract["schema"] != "fvtr-training-v11":
+                    if contract["schema"] not in (
+                        "fvtr-training-v11",
+                        "fvtr-training-v12",
+                    ):
                         raise ValueError(
                             f"Soak quality regressed by over 10%: {phase}/{metric}"
                         )
@@ -121,7 +125,7 @@ def assess_metrics(rows, step, contract, resources, elapsed_seconds):
         if elapsed_seconds <= 0 or not math.isfinite(forecast_days):
             raise ValueError("Invalid elapsed time for the training forecast")
         report.update(quality=quality, estimated_remaining_days=forecast_days)
-        if contract["schema"] == "fvtr-training-v11":
+        if contract["schema"] in ("fvtr-training-v11", "fvtr-training-v12"):
             report.update(
                 quality_status="regressed" if regressions else "within_guard",
                 quality_regressions=regressions,
@@ -160,6 +164,7 @@ def read_gate(storage, roots, step, world, elapsed_seconds):
             "fvtr-training-v9",
             "fvtr-training-v10",
             "fvtr-training-v11",
+            "fvtr-training-v12",
         ):
             raise ValueError("Pilot world size or longrun contract differs")
         for rank in range(world):
@@ -174,7 +179,12 @@ def read_gate(storage, roots, step, world, elapsed_seconds):
                 != (
                     "complete"
                     if contract["schema"]
-                    in ("fvtr-training-v9", "fvtr-training-v10", "fvtr-training-v11")
+                    in (
+                        "fvtr-training-v9",
+                        "fvtr-training-v10",
+                        "fvtr-training-v11",
+                        "fvtr-training-v12",
+                    )
                     and step == contract["train"]["steps"]
                     else "paused"
                 )
@@ -189,7 +199,9 @@ def read_gate(storage, roots, step, world, elapsed_seconds):
             if step >= 1000:
                 resume = read(root, prefix + "resume_receipt.json")
                 if (
-                    not 64 <= resume["step"] <= 1000
+                    not 64
+                    <= resume["step"]
+                    <= (step - 1 if contract["schema"] == "fvtr-training-v12" else 1000)
                     or resume["contract_sha256"] != run["contract_sha256"]
                 ):
                     raise ValueError(

@@ -63,6 +63,7 @@ def read_complete(storage, roots, world, nodes):
                 "fvtr-training-v9",
                 "fvtr-training-v10",
                 "fvtr-training-v11",
+                "fvtr-training-v12",
             )
             or contract.get("world_size") != world
             or run.get("contract_sha256") != digest

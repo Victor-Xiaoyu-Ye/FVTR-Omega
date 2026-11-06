@@ -24,6 +24,7 @@ from fvtr.training.evaluation_specs import (
     config_for_evaluation,
     evaluation_specs,
     protocol_version,
+    evaluation_data,
 )
 from fvtr.training.evaluation_protocol import (
     evaluation_protocol,
@@ -62,7 +63,7 @@ def protocols(config):
     if protocol_version(config) == 1 and data["views"] != 2:
         raise ValueError("Primary validation must retain the fixed two-frame protocol")
     return [
-        (spec["name"], dict(data, views=spec["views"]), spec["windows"])
+        (spec["name"], evaluation_data(data, spec), spec["windows"])
         for spec in evaluation_specs(config, scheduled=False)
     ]
 

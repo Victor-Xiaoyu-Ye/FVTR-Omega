@@ -14,7 +14,9 @@ from fvtr.training.campaign import read_gate, exchange_gate, PromotionRejected
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", action="append", required=True)
-    p.add_argument("--step", type=int, required=True, choices=(64, 1000))
+    p.add_argument(
+        "--step", type=int, required=True, choices=(64, 200, 1000, 1800, 2000)
+    )
     p.add_argument("--world", type=int, required=True)
     p.add_argument("--started", type=float, required=True)
     p.add_argument("--output", required=True)

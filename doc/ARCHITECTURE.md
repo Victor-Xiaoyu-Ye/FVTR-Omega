@@ -1,5 +1,24 @@
 # 架构与修改规范
 
+## 效果优先候选与容量推进，2026-11-06
+
+见[新计划](PLAN_QUALITY_SCALE.md)及已实现的[v16协议](EXPERIMENT_QUALITY_V16.md)。
+新浅层特征使用官方FastViTHD真实/8·192与/16·384；Ω仍24组，保留v14全部旧权重和Late。
+后续实现用独立detail模块保留初始输出，明确200步冻结恢复热身与1800步联合的trainability/优化器契约；
+冻结上游包含S4 adapter，no_grad边界不得切断可训练路径。法向、coarse监督复用全scene尺度和严格有效邻域。
+新增质量组合允许一起训练，组件归因在有效后补；不能先把组合收益归于其中一个模块。
+4→8→16以实际数据窗口和短全生命周期容量验证推进，SP不再统一前置；
+触及现有内存预算时再接工程，SP接入自身仍必须通过原有几何/梯度等价要求。
+`models/detail_recovery.py`独立实现新分支，`quality_losses.py`隔离GT法向/coarse损失；
+`training/quality.py`管理热身/联合策略及schema v12，`quality_diagnostics.py`在六个预览窗口
+复用coarse作关闭对照，`quality_report.py`汇总课程阶段。model层不负责数据/发布/训练编排。
+8帧reader/准备显式选`covisible8_connected_v1`，复用旧逐帧审计，图内所有边双向检查；
+旧4帧快照字节/recipe不变。evaluation.data_override只允许切换封存manifest/window_policy，
+用于8帧阶段保留旧锚点；两个manifest及所有窗口SHA进入恢复契约。
+完整源初始化仅允许完整新增detail模块，已存在的新分支必须严格继承。
+旧实验及标准`/cache/yexiaoyu/FVTR-Omega`源码目录保持；科学源码改变后不得精确resume旧v14/v15。
+新配置本地检查不代表910B/OBS实测完成。
+
 ## v14 capacity-first启动，2026-11-05
 
 见[V14_STARTUP_RELIABILITY.md](V14_STARTUP_RELIABILITY.md)。fresh目录/输出预检在权重与输入准备之前，
@@ -24,7 +43,9 @@
 比较脚本汇总各rank原始窗口，并分别报告预算、初始评估和科学源码是否一致；不能只比较配置就声称严格因果对照。
 三模型在当前分配重新计时。`recovery_comparison.attach_measurements`新增可选arms，默认旧两臂行为保留。
 CPU报告由node0构建双写，其他节点在全卡保活监督下等待并校验两份完成标记及JSON SHA。
-源码用独立目录排队，v14当前运行目录保持；科学源码指纹应保持不变。
+源码入口沿用`/cache/yexiaoyu/FVTR-Omega`，所有子脚本/配置按入口自身位置定位。
+2026-11-04为保护活动v14采用独立目录是历史交付，2026-11-06已取消该默认要求。
+不更新正在运行的源码；路径修正不改变科学源码或恢复契约，旧版本断点仍需匹配原契约。
 
 ## v14 原生高分辨率四帧，2026-11-04
 

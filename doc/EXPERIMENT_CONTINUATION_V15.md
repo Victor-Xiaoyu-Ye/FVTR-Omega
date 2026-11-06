@@ -1,6 +1,8 @@
 # v15：不加旁路的继续训练对照
 
-状态：已实现，本地验证见PROJECT_CONTEXT；尚未在集群运行。
+状态：2026-11-06已收到并核查1000步及三模型计时，见[结果复盘](RESULT_CONTINUATION_V15.md)。
+下文保留实验设计和可复用入口，不表示已完成run可以再以RESUME=0启动。
+2026-11-06入口更正：使用常规`/cache/yexiaoyu/FVTR-Omega` checkout，旧独立源码目录不是运行要求。
 本轮独立于`multiframe_20261104_03`的结果与产物，可以单独提交、排在它后面。
 8/16帧和SP正式训练仍需先看四帧容量及质量；本轮补齐已有v13的归因对照。
 
@@ -55,16 +57,17 @@ v13 Late/Pyramid从同一个v12 control继续训练后均变好，但缺少“�
 
 ## 提交到队列
 
-将本次完整代码包解压到每个节点独立的`/cache/yexiaoyu/FVTR-Omega-v15/`。
-保留正在运行的`/cache/yexiaoyu/FVTR-Omega/`，不在运行过程中更新它。
-新目录复用现有数据和依赖缓存，只有源码隔离。
+沿用每个节点的`/cache/yexiaoyu/FVTR-Omega/`及正常拉取代码流程，不需要另建目录或解压源码包。
+启动脚本按自身位置定位仓库，配置、训练和测量子脚本均来自同一个checkout，与调用时的工作目录无关。
+数据/依赖缓存和输出命名保持原规则；仅修改下面的源码入口，不因路径修正更改实验编号。
+当时的独立目录建议是为了保护正在运行的v14，现不再作为默认工作流；任何作业运行时仍不要更新它使用的源码。
 
 ```bash
 CAMPAIGN_ID=continuation_20261104_01 \
 RUN_NAME=scannetpp_continuation_v15_continuation_20261104_01 \
 RESUME=0 START_STAGE=pilot \
 NNODES=3 NPROC_PER_NODE=8 \
-bash /cache/yexiaoyu/FVTR-Omega-v15/scripts/cluster/train_continuation_v15.sh
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_continuation_v15.sh
 ```
 
 三个节点执行同一命令，节点编号由平台提供。新run允许更改NNODES，精确resume保持原world。
@@ -73,6 +76,8 @@ bash /cache/yexiaoyu/FVTR-Omega-v15/scripts/cluster/train_continuation_v15.sh
 
 ## 重试与结果判读
 
+- 上述`RESUME=0`用于尚未产生训练状态的新run。若旧源码已产生v15断点，先核对科学源码和恢复契约；
+  仅改目录不等于允许用更新后的源码精确续训，也不能用`RESUME=0`覆盖既有训练输出。
 - pilot中断且存在合法断点：同ID `START_STAGE=pilot RESUME=1`；无断点不能静默fresh重启。
 - pilot通过后训练中断：同ID `START_STAGE=train RESUME=1`。
 - 训练完成只补计时：`START_STAGE=measure`。可用`START_MEASURE_ARM=late`或`pyramid`从失败臂开始。

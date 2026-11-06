@@ -6,6 +6,7 @@ from torch import nn
 from . import vendor  # noqa: F401 - registers pinned Omega import path
 from .depth_upsampler import build_depth_upsampler
 from .depth_skip import DepthSkip
+from .detail_recovery import DetailRecovery
 from vggt_omega.models.aggregator import Aggregator, slice_expand_and_flatten
 from vggt_omega.models.heads import CameraHead, DenseHead
 
@@ -55,7 +56,12 @@ class TokenAggregator(Aggregator):
 
 class GeometryBackend(nn.Module):
     def __init__(
-        self, checkpoint, use_checkpoint=True, depth_upsampler=None, depth_skip=None
+        self,
+        checkpoint,
+        use_checkpoint=True,
+        depth_upsampler=None,
+        depth_skip=None,
+        detail_recovery=None,
     ):
         super().__init__()
         self.aggregator = TokenAggregator(use_checkpoint)
@@ -87,6 +93,10 @@ class GeometryBackend(nn.Module):
             # Adding the ablation branch must not shift the original training RNG.
             with torch.random.fork_rng(devices=[]):
                 self.depth_skip = DepthSkip(depth_skip)
+        self.detail_recovery = None
+        if detail_recovery is not None:
+            with torch.random.fork_rng(devices=[]):
+                self.detail_recovery = DetailRecovery(detail_recovery)
 
     def forward(
         self,
@@ -95,6 +105,7 @@ class GeometryBackend(nn.Module):
         images,
         encoder_features=None,
         refinement_diagnostics=False,
+        quality_auxiliary=False,
     ):
         features, start = self.aggregator(tokens, grid_hw)
         diagnostics = {} if refinement_diagnostics else None
@@ -106,7 +117,11 @@ class GeometryBackend(nn.Module):
         # Preserve pretrained FP32 heads; only the external grid is new.
         with torch.autocast(device_type=images.device.type, enabled=False):
             pose = self.camera_head(features, patch_token_start=start)
-            depth, conf = self.dense_head(
+            detail_recovery = getattr(self, "detail_recovery", None)
+            quality_outputs = detail_recovery is not None and (
+                self.training or quality_auxiliary
+            )
+            dense = self.dense_head(
                 features,
                 images=images,
                 patch_token_start=start,
@@ -117,7 +132,10 @@ class GeometryBackend(nn.Module):
                 diagnostics=diagnostics,
                 frames_chunk_size=1 if checkpoint_depth else 8,
                 checkpoint_frames=checkpoint_depth,
+                detail_recovery=detail_recovery,
+                quality_outputs=quality_outputs,
             )
+            depth, conf = dense[:2]
         depth_key = (
             "depth"
             if getattr(self, "depth_upsampler", None) is not None
@@ -126,6 +144,8 @@ class GeometryBackend(nn.Module):
         result = dict(
             pose_enc=pose, confidence_coarse=conf, **{depth_key: depth[..., 0]}
         )
+        if quality_outputs:
+            result["quality_coarse_depth"] = dense[2][..., 0]
         if diagnostics is not None:
             result["refinement"] = diagnostics
         return result

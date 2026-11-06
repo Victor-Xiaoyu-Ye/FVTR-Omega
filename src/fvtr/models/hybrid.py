@@ -24,6 +24,7 @@ class FastViTHDOmega(nn.Module):
         ):
             raise ValueError("The first baseline supports SP=1 and no high-res memory")
         self.encoder = FastViTHDEncoder(config["encoder_checkpoint"])
+        self.encoder.return_s1 = "detail_recovery" in config
         self.adapter = nn.Sequential(
             nn.LayerNorm(1536), nn.Linear(1536, 1024), nn.LayerNorm(1024)
         )
@@ -46,6 +47,16 @@ class FastViTHDOmega(nn.Module):
                     "Depth skip requires learned upsampling and joint tuning"
                 )
             backend_options["depth_skip"] = config["depth_skip"]
+        if "detail_recovery" in config:
+            if (
+                not self.depth_upsampler_config
+                or not config.get("joint_finetune")
+                or not config.get("depth_skip")
+            ):
+                raise ValueError(
+                    "Detail recovery requires joint tuning, upsampler and retained skip"
+                )
+            backend_options["detail_recovery"] = config["detail_recovery"]
         self.backend = GeometryBackend(
             config["omega_checkpoint"],
             config.get("activation_checkpointing", True),
@@ -77,9 +88,14 @@ class FastViTHDOmega(nn.Module):
             partial_train_mode(self, self.partial_unfreeze, mode)
         if self.joint_finetune is not None:
             joint_train_mode(self, self.joint_finetune)
+        if getattr(self, "quality_warmup", False):
+            self.encoder.eval()
+            self.adapter.eval()
+            self.backend.aggregator.eval()
+            self.backend.camera_head.eval()
         return self
 
-    def forward(self, images, *, refinement_diagnostics=False):
+    def forward(self, images, *, refinement_diagnostics=False, quality_auxiliary=False):
         if refinement_diagnostics and (self.training or torch.is_grad_enabled()):
             raise ValueError("Refinement diagnostics are evaluation-only")
         encoded = self.encoder(images)
@@ -89,7 +105,12 @@ class FastViTHDOmega(nn.Module):
             features = {
                 name: value.reshape(b, v, *value.shape[1:])
                 for name, value in encoded["features"].items()
-                if name in ("s2", "s3")
+                if name
+                in (
+                    ("s1", "s2", "s3")
+                    if getattr(self.encoder, "return_s1", False)
+                    else ("s2", "s3")
+                )
             }
             output = self.backend(
                 tokens,
@@ -97,6 +118,7 @@ class FastViTHDOmega(nn.Module):
                 images,
                 encoder_features=features,
                 refinement_diagnostics=refinement_diagnostics,
+                quality_auxiliary=quality_auxiliary,
             )
         else:
             if refinement_diagnostics:

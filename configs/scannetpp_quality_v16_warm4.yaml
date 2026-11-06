@@ -1,0 +1,154 @@
+model:
+  name: fastvithd_omega
+  encoder_checkpoint: ${FVTR_DEPS}/checkpoints/fastvithd_apple.safetensors
+  omega_checkpoint: ${FVTR_DEPS}/checkpoints/vggt_omega_1b_416_reproduce.pt
+  scene_parallel_size: 1
+  high_res_memory: false
+  activation_checkpointing: true
+  depth_upsampler:
+    type: pixelshuffle
+    scale: 4
+  freeze_encoder: false
+  freeze_backend: false
+  joint_finetune:
+    encoder_norm: frozen_stats
+  depth_skip:
+    version: 2
+    stages:
+    - s2
+    - s3
+    channels: 256
+    placement: late
+  detail_recovery:
+    version: 1
+    channels: 128
+initialization:
+  full_model_receipt: ${FVTR_FULL_MODEL_RECEIPT}
+  expected_source_sha256: ${QUALITY_PARENT_SHA256}
+data:
+  dataset: scannetpp
+  content_resolution:
+  - 1168
+  - 1752
+  manifest: ${FVTR_EXPERIMENT}/manifests/scannetpp.json
+  views: 4
+  resolution:
+  - 1216
+  - 1792
+  seed: 3409
+  max_stride: 8
+  backend: auto
+  io_retries: 6
+  min_valid_fraction: 0.1
+  invalid_geometry:
+    policy: error
+  window_policy: covisible4_v1
+evaluation:
+  protocol_version: 2
+  synchronized_errors: true
+  windows: ${FVTR_EXPERIMENT}/manifests/scannetpp_eval_4v.json
+  at_start: true
+  at_steps:
+  - 64
+  scene_preview: true
+  preview_views: 4
+  preview_sample_indices:
+  - 0
+  - 8
+  - 16
+  - 24
+  - 32
+  - 40
+  detail_metrics:
+    log_edge_threshold: 0.05
+  additional:
+  - name: 2v
+    views: 2
+    windows: ${FVTR_EXPERIMENT}/manifests/scannetpp_eval_2v.json
+    every: 200
+  - name: 1v
+    views: 1
+    windows: ${FVTR_EXPERIMENT}/manifests/scannetpp_eval_1v.json
+    every: 200
+  expected_data: {}
+  consolidate_windows: true
+train:
+  encoder_activation_checkpointing: false
+  depth_head_activation_checkpointing: true
+  seed: 3407
+  steps: 200
+  warmup_steps: 50
+  learning_rate: 1.0e-05
+  weight_decay: 0.01
+  accumulation_steps: 1
+  scenes_per_rank: 1
+  workers: 2
+  loader_context: spawn
+  loader_timeout_seconds: 300
+  prefetch_factor: 1
+  bf16: true
+  gradient_clip: 1.0
+  save_every: 200
+  eval_every: 200
+  loss_weights:
+    depth: 1.0
+    camera: 1.0
+    gradient: 0.1
+    point: 0.5
+    detail:
+      version: 1
+      scales:
+      - 1
+      - 2
+      - 4
+      - 8
+      log_edge_threshold: 0.05
+      edge_depth_weight: 0.1
+      gradient_weight: 0.2
+    quality:
+      version: 1
+      normal_weight: 0.05
+      coarse_weight: 0.2
+      normal_log_jump: 0.05
+  sample_offset: 0
+  pose_metrics: true
+  parameter_groups:
+  - name: depth
+    prefixes:
+    - backend.dense_head.scratch.refinenet
+    - backend.dense_head.proj.
+    learning_rate: 1.0e-05
+    expected_parameters: 8528400
+  - name: upsampler
+    prefixes:
+    - backend.depth_upsampler.
+    learning_rate: 1.0e-05
+    expected_parameters: 1123584
+  - name: detail_skip
+    prefixes:
+    - backend.depth_skip.
+    learning_rate: 1.0e-05
+    expected_parameters: 432128
+  - name: detail_recovery
+    prefixes:
+    - backend.detail_recovery.
+    learning_rate: 0.0001
+    expected_parameters: 928128
+  detail_experiment: 1
+  quality_experiment: 1
+  quality_stage: warmup
+longrun:
+  version: 1
+  local_keep_last: 3
+  minimum_free_gib: 60
+  publication_timeout_seconds: 1800
+  max_device_memory_fraction: 0.85
+runtime:
+  device: npu
+  output_dir: ${FVTR_RUN_DIR}
+  destinations:
+  - ${FVTR_CURRENT_OUTPUT}
+  - ${FVTR_MIRROR_OUTPUT}
+  require_dual_write: true
+  sync_seconds: 60
+  resume: false

@@ -48,6 +48,12 @@ def full_model_metadata(path, model_config=None, checkpoint_hashes=None):
         metadata["semantics"] += (
             "; preserve trained depth skip or initialize the complete new skip with zero residual"
         )
+    if model_config and "detail_recovery" in model_config:
+        from .detail_recovery import CONFIG
+
+        if model_config["detail_recovery"] != CONFIG:
+            raise ValueError("Invalid detail recovery initialization policy")
+        metadata["detail_extension"] = "detail_recovery_v1_if_missing"
     return metadata, receipt
 
 
@@ -79,5 +85,7 @@ def initialize_full_model(model, metadata_path, model_config, checkpoint_hashes)
         hashes,
         initialize_depth_skip=metadata.get("extension")
         in ("depth_skip_v1_if_missing", "depth_skip_v2_if_missing"),
+        initialize_detail_recovery=metadata.get("detail_extension")
+        == "detail_recovery_v1_if_missing",
     )
     return dict(metadata, verified_source=source)

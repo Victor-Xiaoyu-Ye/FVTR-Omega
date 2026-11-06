@@ -4,11 +4,16 @@ import copy
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from itertools import permutations
 from pathlib import Path
 from types import SimpleNamespace
 
-from fvtr.data.scannet_windows import POLICY, fixed_anchors, four_view_windows
+from fvtr.data.scannet_windows import (
+    POLICY,
+    EIGHT_POLICY,
+    fixed_anchors,
+    windows_for_policy,
+    geometry_directions,
+)
 from fvtr.data.scannetpp import ScanNetPPOnline, load_frame
 
 from . import dataset_preparation as shared
@@ -67,14 +72,30 @@ class WindowBuilder:
     """Dataset callbacks for the shared multi-node transaction protocol."""
 
     def __init__(
-        self, source, storage, roots, evaluation_scenes=12, windows_per_scene=4
+        self, source, storage, roots, evaluation_scenes=12, windows_per_scene=4, views=4
     ):
+        if views not in (4, 8):
+            raise ValueError("Only four/eight-view snapshots are supported")
+        self.views = views
+        self.policy = EIGHT_POLICY if views == 8 else POLICY
+        self.window_files = {
+            v: f"manifests/scannetpp_eval_{v}v.json"
+            for v in ((8, 4, 2, 1) if views == 8 else (4, 2, 1))
+        }
+        self.files = (
+            MANIFEST,
+            *self.window_files.values(),
+            "audit/multiframe.json",
+            "source/recipe.json",
+        )
         self.source, self.storage, self.roots = Path(source), storage, roots
         self.manifest = read_json(self.source / MANIFEST)
         self.descriptors = {s["id"]: s for s in self.manifest["scenes"]}
         self.recipe = {
-            "schema": "fvtr-scannetpp-multiframe-recipe-v2",
-            "window_policy": POLICY,
+            "schema": "fvtr-scannetpp-multiframe-recipe-v3"
+            if views == 8
+            else "fvtr-scannetpp-multiframe-recipe-v2",
+            "window_policy": self.policy,
             "parent_manifest_sha256": sha256(self.source / MANIFEST),
             "parent_bundle_sha256": sha256(self.source / "bundle.json"),
             "scene_ids": list(self.descriptors),
@@ -84,7 +105,8 @@ class WindowBuilder:
             "pair_geometry": dict(PROTOCOL),
         }
         self.windows = {
-            name: four_view_windows(self.record(name)) for name in self.descriptors
+            name: windows_for_policy(self.record(name), self.policy)
+            for name in self.descriptors
         }
         candidates = [
             name
@@ -155,7 +177,7 @@ class WindowBuilder:
                     "target_ordinal": record["source_indices"][window[j]],
                     **measure_pair(frames[i], frames[j], self.recipe["pair_geometry"]),
                 }
-                for i, j in permutations(range(4), 2)
+                for i, j in geometry_directions(record, window, self.policy)
             ]
             geometry.append({"frame_ids": window, "directions": directions})
         if any(not d["passed"] for w in geometry for d in w["directions"]):
@@ -184,7 +206,13 @@ class WindowBuilder:
                 "window_count": len(windows),
                 "anchors": anchors,
                 "geometry": geometry,
-                "exclusion": None if windows else "no_four_view_clique",
+                "exclusion": None
+                if windows
+                else (
+                    "no_eight_view_connected_window"
+                    if self.views == 8
+                    else "no_four_view_clique"
+                ),
             }
         )
         shared._write_dual(self.storage, self.roots, local, relative, row)
@@ -221,7 +249,7 @@ class WindowBuilder:
                         }
                     )
                 print(
-                    f"Four-view preparation node {node_rank}: {len(refs) + len(failures)}/{len(assigned)}; {name} [{action}]",
+                    f"{self.views}-view preparation node {node_rank}: {len(refs) + len(failures)}/{len(assigned)}; {name} [{action}]",
                     flush=True,
                 )
         timing = {
@@ -323,20 +351,20 @@ class WindowBuilder:
         manifest = dict(
             self.manifest,
             scenes=descriptors,
-            window_policy=POLICY,
+            window_policy=self.policy,
             parent_manifest_sha256=recipe["parent_manifest_sha256"],
         )
         atomic_json(local / MANIFEST, manifest)
         by_name = {r["scene_id"]: r for r in rows}
         template = read_json(self.source / parent.FILES[1])
-        for views, filename in WINDOWS.items():
+        for views, filename in self.window_files.items():
             payload = dict(
                 template,
                 manifest_sha256=sha256(local / MANIFEST),
                 views=views,
                 selected_scene_ids=self.selected,
                 eligible_pool_sha256=recipe["evaluation_pool_sha256"],
-                window_policy=POLICY,
+                window_policy=self.policy,
                 windows=[
                     {"scene_id": n, "frame_ids": w[:views]}
                     for n in self.selected
@@ -344,7 +372,9 @@ class WindowBuilder:
                 ],
                 verification={
                     "frame_payload_sha256_checked": True,
-                    "cross_view_directions": "all_12",
+                    "cross_view_directions": "audited_graph_bidirectional"
+                    if self.views == 8
+                    else "all_12",
                     "geometry_protocol": recipe["pair_geometry"],
                     "source_frame_audit_reused": True,
                     "reference_first": True,
@@ -353,7 +383,7 @@ class WindowBuilder:
             )
             atomic_json(local / filename, payload)
         atomic_json(local / "source/recipe.json", recipe)
-        files = [*FILES, *(f"manifests/{d['record_path']}" for d in descriptors)]
+        files = [*self.files, *(f"manifests/{d['record_path']}" for d in descriptors)]
         atomic_json(
             local / "bundle.json",
             {
@@ -367,8 +397,20 @@ class WindowBuilder:
 
 def validate_payload(local, recipe):
     local = Path(local)
+    policy = recipe.get("window_policy")
+    views_count = 8 if policy == EIGHT_POLICY else 4
+    expected_schema = (
+        "fvtr-scannetpp-multiframe-recipe-v3"
+        if views_count == 8
+        else "fvtr-scannetpp-multiframe-recipe-v2"
+    )
+    window_files = {
+        v: f"manifests/scannetpp_eval_{v}v.json"
+        for v in ((8, 4, 2, 1) if views_count == 8 else (4, 2, 1))
+    }
     if (
-        recipe.get("schema") != "fvtr-scannetpp-multiframe-recipe-v2"
+        recipe.get("schema") != expected_schema
+        or policy not in (POLICY, EIGHT_POLICY)
         or recipe.get("pair_geometry") != PROTOCOL
     ):
         raise ValueError("Unsupported four-view visibility recipe")
@@ -388,7 +430,15 @@ def validate_payload(local, recipe):
         shared._checked(row, {"recipe_sha256": fingerprint(recipe), "scene_id": name})
         if (name in descriptors) != (row["window_count"] > 0):
             raise ValueError("Four-view exclusions differ")
-        if row["exclusion"] != (None if row["window_count"] else "no_four_view_clique"):
+        if row["exclusion"] != (
+            None
+            if row["window_count"]
+            else (
+                "no_eight_view_connected_window"
+                if views_count == 8
+                else "no_four_view_clique"
+            )
+        ):
             raise ValueError("Four-view exclusion reason differs")
     coverage = {}
     for split in ("train", "val"):
@@ -408,13 +458,13 @@ def validate_payload(local, recipe):
         raise ValueError("Four-view eligibility failed")
     options = {
         "manifest": local / MANIFEST,
-        "window_policy": POLICY,
+        "window_policy": policy,
         "backend": "local",
         "resolution": manifest["data_transform"]["resolution"],
         "content_resolution": manifest["data_transform"]["content_resolution"],
     }
     for split in ("train", "val"):
-        dataset = ScanNetPPOnline(split=split, views=4, **options)
+        dataset = ScanNetPPOnline(split=split, views=views_count, **options)
         for desc in dataset.scenes:
             record = dataset._scene_record(desc)
             row = rows[desc["id"]]
@@ -434,7 +484,7 @@ def validate_payload(local, recipe):
                 directions = geometry["directions"]
                 if geometry["frame_ids"] != ids or [
                     (d["source"], d["target"]) for d in directions
-                ] != list(permutations(range(4), 2)):
+                ] != geometry_directions(record, ids, policy):
                     raise ValueError("Four-view directed geometry coverage differs")
                 for d in directions:
                     for end in ("source", "target"):
@@ -453,7 +503,7 @@ def validate_payload(local, recipe):
         selected
     ):
         raise ValueError("Four-view evaluation scene coverage differs")
-    for views, filename in WINDOWS.items():
+    for views, filename in window_files.items():
         payload = read_json(local / filename)
         expected = [
             {"scene_id": n, "frame_ids": w[:views]}
@@ -484,6 +534,7 @@ def prepare_inputs(roots, local, source, **kwargs):
         roots,
         evaluation_scenes=kwargs.pop("evaluation_scenes", 12),
         windows_per_scene=kwargs.pop("windows_per_scene", 4),
+        views=kwargs.pop("views", 4),
     )
     print(
         json.dumps(
@@ -498,13 +549,13 @@ def prepare_inputs(roots, local, source, **kwargs):
     )
     recipe = builder.recipe
     operations = SimpleNamespace(
-        files=FILES,
+        files=builder.files,
         validate_payload=validate_payload,
         publish_snapshot=lambda s, r, l, p: shared.publish_snapshot(
-            s, r, l, p, FILES, validate_payload, reuse_existing=True
+            s, r, l, p, builder.files, validate_payload, reuse_existing=True
         ),
         stage_snapshot=lambda s, r, l, p, ready, b: shared.stage_snapshot(
-            s, r, l, p, ready, b, FILES, validate_payload
+            s, r, l, p, ready, b, builder.files, validate_payload
         ),
         read_source_index=lambda s, p: {
             "scenes": p["scene_ids"],

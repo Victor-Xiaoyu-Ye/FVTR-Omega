@@ -93,4 +93,11 @@ def reconstruction_loss(prediction, batch, weights=None, *, pose_metrics=False):
         metrics.update(pose_diagnostics(pp, gt_pose))
     metrics.update(scene_metrics)
     metrics.update(detail_metrics)
+    if "quality" in weights:
+        from .quality_losses import quality_loss
+
+        extra, quality_metrics = quality_loss(prediction, target, weights["quality"])
+        loss = loss + extra
+        metrics.update(quality_metrics)
+        metrics["loss"] = loss.detach()
     return loss, metrics, target

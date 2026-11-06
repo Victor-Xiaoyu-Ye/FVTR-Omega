@@ -55,7 +55,7 @@ class DepthSkip(nn.Module):
 
     @staticmethod
     def _validate(features):
-        if features is None or set(features) != {"s2", "s3"}:
+        if features is None or set(features) not in ({"s2", "s3"}, {"s1", "s2", "s3"}):
             raise ValueError("Depth skip requires explicit S2/S3 feature maps")
 
     def forward(self, fused, features, diagnostics=None):

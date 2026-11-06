@@ -83,6 +83,8 @@ class DenseHead(nn.Module):
         encoder_features: dict | None = None,
         diagnostics: dict | None = None,
         checkpoint_frames: bool = False,
+        detail_recovery: nn.Module | None = None,
+        quality_outputs: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if patch_token_start is None:
             raise ValueError("patch_token_start is required for DenseHead")
@@ -100,17 +102,19 @@ class DenseHead(nn.Module):
             return run(aggregated_tokens_list, images, patch_token_start, grid_hw=grid_hw,
                                       depth_feature_upsampler=depth_feature_upsampler,
                                       depth_feature_refiner=depth_feature_refiner, encoder_features=encoder_features,
-                                      diagnostics=diagnostics)
+                                      diagnostics=diagnostics, detail_recovery=detail_recovery,
+                                      quality_outputs=quality_outputs)
 
         assert frames_chunk_size > 0
 
         depth_chunks = []
         depth_conf_chunks = []
+        coarse_chunks = []
         diagnostic_chunks = []
         for frames_start_idx in range(0, num_frames, frames_chunk_size):
             frames_end_idx = min(frames_start_idx + frames_chunk_size, num_frames)
             chunk_diagnostics = {} if diagnostics is not None else None
-            depth_chunk, depth_conf_chunk = run(
+            result = run(
                 aggregated_tokens_list,
                 images,
                 patch_token_start,
@@ -120,7 +124,11 @@ class DenseHead(nn.Module):
                 depth_feature_upsampler=depth_feature_upsampler,
                 depth_feature_refiner=depth_feature_refiner, encoder_features=encoder_features,
                 diagnostics=chunk_diagnostics,
+                detail_recovery=detail_recovery, quality_outputs=quality_outputs,
             )
+            depth_chunk, depth_conf_chunk = result[:2]
+            if quality_outputs:
+                coarse_chunks.append(result[2])
             depth_chunks.append(depth_chunk)
             depth_conf_chunks.append(depth_conf_chunk)
             if chunk_diagnostics is not None:
@@ -129,7 +137,8 @@ class DenseHead(nn.Module):
         if diagnostics is not None:
             diagnostics.update({k: torch.cat([chunk[k] for chunk in diagnostic_chunks], dim=1)
                                 for k in diagnostic_chunks[0]})
-        return torch.cat(depth_chunks, dim=1), torch.cat(depth_conf_chunks, dim=1)
+        result = (torch.cat(depth_chunks, dim=1), torch.cat(depth_conf_chunks, dim=1))
+        return (*result, torch.cat(coarse_chunks, dim=1)) if quality_outputs else result
 
     def _forward_impl(
         self,
@@ -143,6 +152,8 @@ class DenseHead(nn.Module):
         depth_feature_refiner: nn.Module | None = None,
         encoder_features: dict | None = None,
         diagnostics: dict | None = None,
+        detail_recovery: nn.Module | None = None,
+        quality_outputs: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if frames_start_idx is not None and frames_end_idx is not None:
             images = images[:, frames_start_idx:frames_end_idx].contiguous()
@@ -173,7 +184,7 @@ class DenseHead(nn.Module):
             raise ValueError("Refinement diagnostics require a skip and no_grad evaluation")
         branch_stats = {} if diagnostics is not None else None
         local_features = None
-        if depth_feature_refiner is not None:
+        if depth_feature_refiner is not None or detail_recovery is not None:
             if encoder_features is None:
                 raise ValueError("Encoder features required by depth refiner")
             local_features = {}
@@ -195,6 +206,15 @@ class DenseHead(nn.Module):
             if depth_feature_refiner is not None:
                 depth_features = depth_feature_refiner(fused, local_features, diagnostics=branch_stats)
         depth_features = depth_feature_upsampler(depth_features) if depth_feature_upsampler is not None else depth_features
+        coarse = None
+        if quality_outputs:
+            if detail_recovery is None:
+                raise ValueError("Quality outputs require detail recovery")
+            coarse = F.pixel_shuffle(self.proj(depth_features), self.final_shuffle_factor)
+            coarse = coarse.permute(0, 2, 3, 1).exp()
+            coarse = coarse.view(batch_size, num_frames, *coarse.shape[1:])
+        if detail_recovery is not None:
+            depth_features = detail_recovery(fused, depth_features, local_features)
         depth_logits = self.proj(depth_features)
         depth_logits = F.pixel_shuffle(depth_logits, self.final_shuffle_factor)
         depth_logits = depth_logits.permute(0, 2, 3, 1)
@@ -217,7 +237,7 @@ class DenseHead(nn.Module):
         if depth.dtype != torch.float32 or depth_conf.dtype != torch.float32:
             raise TypeError(f"DenseHead outputs must be fp32, got depth={depth.dtype}, conf={depth_conf.dtype}")
 
-        return depth, depth_conf
+        return (depth, depth_conf, coarse) if quality_outputs else (depth, depth_conf)
 
     def _apply_pos_embed(self, x: torch.Tensor, width: int, height: int, ratio: float = 0.1) -> torch.Tensor:
         patch_w = x.shape[-1]

@@ -320,7 +320,7 @@ def test_staging_rejects_old_geometry_recipe(source):
 
 def test_no_cliques_publish_coverage_failure_without_relaxing_policy(source):
     with (
-        patch.object(multi, "four_view_windows", return_value=[]),
+        patch.object(multi, "windows_for_policy", return_value=[]),
         pytest.raises(ValueError, match="coverage insufficient"),
     ):
         build(source)

@@ -72,7 +72,9 @@ stem和每个stage内的block分别non-reentrant checkpoint，避免反传重算
 以`RESUME=0 START_STAGE=pilot`重试；原fresh guard会检查此条件。已经有正式训练产物的旧run仍需新编号。
 若仍过线，用新报告定位encoder/DPT/优化器或allocator余量，再选下一项显存措施；SP是后续单独等价性验证。
 
-v15原交付`FVTR-Omega-v15-196ac9c.zip`继续使用冻结的独立源码目录；不要给已启动/排队的旧实验混入新科学代码。
+历史v15交付为`FVTR-Omega-v15-196ac9c.zip`。2026-11-06入口已统一为常规
+`/cache/yexiaoyu/FVTR-Omega`，新启动不要求旧独立目录或源码包；若旧版本已有训练状态，
+仍须保持其科学源码/恢复契约，不把新代码混入已启动作业。
 
 ## 启动
 

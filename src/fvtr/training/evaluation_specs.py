@@ -5,6 +5,15 @@ import copy
 VIEW_COUNTS = (1, 2, 4, 8, 16)
 
 
+def evaluation_data(data, spec):
+    overrides = spec.get("data_override", {})
+    if set(overrides) - {"manifest", "window_policy"}:
+        raise ValueError(
+            "Evaluation overrides may only select a sealed manifest/window policy"
+        )
+    return dict(data, **overrides, views=spec["views"])
+
+
 def protocol_version(config):
     version = config.get("evaluation", {}).get("protocol_version", 1)
     if type(version) is not int or version not in (1, 2):
@@ -79,7 +88,7 @@ def evaluation_specs(config, *, scheduled=True):
 def config_for_evaluation(config, spec, *, primary=False):
     """Single-view probes never manufacture relative-pose measurements."""
     result = copy.deepcopy(config)
-    result["data"]["views"] = spec["views"]
+    result["data"] = evaluation_data(result["data"], spec)
     if not primary:
         result["evaluation"] = {
             key: value
@@ -121,6 +130,7 @@ def contract_evaluations(contract):
         "fvtr-training-v9",
         "fvtr-training-v10",
         "fvtr-training-v11",
+        "fvtr-training-v12",
     ):
         metrics = ("depth_absrel", "camera_relative_rotation_deg", "scene_point_l1")
         return [("val", metrics), ("val_8v", metrics)]
