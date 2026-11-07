@@ -1,8 +1,13 @@
 # FVTR-Omega
 
+2026-11-07：[v16 四帧质量复盘](doc/RESULT_QUALITY_V16.md)完成。热身200＋联合1800步，
+固定四帧AbsRel改善8.32%、边缘2.93%，训练峰值26.52GiB；新分支直接关闭差异仅0.00633%。
+独立测速因节点配置路径参与全局共识失败，8帧尚未接续。已修复并支持
+`START_PHASE=joint4 START_STAGE=measure`重试测速后自动8帧，命令见[v16协议](doc/EXPERIMENT_QUALITY_V16.md)。
+
 2026-11-06：已实现 [v16 4帧质量增强→8帧联合训练](doc/EXPERIMENT_QUALITY_V16.md)，
 标准 checkout 的 `scripts/cluster/train_quality_v16.sh` 一次作业顺序执行200＋1800＋2000步，
-完整权重继承、容量先行、旧4帧锚点对齐及独立推理测量。集群容量和质量仍待实测。
+完整权重继承、容量先行、旧4帧锚点对齐及独立推理测量。4帧实测见上方；8帧仍待验证。
 
 
 最新推进安排（2026-11-06）：[效果优先：细节恢复与4→8→16帧](doc/PLAN_QUALITY_SCALE.md)。

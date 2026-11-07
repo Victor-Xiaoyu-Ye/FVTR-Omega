@@ -25,10 +25,13 @@ START_PHASE="${START_PHASE:-warm4}"; START_STAGE="${START_STAGE:-pilot}"
 FIRST_RESUME="${RESUME:-0}"; AUTO_MEASURE="${AUTO_MEASURE:-1}"
 TASK_MODE="${TASK_MODE:-train}"
 [[ "${START_PHASE}" == warm4 || "${START_PHASE}" == joint4 || "${START_PHASE}" == joint8 ]] || exit 2
-[[ "${START_STAGE}" == pilot || "${START_STAGE}" == train || "${START_STAGE}" == review ]] || exit 2
+[[ "${START_STAGE}" == pilot || "${START_STAGE}" == train || "${START_STAGE}" == review || "${START_STAGE}" == measure ]] || exit 2
 [[ "${FIRST_RESUME}" == 0 || "${FIRST_RESUME}" == 1 ]] || exit 2
 [[ "${AUTO_MEASURE}" == 0 || "${AUTO_MEASURE}" == 1 ]] || exit 2
 [[ "${TASK_MODE}" == train || "${TASK_MODE}" == capacity || "${TASK_MODE}" == prepare ]] || exit 2
+if [[ "${START_STAGE}" == measure && ( "${START_PHASE}" == warm4 || "${AUTO_MEASURE}" != 1 || "${TASK_MODE}" != train ) ]]; then
+  echo 'Measurement retry requires joint4/joint8, AUTO_MEASURE=1 and TASK_MODE=train.' >&2; exit 2
+fi
 if [[ -n "${RUN_NAME:-}" ]]; then echo 'RUN_NAME is derived per phase; use CAMPAIGN_ID and START_PHASE.' >&2; exit 2; fi
 unset EXPERIMENT_RECIPE EXPERIMENT_SHA256 EXPERIMENT_BUILD MVS_PREPARE SCANNET_PREPARE RECOVERY_PROBE_PREPARE
 cpu() {
@@ -123,17 +126,23 @@ for phase in warm4 joint4 joint8; do
     RESUME="${resume}" STOP_AFTER=64 TASK_MODE=train bash "${SCRIPT_DIR}/train_baseline.sh"
     gate 64 "${started}"
   fi
-  if [[ "${stage}" != review ]]; then
+  if [[ "${stage}" == pilot || "${stage}" == train ]]; then
     cpu "${PROJECT}/scripts/check_longrun_approval.py" --root "${FVTR_MIRROR_OUTPUT}/launcher/campaign/${CAMPAIGN_ID}" \
       --run-root "${FVTR_MIRROR_OUTPUT}" --nodes "${NNODES}" --world "$((NNODES*NPROC_PER_NODE))" --step 64
     started=$(date +%s)
     RESUME=1 STOP_AFTER=0 TASK_MODE=train bash "${SCRIPT_DIR}/train_baseline.sh"
     gate "${steps}" "${started}"
   fi
-  complete
-  cpu "${PROJECT}/scripts/quality_stage.py" review --root "${FVTR_CURRENT_OUTPUT}" --root "${FVTR_MIRROR_OUTPUT}" \
-    --output "${FVTR_RUN_DIR}/review" --node-rank "${NODE_RANK}" --timeout "${INPUT_WAIT_SECONDS}" \
-    --attempt-id "${INPUT_ATTEMPT_ID}_${REVIEW_ATTEMPT_SUFFIX:-01}"
+  if [[ "${stage}" == measure ]]; then
+    cpu "${PROJECT}/scripts/quality_stage.py" reviewed-parent \
+      --root "${FVTR_MIRROR_OUTPUT}" --root "${FVTR_CURRENT_OUTPUT}" --expected-step "${steps}" \
+      --output "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/measurement-parent.json"
+  else
+    complete
+    cpu "${PROJECT}/scripts/quality_stage.py" review --root "${FVTR_CURRENT_OUTPUT}" --root "${FVTR_MIRROR_OUTPUT}" \
+      --output "${FVTR_RUN_DIR}/review" --node-rank "${NODE_RANK}" --timeout "${INPUT_WAIT_SECONDS}" \
+      --attempt-id "${INPUT_ATTEMPT_ID}_${REVIEW_ATTEMPT_SUFFIX:-01}"
+  fi
   if [[ "${AUTO_MEASURE}" == 1 && "${phase}" != warm4 ]]; then
     SOURCE_RUN_NAME="${RUN_NAME}" QUALITY_PHASE="${phase}" MEASURE_ID="${MEASURE_ATTEMPT_ID:-${CAMPAIGN_ID}}" \
       bash "${SCRIPT_DIR}/measure_quality_v16.sh"

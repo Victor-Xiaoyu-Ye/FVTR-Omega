@@ -1,5 +1,14 @@
 # Project context
 
+## Latest reviewed result, 2026-11-07
+
+v16四帧200热身＋1800联合已完成；同48窗口AbsRel下降8.32%、边缘2.93%、相对旋转5.98%。
+法向loss下降35.75%，但新细化关闭的即时AbsRel差异仅0.00633%，不能将组合收益归因新分支。
+训练26.52GiB/reserved48.14%，末300步趋缓。见[完整结果](doc/RESULT_QUALITY_V16.md)。
+自动流程停在joint4测速：各节点config文件路径被误放入全局一致性检查。测速语义比较已修复，
+支持START_STAGE=measure＋新MEASURE_ATTEMPT_ID从已完成报告接续，随后自动8帧；原路径和模型契约不变。
+本地没有8帧或有效推理时延。当前8帧仍是下一阶段，16帧/SP/Memory/Scene Token未启用。
+
 ## Quality-first expansion, latest direction 2026-11-06
 
 用户明确“不要太保守，我们要的是效果”：容量允许就继续加有效结构和真实帧数，

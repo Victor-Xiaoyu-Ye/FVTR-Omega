@@ -146,6 +146,42 @@ def test_resume_joint4_uses_existing_gate_then_fresh_joint8(tmp_path):
     ) < events.index(train[0])
 
 
+@pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
+def test_measure_retry_does_not_retrain_or_republish_completed_joint4(tmp_path):
+    events = launch(
+        tmp_path,
+        START_PHASE="joint4",
+        START_STAGE="measure",
+        MEASURE_ATTEMPT_ID="retry01",
+        NNODES="3",
+        NODE_RANK="1",
+    )
+    train = [
+        e
+        for e in events
+        if e["name"] == "launch_distributed.py"
+        and any(a.endswith("train.py") for a in e["args"])
+    ]
+    assert [e["env"]["RUN_NAME"] for e in train] == [
+        "scannetpp_quality_v16_joint8_unit"
+    ] * 2
+    assert not any(
+        e["name"] == "quality_stage.py"
+        and e["args"][0] == "review"
+        and e["env"]["RUN_NAME"] == "scannetpp_quality_v16_joint4_unit"
+        for e in events
+    )
+    assert any(
+        e["name"] == "quality_stage.py" and e["args"][0] == "reviewed-parent"
+        for e in events
+    )
+    measured = [e for e in events if e["name"] == "prepare_inference_checkpoint.py"]
+    assert [e["env"]["RUN_NAME"] for e in measured] == [
+        "measure_quality_v16_joint4_retry01",
+        "measure_quality_v16_joint8_retry01",
+    ]
+
+
 def test_stage_pointer_mirrors_must_agree_missing_new_allocation_mirror_allowed(
     tmp_path,
 ):
@@ -166,6 +202,17 @@ def test_stage_pointer_mirrors_must_agree_missing_new_allocation_mirror_allowed(
     storage = Storage("local")
     atomic_json(Path(roots[0]) / "final.json", pointer)
     assert module.pin_parent(storage, roots, expected_step=200) == pointer
+    with pytest.raises(ValueError, match="No completed review"):
+        module.reviewed_parent(storage, roots, 200)
+    marker = dict(status="complete", step=200, checkpoint_sha256=pointer["sha256"])
+    atomic_json(Path(roots[0]) / "review/complete.json", marker)
+    assert module.reviewed_parent(storage, roots, 200) == pointer
+    atomic_json(
+        Path(roots[0]) / "review/complete.json",
+        dict(marker, checkpoint_sha256="c" * 64),
+    )
+    with pytest.raises(ValueError, match="No completed review"):
+        module.reviewed_parent(storage, roots, 200)
     with pytest.raises(FileNotFoundError):
         module.pin_parent(storage, roots, require_all=True)
     atomic_json(Path(roots[1]) / "final.json", dict(pointer, sha256="c" * 64))

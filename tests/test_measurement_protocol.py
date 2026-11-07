@@ -1,6 +1,7 @@
 """Exercise measurement orchestration with real CPU geometry, no model downloads."""
 
 import copy
+import argparse
 import importlib.util
 import json
 import tempfile
@@ -230,6 +231,46 @@ class MeasurementProtocolTest(unittest.TestCase):
             self.assertNotIn("view_counts", data)
             self.assertNotIn("view_scene_policy", data)
         self.assertEqual(self.cfg, original)
+
+    def test_node_local_paths_do_not_change_setup_but_science_and_timing_do(self):
+        identities = []
+        for node in range(3):
+            cfg = copy.deepcopy(self.cfg)
+            cfg["model"]["omega_checkpoint"] = f"/cache/node{node}/omega.pt"
+            args = argparse.Namespace(
+                config=f"/runs/launcher/node{node}/quality.yaml",
+                source_receipt=f"/runs/launcher/node{node}/inference-source.json",
+                warmup=20,
+                iterations=100,
+                timing_only=True,
+                cpu_threads=4,
+                windows_per_protocol=3,
+                output_tasks="depth_camera_points",
+            )
+            identities.append(
+                entry.measurement_setup(
+                    cfg, {"omega_sha256": "a" * 64}, {"sha256": "b" * 64}, args
+                )
+            )
+        with patch.object(self.runtime, "all_objects", return_value=identities):
+            entry.require_setup_consensus(self.runtime, identities[0])
+        for field, changed in [
+            ("precision", "bf16"),
+            ("seed", 123),
+            ("hashes", {"omega_sha256": "c" * 64}),
+            ("source", {"sha256": "d" * 64}),
+            ("arguments", {"iterations": 50}),
+            ("model", {"name": "another_model"}),
+            ("trained_checkpoint", False),
+        ]:
+            wrong = copy.deepcopy(identities)
+            wrong[2][field] = changed
+            with (
+                self.subTest(field=field),
+                patch.object(self.runtime, "all_objects", return_value=wrong),
+            ):
+                with self.assertRaisesRegex(ValueError, "rank.*2.*" + field):
+                    entry.require_setup_consensus(self.runtime, identities[0])
 
     def test_protocols_reject_wrong_view_counts_and_duplicates(self):
         for additional in (

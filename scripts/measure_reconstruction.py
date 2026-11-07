@@ -35,6 +35,42 @@ from fvtr.training.runtime import Runtime
 from fvtr.training.trainer import move
 
 
+def measurement_setup(cfg, hashes, source, args):
+    # The launcher materializes node0/node1/node2 config files. Compare their
+    # scientific meaning; local config, receipt and weight paths are locators.
+    return dict(
+        model={k: v for k, v in cfg["model"].items() if not k.endswith("_checkpoint")},
+        hashes=hashes,
+        source=source,
+        precision="bf16" if cfg["train"]["bf16"] else "fp32",
+        seed=cfg["train"]["seed"],
+        trained_checkpoint=bool(args.source_receipt),
+        arguments={
+            k: v for k, v in vars(args).items() if k not in {"config", "source_receipt"}
+        },
+    )
+
+
+def require_setup_consensus(runtime, setup):
+    values = runtime.all_objects(setup)
+    differences = [
+        dict(
+            rank=i,
+            fields=sorted(
+                k
+                for k in set(value) | set(values[0])
+                if value.get(k) != values[0].get(k)
+            ),
+        )
+        for i, value in enumerate(values)
+        if value != values[0]
+    ]
+    if differences:
+        raise ValueError(
+            f"Measurement setup differs across ranks: {differences}; inspect setup.json on each rank"
+        )
+
+
 def selected_indices(size, count):
     if count < 1 or size < count:
         raise ValueError("Timing window count must be positive and <= dataset size")
@@ -179,17 +215,21 @@ def main():
             },
         )
         source = collective_call(rt, "Source fingerprint", source_fingerprint)
-        rt.require_consensus(
-            dict(
-                model=cfg["model"],
-                hashes=hashes,
-                source=source,
-                arguments={
-                    k: v for k, v in vars(args).items() if k != "source_receipt"
-                },
+        setup = measurement_setup(cfg, hashes, source, args)
+        collective_call(
+            rt,
+            "Measurement setup evidence",
+            lambda: atomic_json(
+                local / "setup.json",
+                dict(
+                    rank=rt.rank,
+                    identity=setup,
+                    config_path=args.config,
+                    source_receipt_path=args.source_receipt,
+                ),
             ),
-            "Measurement setup",
         )
+        require_setup_consensus(rt, setup)
         model = collective_call(
             rt, "Model construction", lambda: build_model(cfg["model"])
         )

@@ -131,6 +131,21 @@ pilot 期间已有训练断点则 `START_STAGE=pilot RESUME=1`；只有容量/�
 数据准备失败重试可改 `INPUT_ATTEMPT_SUFFIX=02`，复用已通过回执和封存快照。
 训练完成后仅重做报告/计时用 `START_STAGE=review`；计时已有输出时给新的 `MEASURE_ATTEMPT_ID`，
 或 `AUTO_MEASURE=0` 保留旧计时。重试失败报告可改 `REVIEW_ATTEMPT_SUFFIX`。
+报告已经成功、仅独立测速失败时用 `START_STAGE=measure`：校验已有 final 与 review/complete 的身份，
+从持久根读取，不重新训练，也不要求新分配的 OUTPUT_URL 已经含旧训练文件。
+2026-11-07 的 joint4 测速失败是将节点私有 config 路径加入全局共识，已修正为比较语义与权重 SHA。
+修复不改变模型、loss、数据或 trainer；真实源码/权重/精度/计时参数不一致仍失败，并保存各rank setup.json。
+
+```bash
+# 从已完成 joint4 的独立测速接续；测速后自动进入 joint8。
+CAMPAIGN_ID=quality_20261106_01 \
+START_PHASE=joint4 START_STAGE=measure RESUME=0 \
+MEASURE_ATTEMPT_ID=quality_20261107_01 \
+NNODES=3 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_quality_v16.sh
+```
+
+失败的旧测速目录保留，使用新 MEASURE_ATTEMPT_ID；不更改已完成训练的 CAMPAIGN_ID。
 不要在活动作业中 git pull；不能用新科学源码精确恢复 v14/v15，此版是新阶段完整权重初始化。
 
 16帧、SP、High-Res Memory、Scene Token、裁层/蒸馏尚未启用。下一步由质量曲线和8帧真实容量决定，

@@ -1,5 +1,19 @@
 # Working agreement
 
+2026-11-07 v16 warm4/joint4 reviewed; read doc/RESULT_QUALITY_V16.md. Continuous
+200+1800 updates, same48 windows/12 scenes; depth improves8.32%, edge2.93%,
+normal1-cos35.75%, relative rotation5.98%, pointL1 6.50%. Last300 depth gain0.40%,
+scene CI crosses0. Detail branch immediate-off difference only0.00633% AbsRel;
+do not credit overall gain to it or equate normal loss with angular error.
+Training peak26.52GiB/reserved48.14%, not inference. Onlyrank0 completion/report
+receipts exported; checkpoint payload/fullworker receipts absent. User logs show
+joint4 measurement consensus failed before8v: --config had node-specific paths.
+Fix measurement semantic identity, preserve source/weight/window checks.
+START_STAGE=measure with fresh MEASURE_ATTEMPT_ID retries timing then8v without
+retraining4v or requiring old training files in new OUTPUT_URL. No model/loss/trainer
+scientific changes. Recorded scientific source69 files vs local68; exact code
+equivalence unproven. Keep standard checkout and quality-first expansion.
+
 2026-11-06 latest user steering: prioritize actual quality and keep increasing
 modules/views when measured memory permits. Read doc/PLAN_QUALITY_SCALE.md.
 This supersedes E1/SP2 as a prerequisite for every expansion and one-component

@@ -38,6 +38,29 @@ def pin_parent(
     return values[0]
 
 
+def reviewed_parent(storage, roots, expected_step):
+    """Resume measurement on a new allocation after an already completed review."""
+    pointer = pin_parent(storage, roots, expected_step=expected_step)
+    errors = []
+    for root in roots:
+        try:
+            marker = json.loads(
+                storage.read_control(join(root, "review/complete.json"))
+            )
+            if (
+                marker.get("status") != "complete"
+                or marker.get("step") != expected_step
+                or marker.get("checkpoint_sha256") != pointer["sha256"]
+            ):
+                raise ValueError(
+                    "Review does not identify the completed stage checkpoint"
+                )
+            return pointer
+        except Exception as exc:
+            errors.append(str(exc))
+    raise ValueError(f"No completed review for measurement retry: {errors}")
+
+
 def review(storage, roots, output, rank, timeout, attempt="01", campaign=None):
     """All nodes wait under the CPU supervisor; node0 publishes immutable identity."""
     parent = pin_parent(storage, roots, require_all=True)
@@ -112,7 +135,9 @@ def review(storage, roots, output, rank, timeout, attempt="01", campaign=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("pin", "review", "campaign"))
+    parser.add_argument(
+        "action", choices=("pin", "reviewed-parent", "review", "campaign")
+    )
     parser.add_argument("--root", action="append", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--expected-sha256")
@@ -126,10 +151,15 @@ def main():
     parser.add_argument("--backend", default="auto")
     args = parser.parse_args()
     storage = Storage(args.backend)
-    if args.action == "pin":
-        result = pin_parent(
-            storage, args.root, args.expected_sha256, args.expected_step
-        )
+    if args.action in ("pin", "reviewed-parent"):
+        if args.action == "reviewed-parent":
+            if args.expected_step is None:
+                parser.error("Measurement retry requires --expected-step")
+            result = reviewed_parent(storage, args.root, args.expected_step)
+        else:
+            result = pin_parent(
+                storage, args.root, args.expected_sha256, args.expected_step
+            )
         atomic_json(args.output, result)
     else:
         campaign = None
