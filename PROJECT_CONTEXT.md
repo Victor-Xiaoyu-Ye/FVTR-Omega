@@ -1,5 +1,14 @@
 # Project context
 
+## Short resource window, 2026-11-09
+
+用户有8节点/64张卡，但仅几天。建议[48–72小时投稿前安排](doc/SUBMISSION_SPRINT_64_NPU.md)：
+24卡原拓扑接续8v，三个8卡encoder/token控制，8卡统一强模型/外部评测，8卡关键消融/单一候选。
+8v旧断点保持world24；控制用独立新run、同预算/恢复结构。当前仅计划，未新增启动脚本或提交作业。
+先补Ω/DA3同设备质量—时延、继续训练归因；有余量才试几何困难query。16v/SP/cache未实现不列已完成。
+原生ScanNet++reader不可直接改成低分resize，旧DINO池化控制尚需接可学习恢复；新协议需单独验收。
+训练/评测分别保存实际预算与源码/窗口/权重身份，不把64卡DDP吞吐算成单场景加速。
+
 ## Latest handoff review, 2026-11-09
 
 见[四帧测速与八帧pilot复盘](doc/RESULT_QUALITY_V16_PILOT8.md)。joint4独立测速24rank/三节点完成，

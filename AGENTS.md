@@ -1,5 +1,13 @@
 # Working agreement
 
+2026-11-09 user has8 nodes/64 NPUs for only a few days. Read
+doc/SUBMISSION_SPRINT_64_NPU.md: proposed48–72h parallel main/control/evaluation/
+ablation allocation, not an implemented or launched suite. Preserve original8v
+world24 resume. Prioritize matched Omega/DA3 quality-latency and continuation
+controls; one bounded HR evidence candidate if time.16v/SP/cache remain pending.
+Old DINO pooled control lacks the new learned restoration, and native ScanNet++
+does not support arbitrary resizing; do not pass off old configs as matched v16.
+
 2026-11-09: read doc/RESULT_QUALITY_V16_PILOT8.md. Joint4 independent measurement
 completed with24 ranks/3node receipts:1/2/4v P50=189.916/207.320/312.789ms.
 Joint8 has continuous64 steps,8x48-window evals; train35.142GiB/reserved63.851%.
