@@ -1,5 +1,13 @@
 # 架构与修改规范
 
+## 输入发布探测与复核进度，2026-11-09
+
+shared dataset_preparation发布复用以每个snapshot的LIST作为候选存在提示，避免对未上传文件
+执行多次失败checksum/GET；存在候选及上传/修复后的载荷仍全量SHA核验。
+目录枚举失败不解释为空，不关闭SDK/root错误日志，另一目标独立尝试，ready保持最后发布。
+发布及节点stage_snapshot每50对象打印计数/耗时；原有正常副本不重传，双份SHA复核不跳过。
+不改变数据bundle/recipe/窗口、模型、训练或科学源码恢复指纹。详见v16 pilot8复盘。
+
 ## 效果优先候选与容量推进，2026-11-06
 
 见[新计划](PLAN_QUALITY_SCALE.md)及已实现的[v16协议](EXPERIMENT_QUALITY_V16.md)。

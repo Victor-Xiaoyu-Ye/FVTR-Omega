@@ -125,20 +125,52 @@ def publish_snapshot(
             previous = read_optional_json(storage, root, "ready.json")
             if previous is not None and previous != ready:
                 raise ValueError("Published Dataset inputs differ; use a new prefix")
-            for item in bundle["files"] + [dict(path="bundle.json", sha256=digest)]:
-                uri = join(root, ready["snapshot"], item["path"])
-                if reuse_existing:
+            snapshot = join(root, ready["snapshot"])
+            entries = bundle["files"] + [dict(path="bundle.json", sha256=digest)]
+            known = set()
+            if reuse_existing:
+                # Do not use a retrying GET/checksum as an existence probe for
+                # every unpublished object. LIST is only a reuse hint: present
+                # objects and every new/repair copy still require full SHA.
+                if snapshot.startswith("obs://") or Path(snapshot).exists():
+                    known = {
+                        row["uri"].replace("\\", "/")
+                        for row in storage.list(snapshot, delimiter="")
+                        if not row["directory"]
+                    }
+                print(
+                    f"Input publication: {len(entries)} objects, "
+                    f"{len(known)} existing candidates; destination={root}",
+                    flush=True,
+                )
+            started = time.monotonic()
+            reused, copied = 0, 0
+            for index, item in enumerate(entries, 1):
+                uri = join(snapshot, item["path"])
+                intact = False
+                if reuse_existing and uri.replace("\\", "/") in known:
                     try:
-                        if storage.checksum(uri)["sha256"] == item["sha256"]:
-                            continue
+                        intact = storage.checksum(uri)["sha256"] == item["sha256"]
                     except Exception:
                         # Missing/corrupt candidates are repaired, then fully
                         # read back below. No ready marker bypasses payload SHA.
                         pass
-                storage.copy(str(local / item["path"]), uri)
-                if storage.checksum(uri)["sha256"] != item["sha256"]:
-                    raise ValueError(
-                        f"Dataset immutable snapshot checksum differs: {item['path']}"
+                if intact:
+                    reused += 1
+                else:
+                    storage.copy(str(local / item["path"]), uri)
+                    if storage.checksum(uri)["sha256"] != item["sha256"]:
+                        raise ValueError(
+                            f"Dataset immutable snapshot checksum differs: {item['path']}"
+                        )
+                    copied += 1
+                if index % 50 == 0 or index == len(entries):
+                    print(
+                        f"Input publication verified {index}/{len(entries)}; "
+                        f"reused={reused}, copied={copied}, "
+                        f"elapsed_seconds={time.monotonic() - started:.1f}; "
+                        f"destination={root}",
+                        flush=True,
                     )
             marker = local / "input_ready.json"
             atomic_json(marker, ready)
@@ -176,6 +208,12 @@ def stage_snapshot(
     bundle = read_bundle(Path(local) / "bundle.json", files, "fvtr-experiment-v1")
     # Both destinations are mandatory; every node verifies both complete copies.
     for root in roots:
+        started = time.monotonic()
+        print(
+            f"Input snapshot verification: destination={root}, "
+            f"objects={len(bundle['files'])}",
+            flush=True,
+        )
         marker = read_optional_json(storage, root, "ready.json")
         if marker != ready:
             raise IOError(
@@ -186,12 +224,19 @@ def stage_snapshot(
         )
         if hashlib.sha256(remote_bundle).hexdigest() != ready["bundle_sha256"]:
             raise ValueError("Dataset remote bundle checksum differs")
-        for item in bundle["files"]:
+        for index, item in enumerate(bundle["files"], 1):
             if (
                 storage.checksum(join(root, ready["snapshot"], item["path"]))["sha256"]
                 != item["sha256"]
             ):
                 raise ValueError("Dataset remote snapshot payload checksum differs")
+            if index % 50 == 0 or index == len(bundle["files"]):
+                print(
+                    f"Input snapshot verified {index}/{len(bundle['files'])}; "
+                    f"elapsed_seconds={time.monotonic() - started:.1f}; "
+                    f"destination={root}",
+                    flush=True,
+                )
     validate_payload(local, recipe)
     atomic_json(Path(local) / "input_ready.json", ready)
     return ready

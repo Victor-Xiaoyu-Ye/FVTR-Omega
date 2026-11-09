@@ -1,5 +1,17 @@
 # Working agreement
 
+2026-11-09: read doc/RESULT_QUALITY_V16_PILOT8.md. Joint4 independent measurement
+completed with24 ranks/3node receipts:1/2/4v P50=189.916/207.320/312.789ms.
+Joint8 has continuous64 steps,8x48-window evals; train35.142GiB/reserved63.851%.
+User platform log confirms64 gate passed and automatic resume entered input
+verification; final termination cause is absent. Do not attribute it to404/OOM.
+First publication previously checksummed each absent destination before copying,
+causing repeated404s. Use per-snapshot LIST hints, retain full SHA for existing/new
+copies and independent destinations; progress every50 objects. IO-only change,
+no scientific source/data/recipe/optimizer changes. Resume original joint8/train
+with RESUME=1, fresh preparation attempt, same successful joint4 measurement ID.
+Pilot depth mildly regresses; no8v convergence/quality claim.16v/SP/memory pending.
+
 2026-11-07 v16 warm4/joint4 reviewed; read doc/RESULT_QUALITY_V16.md. Continuous
 200+1800 updates, same48 windows/12 scenes; depth improves8.32%, edge2.93%,
 normal1-cos35.75%, relative rotation5.98%, pointL1 6.50%. Last300 depth gain0.40%,

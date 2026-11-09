@@ -1,5 +1,17 @@
 # Project context
 
+## Latest handoff review, 2026-11-09
+
+见[四帧测速与八帧pilot复盘](doc/RESULT_QUALITY_V16_PILOT8.md)。joint4独立测速24rank/三节点完成，
+1/2/4v P50为189.916/207.320/312.789ms；八帧已连续训练64步并完成各48窗口验证，
+allocated35.142GiB、reserved63.851%。用户日志确认全rank gate通过并自动进入2000步续训准备，
+最后停留在prepare_multiframe_inputs复核；未见终止栈，不能将停止归因于404。
+8v AbsRel .058317→.059360，旧4v .065314→.066517，仍是早期pilot而非完整质量结果。
+首次发布原先对未上传对象重试checksum，引起大量404；改为按快照LIST后复制缺失对象，
+保留双份完整SHA/修复/ready顺序，并补每50对象进度。仅IO准备修改，不改变科学训练契约。
+原campaign以START_PHASE=joint8 START_STAGE=train RESUME=1接续，保留成功joint4测量ID，
+新准备attempt复用数据快照；标准checkout不变。16v/SP/Memory/Scene Token仍未启用。
+
 ## Latest reviewed result, 2026-11-07
 
 v16四帧200热身＋1800联合已完成；同48窗口AbsRel下降8.32%、边缘2.93%、相对旋转5.98%。
