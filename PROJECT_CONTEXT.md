@@ -1,5 +1,19 @@
 # Project context
 
+## V16 joint8 final2000 reviewed, 2026-11-10
+
+见[最终八帧复盘](doc/RESULT_QUALITY_V16_FINAL8.md)：连续2000步、rank0完成/双写及review匹配，
+final/best SHA77969e4fab7922b814086590f5a79b7438291908e9e885c950c9aec513c71cc9。
+8v主验证AbsRel .058317→.052556（−9.88%）、相对旋转−24.34%、点L1−9.62%；
+同旧4v深度再改善4.53%，34/48窗口、10/12场景改善。8v边缘仅改善1.51%，旧4v0.48%，1v略退。
+新增细化即时关闭差异仅0.02427%，不能将整体收益归因新分支或只归因帧数。
+训练35.147GiB/reserved66.187%、中位5.302秒、DI802.72，最后500步趋缓。
+joint8测速未完成：node0输入准备未见结束、node2停在checkpoint准备、node1等待master超时。
+无需重训2000步，当前无8v推理时延。全部训练worker回执和checkpoint载荷未导出，
+集群选joint8父权重仍需完整完成/SHA门禁。下方“本地final只有64”已由本次导出更新。
+用户最新纠正：Scene Token应替代大部分dense全局交互。v17保留19global，仅为质量增强/SP基线，
+不能称最终稀疏加速完全体；下一结构需减少dense层和通信。本次不修改模型/训练源码或旧run身份。
+
 ## Full main-experiment implementation review, 2026-11-10 — supersedes older entries
 
 全部8节点/64张910B只用于一个原生16真实帧、当前已验收可用数据的联合训练实验。

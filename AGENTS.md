@@ -1,5 +1,19 @@
 # Working agreement
 
+2026-11-10 latest user correction/result review takes precedence over the older
+implementation description below. Scene Tokens are intended to REPLACE much of
+dense cross-frame attention and reduce SP communication. Current v17 retains19
+global blocks and only adds conditioning: call it a quality/SP baseline, NOT the
+final sparse-attention acceleration model. No architecture edits in this review.
+Read doc/RESULT_QUALITY_V16_FINAL8.md: v16 joint8 has continuous2000 updates,
+final/best SHA77969e4fab7922b814086590f5a79b7438291908e9e885c950c9aec513c71cc9.
+8v depth improves9.88%, relative rotation24.34%; old4v depth improves4.53%,
+edge only0.48%. New detail branch immediate-off effect0.02427%;1v mildly regresses.
+Training35.147GiB/reserved66.187%, median5.302s/DI802.72. Measurement incomplete:
+node0 preparation has no finish, node2 checkpoint prep, node1 TCPStore timeout.
+Do not retrain2000 or invent8v latency. Onlyrank0 training/report receipts are
+exported; all-rank completion/payload acceptance for a new parent remains required.
+
 2026-11-10 reviewed implementation OVERRIDES the split-resource sprint below: ALL
 8 nodes / 64 Ascend910B cards belong to ONE native16 full-accepted-data joint
 experiment. Read doc/EXPERIMENT_MAIN16_V17.md and the latest context/roadmap first.
