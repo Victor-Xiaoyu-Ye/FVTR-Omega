@@ -1,5 +1,31 @@
 # 架构与修改规范
 
+## main16：独立Scene Token、High-Res Memory与固定SP，2026-11-10
+
+最新范围以[main16协议](EXPERIMENT_MAIN16_V17.md)为准，覆盖下方旧“SP按需”的安排。
+固定原生1168×1752、padding1216×1792，16个真实唯一帧。官方S4 stride64、532patch/帧，
+1536→1024 adapter，原17prefix、24组48block顺序、CameraHead完整跨帧交互均保留。
+SP2/4/8为固定节点内连续分组，主候选SP8/DP8。编码器与稠密DPT/GT本地帧分片；
+reader只下载owner帧。Ω frame block、Query、MLP与输出均本地；可微gather交换K/V，register层仅prefix K/V。
+CameraHead只gather最终17prefix后完整计算并切回本地；原24组顺序与预训练权重不变。
+
+`backend.hr_memory`用64×128可学习query读取原生S2(/16,C384)/S3(/32,C768)＋二维Fourier坐标；不先池化。
+`backend.scene_tokens`以独立8×128可学习queries读取全场景memory，不占用或改名原17prefix；
+它还在Ω层4/11/17（从0计）以少量key条件化camera/register/patch。该残差增强保留的19个global层。
+每个DPT局部frame的深度特征读取local64＋scene8 keys，query分块1024；最后256通道残差投影零初始化。
+融合在保留Late skip之后、learned upsampler与detail_recovery之前；原confidence/fused context路径不变。
+新模块version2，参数354688＋463360=818048；新增两组显式LR/梯度审计，父模型全部旧张量继承。
+深度和几何新残差输出均零初始化；数值等价包含这两个真实分支，不能只验未接入的toy模块。
+
+SP reference来自各组首rank（SP4第二场景为local rank4），全场景有效点sum/count决定一个尺度。
+每项loss各用原语义的全场景分母；最终可微scene SUM提供global-world DDP所需梯度缩放，不能再乘SP。
+样本流按逻辑DP场景编号采样，恢复合同固定SP及DP/累积/评估执行。显式replicated_sp1评估不改训练拓扑。
+SP拒绝非零随机dropout率，而非静默改模型。完整源码/逐文件SHA可解释身份差异，但旧run不得跨源码resume。
+
+验收分层：CPU/Gloo真实Ω小block→真实父权重可信4帧中心crop SP1/SP2→SP4/8设备fixture→原生16至少3完整SP8更新、
+首次/常驻Adam、SP1全16验证、保存恢复→64rank真实64步→自动续训及质量报告。
+当前没有真实910B/HCCL/64rank/质量结果；新实现不是设备验收声明。下方为历史依据。
+
 ## 输入发布探测与复核进度，2026-11-09
 
 shared dataset_preparation发布复用以每个snapshot的LIST作为候选存在提示，避免对未上传文件

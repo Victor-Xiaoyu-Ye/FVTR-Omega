@@ -329,7 +329,8 @@ class DepthUpsamplerTest(unittest.TestCase):
                 super().__init__()
                 self.predicted = torch.rand(1, 2, 256, 448)
 
-            def forward(self, *args):
+            def forward(self, *args, scene_parallel=None):
+                assert scene_parallel is None
                 return dict(
                     depth=self.predicted,
                     confidence_coarse=torch.ones(1, 2, 64, 112),

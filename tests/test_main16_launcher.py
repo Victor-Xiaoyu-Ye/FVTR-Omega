@@ -1,0 +1,454 @@
+"""Main16 state machine routing and durable decision tests; not NPU evidence."""
+
+import copy
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+import yaml
+import test_measurement_launcher as fixture
+from fvtr.io.artifacts import atomic_json
+from fvtr.io.storage import Storage
+
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATE = ROOT / "configs/scannetpp_main16_v17.yaml"
+sys.path.insert(0, str(ROOT / "scripts"))
+spec = importlib.util.spec_from_file_location(
+    "main16_stage", ROOT / "scripts/prepare_main16_stage.py"
+)
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+
+EXTRA = """
+with open(os.environ["TEST_EXTRA"], "a", encoding="utf-8") as f:
+    f.write(json.dumps(dict(name=name, args=sys.argv[1:], env={k: os.getenv(k) for k in
+        ("RUN_NAME", "SOURCE_SHA256", "MAIN16_PARENT_SHA256", "CONFIG", "RESUME",
+         "STOP_AFTER", "TASK_MODE", "SCANNET_MULTIFRAME_PREPARE")})) + "\\n")
+if name == "prepare_main16_stage.py":
+    action = sys.argv[1]
+    if os.getenv("TEST_FAIL_ACTION") == action:
+        raise SystemExit(37)
+    out = Path(sys.argv[sys.argv.index("--output") + 1]); out.parent.mkdir(parents=True, exist_ok=True)
+    value = dict(steps=512, sha256="a" * 64, run="scannetpp_quality_v16_joint4_quality_20261106_01")
+    if action == "source":
+        value["roots"] = [os.environ["FVTR_MIRROR_OUTPUT"], "obs://old-allocation/fvtr_omega/" + os.environ["RUN_NAME"]]
+    out.write_text(json.dumps(value))
+if name == "launch_distributed.py" and any(a.endswith("check_training_capacity.py") for a in sys.argv) and os.getenv("TEST_FAIL_CAPACITY") == "1":
+    raise SystemExit(36)
+"""
+
+
+def launch(tmp_path, *, success=True, entry="train_main16_v17.sh", **overrides):
+    case = fixture.MeasurementLauncherTest()
+    case.prepare(tmp_path)
+    for name in ("train_main16_v17.sh", "measure_main16_v17.sh"):
+        shutil.copyfile(
+            ROOT / "scripts/cluster" / name, tmp_path / "scripts/cluster" / name
+        )
+    for name in (
+        "prepare_main16_stage.py",
+        "check_run_completion.py",
+        "check_longrun_approval.py",
+        "check_run_start.py",
+        "prepare_full_model_source.py",
+        "prepare_multiframe_inputs.py",
+        "launch_distributed.py",
+        "prepare_inference_checkpoint.py",
+        "prepare_scene_parallel_gate.py",
+    ):
+        (tmp_path / "scripts" / name).write_text(fixture.STUB + EXTRA)
+    defaults = dict(
+        CAMPAIGN_ID="main16_20261109_01",
+        MAIN16_RUN_BASE=str(tmp_path / "runs"),
+        FVTR_FOUR_INPUT=str(tmp_path / "four"),
+        FVTR_EIGHT_INPUT=str(tmp_path / "eight"),
+        TEST_EXTRA=str(tmp_path / "extra.jsonl"),
+        NNODES="8",
+        NPROC_PER_NODE="8",
+        NODE_RANK="0",
+    )
+    defaults.update(overrides)
+    env = case.environment(tmp_path, **defaults)
+    result = subprocess.run(
+        [fixture.BASH, str(tmp_path / "scripts/cluster" / entry)],
+        cwd=ROOT,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=120,
+    )
+    assert (result.returncode == 0) == success, result.stdout + result.stderr
+    path = tmp_path / "extra.jsonl"
+    return (
+        [json.loads(line) for line in path.read_text().splitlines()]
+        if path.exists()
+        else []
+    )
+
+
+def action(events, name):
+    return [
+        e
+        for e in events
+        if e["name"] == "prepare_main16_stage.py" and e["args"][0] == name
+    ]
+
+
+def tasks(events, script):
+    return [
+        e
+        for e in events
+        if e["name"] == "launch_distributed.py"
+        and any(a.endswith(script) for a in e["args"])
+    ]
+
+
+@pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
+def test_capacity_budget_data_pilot_auto_exact_resume_complete_report_measure(tmp_path):
+    events = launch(tmp_path)
+    capacity = tasks(events, "check_training_capacity.py")
+    train = tasks(events, "train.py")
+    measure = tasks(events, "measure_reconstruction.py")
+    assert len(capacity) == 1 and len(train) == 2 and len(measure) == 2
+    gate = tasks(events, "check_scene_parallel.py")
+    assert len(gate) == 1 and events.index(gate[0]) < events.index(capacity[0])
+    assert "--sp-gate-directory" in action(events, "budget")[0]["args"]
+    data = [e for e in events if e["name"] == "prepare_multiframe_inputs.py"]
+    assert len(data) == 1  # No repeated dataset preparation at pilot->train handoff.
+    assert (
+        events.index(capacity[0])
+        < events.index(action(events, "budget")[0])
+        < events.index(data[0])
+        < events.index(train[0])
+    )
+    assert [e["env"]["RESUME"] for e in train] == ["0", "1"]
+    assert [e["env"]["STOP_AFTER"] for e in train] == ["64", "0"]
+    assert [
+        e["args"][e["args"].index("--step") + 1] for e in action(events, "gate")
+    ] == ["64", "512"]
+    assert events.index(action(events, "review")[0]) < events.index(measure[0])
+    assert (
+        "--eight-anchor-local" in data[0]["args"]
+        and "--anchor-local" in data[0]["args"]
+    )
+    for event in capacity + train + measure:
+        assert event["args"][event["args"].index("--nnodes") + 1] == "8"
+        assert event["args"][event["args"].index("--nproc_per_node") + 1] == "8"
+    checks = [e for e in events if e["name"] == "check_run_completion.py"]
+    assert len(checks) == 3 and all("--measurement" in x["args"] for x in checks[1:])
+    assert [
+        e["args"][e["args"].index("--scene-parallel-size") + 1] for e in measure
+    ] == ["1", "8"]
+    inference = next(
+        e for e in events if e["name"] == "prepare_inference_checkpoint.py"
+    )
+    assert "--expected-sha256" in inference["args"] and "a" * 64 in inference["args"]
+    assert any("old-allocation" in a for a in inference["args"])
+
+
+@pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
+@pytest.mark.parametrize(
+    "failure", [dict(TEST_FAIL_CAPACITY="1"), dict(TEST_FAIL_ACTION="budget")]
+)
+def test_capacity_or_budget_failure_stops_before_costly_inputs(tmp_path, failure):
+    events = launch(tmp_path, success=False, **failure)
+    assert not any(e["name"] == "prepare_multiframe_inputs.py" for e in events)
+    assert not tasks(events, "train.py")
+
+
+@pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
+def test_failed_real_pilot_gate_cannot_resume_or_claim_done(tmp_path):
+    events = launch(tmp_path, success=False, TEST_FAIL_ACTION="gate")
+    assert len(tasks(events, "train.py")) == 1
+    assert not action(events, "review") and not tasks(
+        events, "measure_reconstruction.py"
+    )
+
+
+@pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
+def test_prepare_is_independent_of_parent_budget_and_capacity(tmp_path):
+    events = launch(tmp_path, TASK_MODE="prepare")
+    assert [e["name"] for e in events] == ["prepare_multiframe_inputs.py"]
+
+
+@pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
+def test_train_retry_requires_old_gate_restores_budget_and_uses_new_output(tmp_path):
+    events = launch(tmp_path, START_STAGE="train", RESUME="1")
+    assert not tasks(events, "check_training_capacity.py") and not action(
+        events, "budget"
+    )
+    assert action(events, "restore")
+    train = tasks(events, "train.py")
+    assert len(train) == 1 and train[0]["env"]["RESUME"] == "1"
+    approval = next(e for e in events if e["name"] == "check_longrun_approval.py")
+    assert events.index(approval) < events.index(train[0])
+
+
+@pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
+@pytest.mark.parametrize("stage", ["review", "measure"])
+def test_review_measure_recovery_does_not_retrain(tmp_path, stage):
+    events = launch(tmp_path, START_STAGE=stage, MEASURE_ATTEMPT_ID="retry02")
+    assert not tasks(events, "train.py") and not tasks(
+        events, "check_training_capacity.py"
+    )
+    assert bool(action(events, "review")) == (stage == "review")
+    assert (
+        action(events, "source")
+        and "--require-review" in action(events, "source")[0]["args"]
+    )
+    assert len(tasks(events, "measure_reconstruction.py")) == 2
+
+
+@pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        dict(NNODES="3"),
+        dict(NPROC_PER_NODE="4"),
+        dict(START_STAGE="train", RESUME="0"),
+        dict(AUTO_MEASURE="0"),
+        dict(HOLD_NPU_MEMORY="0"),
+    ],
+)
+def test_wrong_topology_or_bypasses_fail_before_work(tmp_path, overrides):
+    assert launch(tmp_path, success=False, **overrides) == []
+
+
+def parent_fixture(base, run_name, views, steps, sha):
+    root = base / run_name
+    contract = dict(
+        schema="fvtr-training-v12",
+        world_size=24,
+        views=views,
+        train=dict(steps=steps),
+        evaluation=dict(protocol_version=2),
+    )
+    pointer = dict(
+        schema="fvtr-checkpoint-v1",
+        path="checkpoints/final.pt",
+        bytes=4,
+        step=steps,
+        sha256=sha,
+        contract_sha256=helper.digest(contract),
+    )
+    atomic_json(root / "final.json", pointer)
+    atomic_json(
+        root / "run.json",
+        dict(contract=contract, contract_sha256=pointer["contract_sha256"]),
+    )
+    return root, pointer, contract
+
+
+def test_parent_never_uses_joint8_pilot64_or_waits_for_final(tmp_path):
+    storage = Storage("local", retries=1)
+    parent_fixture(tmp_path, helper.FOUR_RUN, 4, 1800, helper.FOUR_SHA)
+    parent_fixture(tmp_path, helper.EIGHT_RUN, 8, 64, "a" * 64)
+    selected = helper.select_parent(storage, str(tmp_path))
+    assert selected["sha256"] == helper.FOUR_SHA and selected["step"] == 1800
+    assert selected["fullworker_gate"] is None
+    assert "completed" in selected["joint8_rejection"]
+    assert "not a reverified old24-rank" in selected["evidence_limit"]
+
+
+def test_complete_accepted_joint8_requires_every_original_worker_and_review(tmp_path):
+    storage = Storage("local", retries=1)
+    parent_fixture(tmp_path, helper.FOUR_RUN, 4, 1800, helper.FOUR_SHA)
+    owner, pointer, contract = parent_fixture(
+        tmp_path, helper.EIGHT_RUN, 8, 2000, "a" * 64
+    )
+    mirror = tmp_path / "old-output" / helper.EIGHT_RUN
+    roots = [str(owner), str(mirror)]
+    for root in (owner, mirror):
+        for alias in ("final", "latest"):
+            atomic_json(root / (alias + ".json"), pointer)
+        checkpoint = root / pointer["path"]
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        checkpoint.write_bytes(b"test")
+        for rank in range(24):
+            worker = root if rank == 0 else root / f"workers/rank{rank}"
+            atomic_json(
+                worker / "run.json",
+                dict(
+                    rank=rank,
+                    world=24,
+                    contract=contract,
+                    contract_sha256=pointer["contract_sha256"],
+                    session_started_unix=100,
+                    source_tree=dict(version=1, files=70, sha256="b" * 64),
+                    config=dict(runtime=dict(destinations=roots)),
+                ),
+            )
+            atomic_json(
+                worker / "rank_status.json",
+                dict(rank=rank, step=2000, status="complete", unix_time=200),
+            )
+            atomic_json(
+                worker / "publication_status.json",
+                dict(
+                    status="synced",
+                    errors=[],
+                    unix_time=201,
+                    verification="checkpoint bytes and SHA256 verified after copy; pointers published last",
+                ),
+            )
+        for node in range(3):
+            atomic_json(
+                root / f"launcher/node{node}/exit.json",
+                dict(exit_code=0, unix_time=202),
+            )
+        rows = [dict(phase="train", step=i) for i in range(1, 2001)] + [
+            dict(phase="val", step=2000, depth_absrel=0.1)
+        ]
+        (root / "metrics.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+        atomic_json(
+            root / "review/complete.json",
+            dict(status="complete", step=2000, checkpoint_sha256="a" * 64),
+        )
+    selected = helper.select_parent(storage, str(tmp_path))
+    assert (
+        selected["run"] == helper.EIGHT_RUN
+        and selected["fullworker_gate"]["world"] == 24
+    )
+    (mirror / "workers/rank23/rank_status.json").unlink()
+    fallback = helper.select_parent(storage, str(tmp_path))
+    assert (
+        fallback["run"] == helper.FOUR_RUN and "rank23" in fallback["joint8_rejection"]
+    )
+
+
+def capacity_reports(seconds=10):
+    cfg = yaml.safe_load(TEMPLATE.read_text())
+    identity = dict(
+        world=64,
+        views=16,
+        resolution=[1216, 1792],
+        content_resolution=[1168, 1752],
+        model={k: v for k, v in cfg["model"].items() if not k.endswith("_checkpoint")},
+        initialization_sha256="a" * 64,
+        train=cfg["train"],
+        scientific_source=helper.source_fingerprint(scientific_only=True),
+    )
+    return [
+        dict(
+            rank=rank,
+            status="passed",
+            identity=copy.deepcopy(identity),
+            updates=3,
+            source_tree=helper.source_fingerprint(include_inventory=True),
+            sp_gate=dict(
+                schema="fvtr-scene-parallel-gate-v1",
+                passed=True,
+                device="npu",
+                world_size=64,
+                rank=rank,
+                source_tree=helper.source_fingerprint(),
+                model_policy=identity["model"],
+                source_sha256="a" * 64,
+                tolerances=dict(rtol=1e-4, atol=1e-5),
+                checks=[
+                    dict(name=n, passed=True)
+                    for n in ("trusted4_sp1_sp2", "fixture_sp4", "fixture_sp8")
+                ],
+            ),
+            full_update_timings=[
+                dict(
+                    step=i,
+                    seconds=seconds,
+                    accumulation_steps=4,
+                    first_adam_update=(i == 1),
+                )
+                for i in range(1, 4)
+            ],
+            evaluation_timings=[
+                dict(phase=p, seconds=5)
+                for p in ("initial_evaluation", "resident_optimizer_evaluation")
+            ],
+            checkpoint_roundtrip=dict(
+                status="passed",
+                seconds=20,
+                disposable=True,
+                verified=["model", "optimizer", "scheduler", "rng"],
+            ),
+        )
+        for rank in range(64)
+    ]
+
+
+def test_budget_is_measured_bounded_and_keeps_reserves_not_old2000():
+    fast = helper.select_budget(capacity_reports(10), "a" * 64, TEMPLATE)
+    slow = helper.select_budget(capacity_reports(50), "a" * 64, TEMPLATE)
+    assert 64 < slow["steps"] < fast["steps"] <= 4096
+    assert slow["steps"] != 2000 and fast["steps"] != 2000
+    for budget in (fast, slow):
+        assert budget["forecast_total_seconds"] <= 48 * 3600
+        assert budget["review_measure_reserve_seconds"] == 6 * 3600
+        assert budget["immutable_before_step0"]
+    with pytest.raises(ValueError, match="insufficient time"):
+        helper.select_budget(capacity_reports(900), "a" * 64, TEMPLATE, total_hours=24)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda r: r.pop(),
+        lambda r: r[1].update(rank=0),
+        lambda r: r[0].update(status="failed"),
+        lambda r: r[0].update(full_update_timings=r[0]["full_update_timings"][:2]),
+        lambda r: r[0]["identity"].update(world=24),
+        lambda r: r[0]["full_update_timings"][0].update(seconds=float("nan")),
+        lambda r: r[0]["checkpoint_roundtrip"].update(status="failed"),
+    ],
+)
+def test_budget_fails_closed_on_incomplete_or_mismatched_evidence(mutation):
+    reports = capacity_reports()
+    mutation(reports)
+    with pytest.raises(ValueError):
+        helper.select_budget(reports, "a" * 64, TEMPLATE)
+
+
+def test_immutable_decisions_recover_new_output_but_reject_mutation(tmp_path):
+    storage = Storage("local", retries=1)
+    owner, old, new = [str(tmp_path / p) for p in ("owner", "old", "new")]
+    value = dict(steps=512, sha256="a" * 64)
+    helper.frozen(storage, [owner, old], "budget.json", value, tmp_path / "local.json")
+    assert (
+        helper.frozen(
+            storage, [owner, new], "budget.json", local=tmp_path / "recover.json"
+        )
+        == value
+    )
+    assert json.loads((Path(new) / helper.META / "budget.json").read_text()) == value
+    with pytest.raises(ValueError, match="Immutable"):
+        helper.frozen(
+            storage,
+            [owner, new],
+            "budget.json",
+            dict(value, steps=1024),
+            tmp_path / "bad.json",
+        )
+
+
+def test_native16_config_retains_old_anchors_joint_stack_and_fresh_stream():
+    cfg = yaml.safe_load(TEMPLATE.read_text())
+    assert cfg["data"]["views"] == 16 and cfg["data"]["resolution"] == [1216, 1792]
+    assert cfg["data"]["window_policy"] == "covisible16_connected_v1"
+    assert cfg["model"]["scene_parallel_size"] == 8
+    assert cfg["model"]["high_res_memory"]["version"] == 2
+    assert cfg["model"]["scene_tokens"]["tokens"] == 8
+    assert (
+        cfg["train"]["steps"] == 64
+    )  # Capacity placeholder, forbidden as final campaign budget.
+    assert cfg["train"]["seed"] != 3407 and cfg["data"]["seed"] != 3409
+    assert cfg["train"]["quality_stage"] == "joint"
+    assert (
+        cfg["train"]["ddp_gradient_as_bucket_view"]
+        and cfg["train"]["release_gradients_after_step"]
+    )
+    extras = cfg["evaluation"]["additional"]
+    assert [e["views"] for e in extras] == [8, 4, 2, 1]
+    assert "FVTR_EIGHT_INPUT" in extras[0]["data_override"]["manifest"]
+    assert all("FVTR_FOUR_INPUT" in e["data_override"]["manifest"] for e in extras[1:])

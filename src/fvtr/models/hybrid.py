@@ -1,4 +1,6 @@
-"""Low-resolution/SP=1 baseline. High-resolution memory is a later experiment."""
+"""FastViTHD + unchanged Omega attention, with optional dense-frame SP."""
+
+from contextlib import contextmanager
 
 import torch
 import torch.nn.functional as F
@@ -19,10 +21,17 @@ from vggt_omega.utils.pose_enc import encoding_to_camera  # isort: skip
 class FastViTHDOmega(nn.Module):
     def __init__(self, config):
         super().__init__()
-        if config.get("scene_parallel_size", 1) != 1 or config.get(
-            "high_res_memory", False
-        ):
-            raise ValueError("The first baseline supports SP=1 and no high-res memory")
+        self.scene_parallel_size = config.get("scene_parallel_size", 1)
+        if type(self.scene_parallel_size) is not int or self.scene_parallel_size not in (1, 2, 4, 8):
+            raise ValueError("scene_parallel_size must be 1, 2, 4 or 8")
+        self.scene_parallel = None
+        self._scene_parallel_disabled = False
+        memory = config.get("high_res_memory")
+        scene_tokens = config.get("scene_tokens")
+        if bool(memory) != bool(scene_tokens):
+            raise ValueError("High-Res Memory and independent Scene Tokens must be enabled together")
+        if memory and not config.get("joint_finetune"):
+            raise ValueError("High-Res Memory requires joint tuning")
         self.encoder = FastViTHDEncoder(config["encoder_checkpoint"])
         self.encoder.return_s1 = "detail_recovery" in config
         self.adapter = nn.Sequential(
@@ -57,6 +66,8 @@ class FastViTHDOmega(nn.Module):
                     "Detail recovery requires joint tuning, upsampler and retained skip"
                 )
             backend_options["detail_recovery"] = config["detail_recovery"]
+        if memory:
+            backend_options.update(high_res_memory=memory, scene_tokens=scene_tokens)
         self.backend = GeometryBackend(
             config["omega_checkpoint"],
             config.get("activation_checkpointing", True),
@@ -95,12 +106,42 @@ class FastViTHDOmega(nn.Module):
             self.backend.camera_head.eval()
         return self
 
+    def set_scene_parallel(self, context):
+        if context.size != self.scene_parallel_size:
+            raise ValueError("SP context differs from the model's fixed training topology")
+        if context.size > 1:
+            # Query owners must implement the same deterministic unsharded model.
+            # Do not silently alter dropout to make the equivalence gate pass.
+            for name, module in self.named_modules():
+                if isinstance(module, nn.modules.dropout._DropoutNd) and module.p:
+                    raise ValueError(f"SP requires deterministic modules; active dropout: {name}")
+                for attr in ("drop_prob", "sample_drop_ratio", "attn_drop", "dropout"):
+                    value = getattr(module, attr, 0)
+                    if isinstance(value, (int, float)) and value != 0:
+                        raise ValueError(f"SP requires zero stochastic rate: {name}.{attr}")
+        self.scene_parallel = context
+        return self
+
+    @contextmanager
+    def scene_parallel_disabled(self):
+        """Explicit replicated-SP1 evaluation; never a training failure fallback."""
+        previous = self.scene_parallel, self._scene_parallel_disabled
+        self.scene_parallel, self._scene_parallel_disabled = None, True
+        try:
+            yield self
+        finally:
+            self.scene_parallel, self._scene_parallel_disabled = previous
+
     def forward(self, images, *, refinement_diagnostics=False, quality_auxiliary=False):
+        if (getattr(self, "scene_parallel_size", 1) > 1
+                and self.scene_parallel is None and not self._scene_parallel_disabled):
+            raise RuntimeError("Fixed SP model requires an initialized scene-parallel context")
         if refinement_diagnostics and (self.training or torch.is_grad_enabled()):
             raise ValueError("Refinement diagnostics are evaluation-only")
         encoded = self.encoder(images)
         tokens = self.adapter(encoded["tokens"])
-        if getattr(self.backend, "depth_skip", None) is not None:
+        if (getattr(self.backend, "depth_skip", None) is not None
+                or getattr(self.backend, "hr_memory", None) is not None):
             b, v = images.shape[:2]
             features = {
                 name: value.reshape(b, v, *value.shape[1:])
@@ -119,11 +160,15 @@ class FastViTHDOmega(nn.Module):
                 encoder_features=features,
                 refinement_diagnostics=refinement_diagnostics,
                 quality_auxiliary=quality_auxiliary,
+                scene_parallel=getattr(self, "scene_parallel", None),
             )
         else:
             if refinement_diagnostics:
                 raise ValueError("Refinement diagnostics require depth_skip")
-            output = self.backend(tokens, encoded["grid_hw"], images)
+            output = self.backend(
+                tokens, encoded["grid_hw"], images,
+                scene_parallel=getattr(self, "scene_parallel", None),
+            )
         b, v, _, h, w = images.shape
         if self.depth_upsampler_config is not None and output["depth"].shape != (
             b,

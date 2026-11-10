@@ -101,6 +101,28 @@ def test_full_report_and_source_identity(tmp_path):
         build_report(Storage("local"), [str(run)], tmp_path / "bad-review")
 
 
+def test_sixteen_view_report_preserves_all_frame_ids_and_old_anchors(tmp_path):
+    run = make_run(tmp_path / "run", "scannetpp", views=16)
+    with (run / "metrics.jsonl").open("a") as handle:
+        for views in (1, 2, 4, 8):
+            for step in (0, 1000):
+                handle.write(
+                    "\n"
+                    + json.dumps(
+                        dict(phase=f"val_{views}v", step=step, depth_absrel=0.1)
+                    )
+                )
+    result = build_report(Storage("local"), [str(run)], tmp_path / "review")
+    assert result["data"]["views"] == 16
+    assert len(result["extra_evaluations"]) == 8
+    sample = json.loads(
+        (run / "samples/step_00001000/sample_000000/sample.json").read_text()
+    )
+    assert len(sample["frame_ids"]) == len(set(sample["frame_ids"])) == 16
+    assert sample["reference_index"] == 0
+    assert "16帧" in (tmp_path / "review/report.html").read_text(encoding="utf-8")
+
+
 def test_report_fails_on_missing_preview_or_cloud(tmp_path):
     run = make_run(tmp_path / "run")
     cloud = run / "samples/step_00000000/sample_000000/target_scene.ply"

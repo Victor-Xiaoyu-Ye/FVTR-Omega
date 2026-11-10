@@ -1,6 +1,7 @@
 """Pinned v9 model/data protocol, portable source identity and resource gates."""
 
 import copy
+import hashlib
 import json
 import tempfile
 import unittest
@@ -179,6 +180,16 @@ class LongrunProtocolTest(unittest.TestCase):
                 path.write_bytes(payload)
             first = source_fingerprint(root)
             self.assertEqual(first["files"], len(inputs))
+            detailed = source_fingerprint(root, include_inventory=True)
+            self.assertEqual(detailed["sha256"], first["sha256"])
+            self.assertEqual(
+                {item["path"] for item in detailed["inventory"]}, set(inputs)
+            )
+            for item in detailed["inventory"]:
+                self.assertEqual(
+                    item["sha256"], hashlib.sha256(inputs[item["path"]]).hexdigest()
+                )
+                self.assertEqual(item["normalized_bytes"], len(inputs[item["path"]]))
             for name, payload in inputs.items():
                 (root / name).write_bytes(payload.replace(b"\n", b"\r\n"))
             self.assertEqual(source_fingerprint(root), first)

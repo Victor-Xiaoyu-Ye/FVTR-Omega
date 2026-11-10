@@ -95,9 +95,9 @@ def build_report(storage, roots, output, *, expected_dataset=None):
     if expected_dataset is not None and dataset != expected_dataset:
         raise ValueError(f"Review dataset differs: {dataset} != {expected_dataset}")
     description = DATASET_LABELS[dataset]
-    if config["data"].get("views") not in (2, 4, 8):
+    if config["data"].get("views") not in (2, 4, 8, 16):
         raise ValueError(
-            "This before/after report requires a two/four/eight-view primary protocol"
+            "This before/after report requires a two/four/eight/sixteen-view primary protocol"
         )
     metrics = [
         json.loads(line)

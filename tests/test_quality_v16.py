@@ -207,6 +207,20 @@ def test_meta_actual_model_parameter_groups_and_frozen_to_joint_policy():
         == config("joint4")["model"]
         == config("joint8")["model"]
     )
+    from fvtr.models.hr_memory import HighResMemory
+    from fvtr.models.scene_tokens import SceneTokens
+
+    cfg = yaml.safe_load((ROOT / "configs/scannetpp_main16_v17.yaml").read_text())
+    with torch.device("meta"):
+        model.backend.hr_memory = HighResMemory(cfg["model"]["high_res_memory"])
+        model.backend.scene_tokens = SceneTokens(cfg["model"]["scene_tokens"])
+    configure_quality_training(model, cfg["train"])
+    optimizer, report = build_optimizer(model, cfg["train"])
+    assert report["trainable_parameters"] == 967037369
+    assert len(optimizer.param_groups) == 10
+    assert not model.backend.dense_head.proj_conf.weight.requires_grad
+    assert all(p.requires_grad for p in model.backend.hr_memory.parameters())
+    assert all(p.requires_grad for p in model.backend.scene_tokens.parameters())
 
 
 def test_strict_v14_extension_then_complete_quality_stage_inheritance():
@@ -242,7 +256,7 @@ def test_strict_v14_extension_then_complete_quality_stage_inheritance():
             model=current,
             mutate=lambda s: s["model"].pop("backend.detail_recovery.s1.bias"),
         )
-        with pytest.raises(RuntimeError, match="Missing key"):
+        with pytest.raises(ValueError, match="Source tensor keys differ"):
             initialize_full_model(fresh, path, requested, fixture.hashes)
     finally:
         fixture.doCleanups()

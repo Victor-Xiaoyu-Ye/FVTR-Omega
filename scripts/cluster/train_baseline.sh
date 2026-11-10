@@ -23,7 +23,7 @@ export FVTR_MIRROR_OUTPUT="${OWNER_ROOT}/fvtr_omega/runs/${RUN_NAME}"
 export RESUME="${RESUME:-0}"
 [[ "${RESUME}" == 0 || "${RESUME}" == 1 ]] || exit 2
 
-# SP=1 is independent of DDP size. Each rank receives a complete scene.
+# Scene-parallel layout is separately declared by the experiment wrapper.
 NNODES="${NNODES:-${VC_WORKER_NUM:-1}}"
 NPROC_PER_NODE="${NPROC_PER_NODE:-${NUM_NPUS:-8}}"
 if [[ "${NNODES}" != 1 && -z "${NODE_RANK:-}" && -z "${VC_TASK_INDEX:-}" ]]; then
@@ -61,7 +61,8 @@ exec > >(tee -a "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/stdout.log") 2>&1
 SOURCE_REVISION=$(git -C "${PROJECT}" rev-parse --short HEAD 2>/dev/null || printf 'unavailable')
 printf 'Launcher: %s\nSource revision: %s\n' "${SCRIPT_DIR}/train_baseline.sh" "${SOURCE_REVISION}"
 "${PYTHON_BIN}" "${PROJECT}/scripts/check_topology.py" \
-  --nodes "${NNODES}" --rank "${NODE_RANK}" --processes "${NPROC_PER_NODE}" --master "${MASTER_ADDR}"
+  --nodes "${NNODES}" --rank "${NODE_RANK}" --processes "${NPROC_PER_NODE}" --master "${MASTER_ADDR}" \
+  --scene-parallel-size "${MEASURE_SCENE_PARALLEL_SIZE:-${FVTR_SCENE_PARALLEL_SIZE:-1}}"
 "${PYTHON_BIN}" "${PROJECT}/scripts/publish_run.py" \
   --source "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}" \
   --root "${FVTR_CURRENT_OUTPUT}/launcher/node${NODE_RANK}" \
@@ -117,6 +118,20 @@ run_cpu_stage "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --
 if [[ "${EARLY_CAPACITY}" == 1 ]]; then
   : "${FULL_INIT_SOURCE_ROOT:?Capacity probe requires pinned initialization}"
   prepare_full_source
+  if [[ -n "${MAIN16_SP_GATE_DIR:-}" ]]; then
+    trusted_config="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/trusted4.yaml"
+    run_cpu_stage "${PROJECT}/scripts/prepare_scene_parallel_gate.py" \
+      --local "${FVTR_FOUR_INPUT:?}" \
+      --root "${OWNER_ROOT}/fvtr_omega/dependencies/experiments/scannetpp_multiframe_v14_visibility_v2" \
+      --root "${OUTPUT_URL%/}/fvtr_omega/inputs/scannetpp_multiframe_v14_visibility_v2" \
+      --template "${MULTIFRAME_CONFIG_TEMPLATE:?}" --output "${trusted_config}"
+    "${PYTHON_BIN}" "${PROJECT}/scripts/launch_distributed.py" \
+      --nnodes "${NNODES}" --nproc_per_node "${NPROC_PER_NODE}" --node_rank "${NODE_RANK}" \
+      --master_addr "${MASTER_ADDR}" --master_port "${MASTER_PORT}" \
+      "${PROJECT}/scripts/check_scene_parallel.py" --fixture \
+      --config "${MULTIFRAME_CONFIG_TEMPLATE}" --trusted-config "${trusted_config}" \
+      --output "${MAIN16_SP_GATE_DIR}"
+  fi
   capacity_output="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/capacity-${BASHPID}"
   printf '[startup] capacity probe before dataset preparation: %s\n' "${capacity_output}"
   "${PYTHON_BIN}" "${PROJECT}/scripts/launch_distributed.py" \
@@ -221,7 +236,8 @@ elif [[ "${TASK_MODE}" == measure || "${TASK_MODE}" == diagnose ]]; then
     TASK_ARGS=("${PROJECT}/scripts/measure_reconstruction.py" --config "${CONFIG:?Measurement CONFIG is required}"
       --warmup "${MEASURE_WARMUP:-10}" --iterations "${MEASURE_ITERATIONS:-50}"
       --windows-per-protocol "${MEASURE_WINDOWS:-3}" --cpu-threads "${MEASURE_CPU_THREADS:-4}"
-      --output-tasks "${MEASURE_OUTPUT_TASKS:-depth_camera_points}")
+      --output-tasks "${MEASURE_OUTPUT_TASKS:-depth_camera_points}"
+      --scene-parallel-size "${MEASURE_SCENE_PARALLEL_SIZE:-1}")
   fi
   if [[ -n "${MEASURE_SOURCE_ROOT:-}" ]]; then
     RECEIPT="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/inference-source.json"

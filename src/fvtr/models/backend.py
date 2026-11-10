@@ -24,12 +24,28 @@ class TokenAggregator(Aggregator):
             )
         return block(tokens, rope_sincos)
 
-    def forward(self, patch_tokens, grid_hw):
+    def forward(
+        self,
+        patch_tokens,
+        grid_hw,
+        parallel=None,
+        scene_module=None,
+        scene_context=None,
+    ):
         b, v, n, c = patch_tokens.shape
-        if n != grid_hw[0] * grid_hw[1] or c != 1024:
+        if n != grid_hw[0] * grid_hw[1] or c != self.camera_token.shape[-1]:
             raise ValueError("Patch token/grid mismatch")
-        cameras = slice_expand_and_flatten(self.camera_token, b, v)
-        registers = slice_expand_and_flatten(self.register_token, b, v)
+        size = parallel.size if parallel is not None else 1
+        total_views = v * size
+
+        def prefix(value):
+            expanded = slice_expand_and_flatten(value, b, total_views)
+            expanded = expanded.reshape(b, total_views, -1, c)
+            if size > 1:
+                expanded = expanded[:, parallel.frame_slice(total_views)]
+            return expanded.reshape(b * v, -1, c)
+
+        cameras, registers = prefix(self.camera_token), prefix(self.register_token)
         tokens = torch.cat(
             [cameras, registers, patch_tokens.reshape(b * v, n, c)], dim=1
         )
@@ -43,9 +59,40 @@ class TokenAggregator(Aggregator):
         outputs = []
         for i in range(self.depth):
             tokens, frame = self._run_frame_block(tokens, b, v, count, c, i, rope)
-            tokens = self._run_inter_frame_attention_block(
-                tokens, b, v, count, c, i, self.inter_frame_attention_types[i]
-            )
+            if scene_module is not None and i in scene_module.injection_layers:
+                tokens = scene_module.inject(
+                    tokens.reshape(b, v * count, c), scene_context
+                )
+            if size > 1:
+                from fvtr.parallel.attention import scene_attention_block
+
+                block = self.inter_frame_blocks[i]
+                local = tokens.reshape(b, v, count, c)
+                register_only = self.inter_frame_attention_types[i] == "register"
+                selected = (
+                    local[:, :, : self.patch_token_start] if register_only else local
+                )
+                selected = selected.reshape(b, -1, c)
+
+                def apply(value, current=block):
+                    return scene_attention_block(current, value, parallel)
+
+                if self.use_checkpoint and self.training and torch.is_grad_enabled():
+                    selected = torch.utils.checkpoint.checkpoint(
+                        apply, selected, use_reentrant=False
+                    )
+                else:
+                    selected = apply(selected)
+                selected = selected.reshape(b, v, -1, c)
+                tokens = (
+                    torch.cat((selected, local[:, :, self.patch_token_start :]), 2)
+                    if register_only
+                    else selected
+                )
+            else:
+                tokens = self._run_inter_frame_attention_block(
+                    tokens, b, v, count, c, i, self.inter_frame_attention_types[i]
+                )
             outputs.append(
                 torch.cat([frame, tokens], dim=-1)
                 if i in self.cached_layer_indices
@@ -62,6 +109,8 @@ class GeometryBackend(nn.Module):
         depth_upsampler=None,
         depth_skip=None,
         detail_recovery=None,
+        high_res_memory=None,
+        scene_tokens=None,
     ):
         super().__init__()
         self.aggregator = TokenAggregator(use_checkpoint)
@@ -97,6 +146,17 @@ class GeometryBackend(nn.Module):
         if detail_recovery is not None:
             with torch.random.fork_rng(devices=[]):
                 self.detail_recovery = DetailRecovery(detail_recovery)
+        self.hr_memory = None
+        self.scene_tokens = None
+        if (high_res_memory is None) != (scene_tokens is None):
+            raise ValueError("High-Res Memory and Scene Tokens form one explicit path")
+        if high_res_memory is not None:
+            from .hr_memory import HighResMemory
+            from .scene_tokens import SceneTokens
+
+            with torch.random.fork_rng(devices=[]):
+                self.hr_memory = HighResMemory(high_res_memory)
+                self.scene_tokens = SceneTokens(scene_tokens)
 
     def forward(
         self,
@@ -106,8 +166,32 @@ class GeometryBackend(nn.Module):
         encoder_features=None,
         refinement_diagnostics=False,
         quality_auxiliary=False,
+        scene_parallel=None,
     ):
-        features, start = self.aggregator(tokens, grid_hw)
+        from fvtr.parallel import gather_frames
+
+        # Dense encoder/decoder tensors stay local. Only compact tokens cross SP.
+        local_views = tokens.shape[1]
+        frame_memory, scene_context = None, None
+        hr_memory = getattr(self, "hr_memory", None)
+        if hr_memory is not None:
+            frame_memory = hr_memory.encode(encoder_features)
+            global_memory = (
+                gather_frames(frame_memory, scene_parallel, dim=1)
+                if scene_parallel is not None
+                else frame_memory
+            )
+            scene_context = self.scene_tokens(global_memory)
+        if scene_parallel is not None or hr_memory is not None:
+            features, start = self.aggregator(
+                tokens,
+                grid_hw,
+                scene_parallel,
+                getattr(self, "scene_tokens", None),
+                scene_context,
+            )
+        else:
+            features, start = self.aggregator(tokens, grid_hw)
         diagnostics = {} if refinement_diagnostics else None
         checkpoint_depth = (
             getattr(self, "depth_head_activation_checkpointing", False)
@@ -116,7 +200,19 @@ class GeometryBackend(nn.Module):
         )
         # Preserve pretrained FP32 heads; only the external grid is new.
         with torch.autocast(device_type=images.device.type, enabled=False):
-            pose = self.camera_head(features, patch_token_start=start)
+            if scene_parallel is not None and scene_parallel.size > 1:
+                # CameraHead mixes only the 17 prefix tokens, never dense patches.
+                prefixes = gather_frames(
+                    features[-1][:, :, :start], scene_parallel, dim=1
+                )
+                pose = self.camera_head([prefixes], patch_token_start=start)
+                pose = pose[
+                    :, scene_parallel.frame_slice(local_views * scene_parallel.size)
+                ]
+                if pose.shape[1] != local_views:
+                    raise ValueError("SP camera/frame partition mismatch")
+            else:
+                pose = self.camera_head(features, patch_token_start=start)
             detail_recovery = getattr(self, "detail_recovery", None)
             quality_outputs = detail_recovery is not None and (
                 self.training or quality_auxiliary
@@ -134,6 +230,9 @@ class GeometryBackend(nn.Module):
                 checkpoint_frames=checkpoint_depth,
                 detail_recovery=detail_recovery,
                 quality_outputs=quality_outputs,
+                hr_memory=hr_memory,
+                frame_memory=frame_memory,
+                scene_context=scene_context,
             )
             depth, conf = dense[:2]
         depth_key = (

@@ -13,7 +13,6 @@ import uuid
 
 import torch
 from torch.utils.data import DataLoader
-from torch.nn.parallel import DistributedDataParallel
 
 from fvtr.data.factory import create_dataset
 from fvtr.data.sampling import geometry_sampling_policy
@@ -35,7 +34,6 @@ from fvtr.io.artifacts import (
 )
 from fvtr.io.storage import Storage
 from fvtr.io.selection import restore_selections
-from fvtr.losses import reconstruction_loss
 from fvtr.models import build_model
 from .runtime import Runtime
 from .observability import (
@@ -47,7 +45,14 @@ from .observability import (
 from .evaluation import evaluate as evaluate_model
 from .sampling_log import record_geometry_sampling
 from .optimizer import build_optimizer, group_statistics
-from .memory import configure_memory_policy, check_memory
+from .memory import (
+    configure_memory_policy, check_memory, execution_policy, record_runtime_failure,
+    reducer_snapshot, release_gradients, runtime_memory_policy, wrap_distributed,
+)
+from .scene_parallel import (
+    configure_scene_training, evaluation_context, scene_execution_report, scene_parallel_contract,
+    shard_training_batch, training_loss,
+)
 from .evaluation_groups import load_groups
 from fvtr.models.initialization import adapter_metadata, initialize_adapter
 from fvtr.models.stage_initialization import stage_metadata, initialize_stage
@@ -365,10 +370,14 @@ def train(config, stop_after=0):
 
     if not quality_contract(cfg, contract):
         recovery_contract(cfg, contract)
+    sp_contract = scene_parallel_contract(cfg, rt)
+    if sp_contract:
+        contract["scene_parallel"] = sp_contract
+        contract.setdefault("evaluation", {})["execution"] = "replicated_sp1"
     digest = hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest()
     try:
         rt.require_consensus(digest, "Training contract")
-        source_tree = source_fingerprint() if longrun else None
+        source_tree = source_fingerprint(include_inventory=True) if longrun else None
         if source_tree:
             rt.require_consensus(source_tree["sha256"], "Full source tree")
     except Exception:
@@ -438,6 +447,19 @@ def train(config, stop_after=0):
     best_pose = float("inf")
     selection_checkpoints = dict(best_depth=None, best_pose=None)
     want_stop = False
+    active_phase = "setup"
+    failure = None
+    detailed_memory = any(execution_policy(cfg["train"]).values())
+
+    def memory_stage(label, *, always=False):
+        nonlocal active_phase
+        active_phase = label
+        if longrun and (detailed_memory or always):
+            rt.sync()
+            return check_memory(
+                rt, local_root, phase=label, step=step,
+                limit=longrun["max_device_memory_fraction"],
+            )
 
     def stop(signum, frame):
         nonlocal want_stop
@@ -467,6 +489,11 @@ def train(config, stop_after=0):
             atomic_json(local_root / "view_sampling.json", report)
             if rt.rank == 0:
                 print(json.dumps(dict(view_sampling=report)), flush=True)
+        allocator = runtime_memory_policy(rt, cfg["train"])
+        atomic_json(local_root / "memory_runtime.json", allocator)
+        print("[memory runtime] " + json.dumps(allocator), flush=True)
+        memory_stage("before_model_load")
+        active_phase = "model_load"
         model = build_model(cfg["model"])
         from .quality import configure_quality_training
 
@@ -491,6 +518,15 @@ def train(config, stop_after=0):
             )
             atomic_json(local_root / "initialization_receipt.json", receipt)
         model = model.to(rt.device)
+        parallel = configure_scene_training(model, cfg, rt)
+        if parallel is not None:
+            if not hasattr(trainset, "frame_partition"):
+                raise ValueError("This dataset does not implement owner-only SP reads")
+            trainset.frame_partition = (parallel.rank, parallel.size)
+        scene_rank = parallel.scene_rank if parallel else rt.rank
+        scene_world = parallel.scene_world if parallel else rt.world
+        execution = scene_execution_report(parallel, rt)
+        atomic_json(local_root / "scene_execution.json", execution)
         params = [p for p in model.parameters() if p.requires_grad]
         if not params:
             raise ValueError("No trainable parameters")
@@ -613,14 +649,11 @@ def train(config, stop_after=0):
                 ),
             )
             del state
-        if rt.world > 1:
-            wrapped = DistributedDataParallel(
-                model,
-                device_ids=None if rt.device.type == "cpu" else [rt.local_rank],
-                broadcast_buffers=False,
-            )
-        else:
-            wrapped = model
+        wrapped = wrap_distributed(model, rt, cfg["train"])
+        reducer = dict(step=step, phase="loaded", **reducer_snapshot(wrapped))
+        atomic_json(local_root / "reducer.json", reducer)
+        print("[DDP runtime] " + json.dumps(reducer), flush=True)
+        memory_stage("loaded")
         if rt.rank == 0:
             from torch.utils.tensorboard import SummaryWriter
 
@@ -631,8 +664,8 @@ def train(config, stop_after=0):
             step * accum,
             total * accum,
             batch_size,
-            rt.rank,
-            rt.world,
+            scene_rank,
+            scene_world,
             sample_offset=cfg["train"].get("sample_offset", 0),
             view_counts=cfg["data"].get("view_counts"),
             view_seed=cfg["data"]["seed"],
@@ -650,7 +683,7 @@ def train(config, stop_after=0):
         last_saved_step = -1
 
         def checkpoint(final=False, is_best=False, is_best_pose=False):
-            nonlocal last_saved_step
+            nonlocal last_saved_step, active_phase
             if step == last_saved_step:
                 if rt.rank == 0:
                     with pub.lock:
@@ -667,7 +700,9 @@ def train(config, stop_after=0):
                             atomic_json(output / "best_pose.json", pointer)
                 rt.barrier()
                 return
+            memory_stage("before_checkpoint_save", always=True)
             checkpoint_start = time.perf_counter()
+            active_phase = "checkpoint_save"
             states = rt.all_objects(rt.rng_state())
             if rt.rank == 0:
                 with pub.lock:
@@ -708,7 +743,7 @@ def train(config, stop_after=0):
                             if trainability
                             else None,
                             consumed_samples=sampler.sample_offset
-                            + step * accum * batch_size * rt.world,
+                            + step * accum * batch_size * scene_world,
                         )
                         if selection:
                             state["selection_checkpoints"] = {
@@ -731,6 +766,7 @@ def train(config, stop_after=0):
                         selection_checkpoints["best_pose"] = pointer
             rt.barrier()
             last_saved_step = step
+            memory_stage("after_checkpoint_save", always=True)
             if rt.rank == 0:
                 atomic_json(
                     output / "checkpoint_timing.json",
@@ -742,8 +778,12 @@ def train(config, stop_after=0):
                 )
 
         def validation():
-            nonlocal best, best_pose
-            result = evaluate_model(model, evalset, cfg, rt, pub, step, move)
+            nonlocal best, best_pose, active_phase
+            active_phase = "validation"
+            with evaluation_context(model, parallel):
+                result = evaluate_model(model, evalset, cfg, rt, pub, step, move)
+            if parallel:
+                result["scene_parallel_size"] = 1
             if longrun and rt.device.type != "cpu":
                 check_memory(
                     rt,
@@ -771,7 +811,11 @@ def train(config, stop_after=0):
             for item, dataset, extra_cfg in additional_evaluations:
                 if step % item["every"] != 0 and step != total and step not in at_steps:
                     continue
-                extra = evaluate_model(model, dataset, extra_cfg, rt, pub, step, move)
+                active_phase = "validation_" + item["name"]
+                with evaluation_context(model, parallel):
+                    extra = evaluate_model(model, dataset, extra_cfg, rt, pub, step, move)
+                if parallel:
+                    extra["scene_parallel_size"] = 1
                 if longrun and rt.device.type != "cpu":
                     check_memory(
                         rt,
@@ -808,6 +852,7 @@ def train(config, stop_after=0):
             local_images = 0
             resampled_windows = rejected_windows = 0
             for micro in range(accum):
+                active_phase = f"micro{micro}_input"
                 tick = time.perf_counter()
                 cpu_batch = next_batch(batches, rt) if longrun else next(batches)
                 if resample_geometry:
@@ -821,8 +866,9 @@ def train(config, stop_after=0):
                     )
                     resampled_windows += resampled
                     rejected_windows += rejected
+                batch_views = len(cpu_batch["global_frame_ids"]) if "reader_frame_partition" in cpu_batch else cpu_batch["images"].shape[1]
+                cpu_batch = shard_training_batch(cpu_batch, parallel)
                 batch = move(cpu_batch, rt.device)
-                batch_views = batch["images"].shape[1]
                 data_seconds += time.perf_counter() - tick
                 read_bytes += int(batch["bytes_read"].sum())
                 sync = (
@@ -830,13 +876,16 @@ def train(config, stop_after=0):
                     if micro == accum - 1 or rt.world == 1
                     else wrapped.no_sync()
                 )
+                memory_stage(f"micro{micro}_before_forward")
                 with sync:
+                    active_phase = f"micro{micro}_forward"
                     with torch.autocast(
                         device_type=rt.device.type,
                         dtype=torch.bfloat16,
                         enabled=cfg["train"]["bf16"],
                     ):
                         prediction = wrapped(batch["images"])
+                    memory_stage(f"micro{micro}_after_forward")
                     images = batch["images"].shape[0] * batch["images"].shape[1]
                     local_images += images
                     local_patch_tokens += images * encoder_patch_tokens_per_view(
@@ -846,24 +895,38 @@ def train(config, stop_after=0):
                     native_patch_count = prediction.get(
                         "native_encoder_patch_tokens_per_view"
                     )
-                    loss, metrics, target = reconstruction_loss(
+                    active_phase = f"micro{micro}_loss"
+                    loss, metrics, target = training_loss(
                         prediction,
                         batch,
                         cfg["train"]["loss_weights"],
                         pose_metrics=pose_metrics,
+                        parallel=parallel,
                     )
+                    memory_stage(f"micro{micro}_after_loss")
+                    active_phase = f"micro{micro}_backward"
                     (loss / accum).backward()
-                    records.append(metrics)
+                    records.append({k: v.detach() for k, v in metrics.items()})
                 # No device-sized previous microbatch may survive into the next
                 # forward, optimizer update or validation. Scalar metrics detach.
-                del prediction, target, loss, batch, cpu_batch
+                del prediction, target, loss, metrics, batch, cpu_batch
+                memory_stage(f"micro{micro}_after_backward")
+            active_phase = "gradient_diagnostics_clip"
+            if detailed_memory and step < 3:
+                reducer = dict(step=step + 1, phase="after_backward", **reducer_snapshot(wrapped))
+                atomic_json(local_root / f"reducer_step{step + 1}.json", reducer)
+                print("[DDP runtime] " + json.dumps(reducer), flush=True)
             group_record = group_statistics(optimizer) if grouped else {}
             norm = torch.nn.utils.clip_grad_norm_(
                 params, cfg["train"]["gradient_clip"], error_if_nonfinite=True
             )
+            memory_stage("before_optimizer")
+            active_phase = "optimizer_step"
             optimizer.step()
+            release_gradients(optimizer, cfg["train"])
             scheduler.step()
             step += 1
+            memory_stage("after_optimizer")
             rt.sync()
             seconds = float(rt.reduce(time.perf_counter() - start, maximum=True))
             record = {
@@ -976,22 +1039,40 @@ def train(config, stop_after=0):
         if rt.rank == 0:
             with pub.lock:
                 dashboard(output)
+    except Exception as exc:
+        failure = exc
+        record_runtime_failure(rt, local_root, exc, phase=active_phase, step=step)
+        raise
     finally:
-        if tb:
-            tb.close()
-        atomic_json(
-            local_root / "rank_status.json",
-            dict(rank=rt.rank, step=step, status=status, unix_time=time.time()),
-        )
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
-        try:
-            pub.close(
-                **(
-                    {"timeout_seconds": longrun["publication_timeout_seconds"]}
-                    if longrun
-                    else {}
-                )
-            )
-        finally:
-            rt.close()
+        # Teardown/publication errors must not replace an earlier kernel/OOM/loss
+        # failure. Still attempt every cleanup, retaining secondary evidence.
+        cleanup_errors = []
+        actions = [
+            ("tensorboard_close", lambda: tb.close() if tb else None),
+            ("rank_status", lambda: atomic_json(
+                local_root / "rank_status.json",
+                dict(rank=rt.rank, step=step, status=status, unix_time=time.time()),
+            )),
+            ("signal_restore", lambda: [signal.signal(sig, handler) for sig, handler in previous.items()]),
+            ("publication_close", lambda: pub.close(**(
+                {"timeout_seconds": longrun["publication_timeout_seconds"]} if longrun else {}
+            ))),
+            ("runtime_close", rt.close),
+        ]
+        first_cleanup_error = None
+        for label, action in actions:
+            try:
+                action()
+            except Exception as exc:
+                cleanup_errors.append(dict(phase=label, error=f"{type(exc).__name__}: {exc}"))
+                if first_cleanup_error is None:
+                    first_cleanup_error = exc
+                if failure is None:
+                    record_runtime_failure(rt, local_root, exc, phase=label, step=step)
+        if cleanup_errors:
+            try:
+                atomic_json(local_root / "cleanup_errors.json", cleanup_errors)
+            except Exception:
+                pass
+            if failure is None:
+                raise first_cleanup_error

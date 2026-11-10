@@ -184,6 +184,32 @@ class FullInitializationTest(unittest.TestCase):
                 with self.assertRaises((ValueError, RuntimeError)):
                     initialize_full_model(full_model(), path, config, hashes)
 
+    def test_dtype_mismatch_in_parameter_or_buffer_fails_before_any_mutation(self):
+        for name in ("backend.camera_head.weight", "encoder.1.num_batches_tracked"):
+            with self.subTest(name=name):
+
+                def mutate(state):
+                    state["model"][name] = state["model"][name].double()
+
+                path, _ = self.prepare(mutate=mutate)
+                target = full_model()
+                before = copy.deepcopy(target.state_dict())
+                with self.assertRaisesRegex(ValueError, "shape/dtype/layout"):
+                    initialize_full_model(target, path, self.config, self.hashes)
+                for key, tensor in before.items():
+                    torch.testing.assert_close(
+                        target.state_dict()[key], tensor, rtol=0, atol=0
+                    )
+
+    def test_verified_inventory_includes_persistent_buffers(self):
+        path, _ = self.prepare()
+        result = initialize_full_model(full_model(), path, self.config, self.hashes)
+        inventory = result["verified_source"]["tensor_validation"]
+        self.assertEqual(inventory["tensors"], len(self.source.state_dict()))
+        self.assertEqual(inventory["persistent_buffers"], 3)
+        self.assertEqual(inventory["initialized_tensors"], [])
+        self.assertEqual(len(inventory["inventory_sha256"]), 64)
+
     def test_changed_receipt_after_contract_creation_fails(self):
         path, receipt = self.prepare()
         meta, _ = full_model_metadata(path)

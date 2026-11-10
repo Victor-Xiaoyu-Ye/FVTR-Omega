@@ -54,6 +54,33 @@ def full_model_metadata(path, model_config=None, checkpoint_hashes=None):
         if model_config["detail_recovery"] != CONFIG:
             raise ValueError("Invalid detail recovery initialization policy")
         metadata["detail_extension"] = "detail_recovery_v1_if_missing"
+    if model_config and model_config.get("high_res_memory"):
+        from .hr_memory import CONFIG
+
+        policy = model_config["high_res_memory"]
+        if policy != CONFIG or any(type(policy[key]) is not int for key in CONFIG):
+            raise ValueError("Invalid high_res_memory initialization policy")
+        metadata["high_res_memory_extension"] = "high_res_memory_v2_if_missing"
+        metadata["semantics"] += (
+            "; preserve trained HR memory or initialize complete zero-residual HR memory"
+        )
+    if model_config and "scene_tokens" in model_config:
+        from .scene_tokens import CONFIG
+
+        policy = model_config["scene_tokens"]
+        if policy != CONFIG or any(type(policy[key]) is not int for key in CONFIG):
+            raise ValueError("Invalid scene_tokens initialization policy")
+        metadata["scene_tokens_extension"] = "scene_tokens_v2_if_missing"
+    if model_config and model_config.get("scene_parallel_size", 1) != 1:
+        size = model_config["scene_parallel_size"]
+        if type(size) is not int or size not in (2, 4, 8):
+            raise ValueError("Full model initialization supports only fixed SP2/4/8")
+        metadata["scene_parallel_extension"] = (
+            "scene_parallel_v1_weights_only_if_changed"
+        )
+        metadata["semantics"] += (
+            "; topology-only SP1 to fixed SP2/4/8 permitted, never optimizer resume"
+        )
     return metadata, receipt
 
 
@@ -87,5 +114,11 @@ def initialize_full_model(model, metadata_path, model_config, checkpoint_hashes)
         in ("depth_skip_v1_if_missing", "depth_skip_v2_if_missing"),
         initialize_detail_recovery=metadata.get("detail_extension")
         == "detail_recovery_v1_if_missing",
+        initialize_high_res_memory=metadata.get("high_res_memory_extension")
+        == "high_res_memory_v2_if_missing",
+        initialize_scene_tokens=metadata.get("scene_tokens_extension")
+        == "scene_tokens_v2_if_missing",
+        allow_scene_parallel_change=metadata.get("scene_parallel_extension")
+        == "scene_parallel_v1_weights_only_if_changed",
     )
     return dict(metadata, verified_source=source)

@@ -235,10 +235,14 @@ class InferenceCheckpointTest(unittest.TestCase):
                     state["model"]["weight"] = torch.zeros(1, 3)
                 root, _, _ = self.write_run(kind, state)
                 receipt = self.prepare([root])
-                with self.assertRaises(RuntimeError):
-                    load_inference_weights(
-                        torch.nn.Linear(2, 1), self.config, receipt, self.base_hashes
-                    )
+                target = torch.nn.Linear(2, 1)
+                # Validation now rejects the entire state before any partial load.
+                with patch.object(target, "load_state_dict") as loader:
+                    with self.assertRaises(ValueError):
+                        load_inference_weights(
+                            target, self.config, receipt, self.base_hashes
+                        )
+                    loader.assert_not_called()
 
     def test_cli_writes_receipt_and_wrong_sha_returns_nonzero_without_receipt(self):
         root, _, pointer = self.write_run()

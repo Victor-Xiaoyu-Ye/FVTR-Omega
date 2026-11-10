@@ -1,6 +1,8 @@
 """Measure a pinned reconstruction model: synchronized inference and fixed-window quality."""
 
 import argparse
+from contextlib import ExitStack
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -79,11 +81,14 @@ def selected_indices(size, count):
     return [i * (size - 1) // (count - 1) for i in range(count)]
 
 
-def timing_input(dataset, index, device):
-    """Only RGB resides on the accelerator during inference memory measurement."""
+def timing_input(dataset, index, device, parallel=None):
+    """Only local RGB resides on device; retain full window identity in evidence."""
     sample = dataset[index]
+    images = sample["images"]
+    if parallel is not None:
+        images = images[parallel.frame_slice(images.shape[0])].clone()
     return dict(
-        images=sample["images"].unsqueeze(0).to(device),
+        images=images.unsqueeze(0).to(device),
         scene_id=sample["scene_id"],
         frame_ids=sample["frame_ids"],
     )
@@ -142,6 +147,7 @@ def main():
     parser.add_argument("--config", required=True)
     parser.add_argument("--source-receipt")
     parser.add_argument("--timing-only", action="store_true")
+    parser.add_argument("--scene-parallel-size", type=int, choices=(1, 2, 4, 8), default=1)
     parser.add_argument("--profile-components", action="store_true")
     parser.add_argument("--windows-per-protocol", type=int, default=3)
     parser.add_argument("--warmup", type=int, default=10)
@@ -159,6 +165,11 @@ def main():
     cfg = yaml.safe_load(text)
     if args.cpu_threads < 1:
         raise ValueError("cpu_threads must be positive")
+    if args.scene_parallel_size > 1:
+        if not args.timing_only or args.profile_components:
+            raise ValueError("SP timing is a separate timing run; quality/components use explicit SP1")
+        if cfg["model"].get("scene_parallel_size", 1) != args.scene_parallel_size:
+            raise ValueError("Measurement SP must match the trained fixed topology")
     torch.set_num_threads(args.cpu_threads)
     rt = Runtime(cfg["runtime"]["device"])
     rt.seed(cfg["train"]["seed"])
@@ -197,6 +208,9 @@ def main():
         raise
     publisher = None
     status = "failed"
+    execution_context = ExitStack()
+    parallel = None
+    benchmark_runner = benchmark_model
     try:
         publisher = collective_call(
             rt,
@@ -256,7 +270,20 @@ def main():
             rt, "Device model load", lambda: model.to(rt.device).eval()
         )
         model.requires_grad_(False)
+        if args.scene_parallel_size > 1:
+            from fvtr.parallel import create_scene_parallel
+            from fvtr.sp_benchmark import benchmark_scene_parallel
+
+            parallel = create_scene_parallel(args.scene_parallel_size,
+                local_world_size=int(os.getenv("LOCAL_WORLD_SIZE", "8")))
+            model.set_scene_parallel(parallel)
+            benchmark_runner = partial(benchmark_scene_parallel, parallel=parallel)
+        elif hasattr(model, "scene_parallel_disabled"):
+            execution_context.enter_context(model.scene_parallel_disabled())
         runtime_info = collective_call(rt, "Runtime metadata", lambda: environment(rt))
+        if parallel is not None:
+            runtime_info.update(execution="fixed node-local SP; scene latency, not DDP throughput",
+                                scene_parallel_size=parallel.size, scene_ranks=list(parallel.ranks))
         definition = dict(
             schema="fvtr-reconstruction-measurement-v1",
             config=cfg,
@@ -282,6 +309,8 @@ def main():
         )
         datasets, timing = [], []
         for protocol_index, (name, data, windows) in enumerate(protocols(cfg)):
+            if parallel is not None and (data["views"] < parallel.size or data["views"] % parallel.size):
+                continue  # Explicit SP1 companion measures all smaller-view anchors.
             dataset = collective_call(
                 rt,
                 "Fixed windows",
@@ -313,13 +342,13 @@ def main():
             datasets.append((name, dataset, quality_cfg, protocol))
             for index in selected_indices(len(dataset), args.windows_per_protocol):
                 batch = collective_call(
-                    rt, "Timing input", lambda: timing_input(dataset, index, rt.device)
+                    rt, "Timing input", lambda: timing_input(dataset, index, rt.device, parallel)
                 )
                 rt.barrier()
                 measured = collective_call(
                     rt,
                     "Inference timing",
-                    lambda images=batch["images"]: benchmark_model(
+                    lambda images=batch["images"]: benchmark_runner(
                         model,
                         images,
                         rt,
@@ -406,6 +435,7 @@ def main():
                 if publisher is not None:
                     publisher.close()
             finally:
+                execution_context.close()
                 rt.close()
 
 

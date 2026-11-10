@@ -1,5 +1,25 @@
 # Project context
 
+## Full main-experiment implementation review, 2026-11-10 — supersedes older entries
+
+全部8节点/64张910B只用于一个原生16真实帧、当前已验收可用数据的联合训练实验。
+最新要求包含**独立Scene Token＋High-Res Memory＋固定节点内SP**，不是只扩帧。
+见[main16执行协议](doc/EXPERIMENT_MAIN16_V17.md)。候选SP8/DP8/accum4，有效32场景/更新。
+本地reader/编码器/稠密head、Ω Query与MLP分片，跨卡gather K/V；只有最终17prefix及CameraHead重复。
+8个独立scene tokens不替代原17prefix，条件化Ω层4/11/17和DPT；原19个global层仍保留。
+每帧64个可学习query读取原生S2/S3＋Fourier坐标，无固定8×8平均池化；新增818048参数。
+新模块零残差起点且严格白名单初始化；原父模型所有参数/持久buffer按键/shape/dtype/layout预验证。
+本地八帧final.json为step64；除非集群发现完整验收final2000，否则直接使用用户固定joint4 final1800
+（SHA d3dfac9fad9283f043ec8b5126a742413b4573d95a153aeb9268219c5bf885df）。新优化器/调度/RNG/样本流。
+源码仍在/cache/yexiaoyu/FVTR-Omega，main交付；不修改运行中作业源码或旧run身份。
+真实父模型4帧中心crop SP1/SP2等价→SP4/8真实Ω block fixture→原生16完整SP8更新/Adam常驻验证/保存恢复容量→16数据准备→
+64rank真实64步pilot→全rank验收自动精确续训→旧锚点与16主验证、SP1质量和SP8场景推理测量。
+所有真实910B/HCCL/OBS、数据覆盖、64rank完成与质量收益均待集群证据；CPU通过不能代替。
+修复草案遗漏的SP loss调用、capacity SP接线、未调用的设备等价门禁、源码inventory身份比较和SP8独立测速。
+本地SP1/2/4/8、真实trainer SP2精确恢复、容量/数据/测量回归通过；详见[审查记录](doc/REVIEW_MAIN16_IMPLEMENTATION.md)。
+campaign main16_20261110_01，保持原checkout；48小时测量预算在step0封存，64步通过自动接续。
+下文是历史记录，拆64卡多实验或SP/Memory未启用的旧建议不再是本轮执行计划。
+
 ## Short resource window, 2026-11-09
 
 用户有8节点/64张卡，但仅几天。建议[48–72小时投稿前安排](doc/SUBMISSION_SPRINT_64_NPU.md)：

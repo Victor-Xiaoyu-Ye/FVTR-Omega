@@ -85,6 +85,9 @@ class DenseHead(nn.Module):
         checkpoint_frames: bool = False,
         detail_recovery: nn.Module | None = None,
         quality_outputs: bool = False,
+        hr_memory: nn.Module | None = None,
+        frame_memory: torch.Tensor | None = None,
+        scene_context: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if patch_token_start is None:
             raise ValueError("patch_token_start is required for DenseHead")
@@ -103,7 +106,8 @@ class DenseHead(nn.Module):
                                       depth_feature_upsampler=depth_feature_upsampler,
                                       depth_feature_refiner=depth_feature_refiner, encoder_features=encoder_features,
                                       diagnostics=diagnostics, detail_recovery=detail_recovery,
-                                      quality_outputs=quality_outputs)
+                                      quality_outputs=quality_outputs, hr_memory=hr_memory,
+                                      frame_memory=frame_memory, scene_context=scene_context)
 
         assert frames_chunk_size > 0
 
@@ -125,6 +129,7 @@ class DenseHead(nn.Module):
                 depth_feature_refiner=depth_feature_refiner, encoder_features=encoder_features,
                 diagnostics=chunk_diagnostics,
                 detail_recovery=detail_recovery, quality_outputs=quality_outputs,
+                hr_memory=hr_memory, frame_memory=frame_memory, scene_context=scene_context,
             )
             depth_chunk, depth_conf_chunk = result[:2]
             if quality_outputs:
@@ -154,6 +159,9 @@ class DenseHead(nn.Module):
         diagnostics: dict | None = None,
         detail_recovery: nn.Module | None = None,
         quality_outputs: bool = False,
+        hr_memory: nn.Module | None = None,
+        frame_memory: torch.Tensor | None = None,
+        scene_context: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if frames_start_idx is not None and frames_end_idx is not None:
             images = images[:, frames_start_idx:frames_end_idx].contiguous()
@@ -205,6 +213,18 @@ class DenseHead(nn.Module):
             depth_features = fused
             if depth_feature_refiner is not None:
                 depth_features = depth_feature_refiner(fused, local_features, diagnostics=branch_stats)
+        if hr_memory is not None:
+            if frame_memory is None or scene_context is None:
+                raise ValueError("HR memory requires frame memory and independent scene context")
+            local_memory = frame_memory
+            if frames_start_idx is not None:
+                local_memory = local_memory[:, frames_start_idx:frames_end_idx]
+            local_memory = local_memory.reshape(batch_size * num_frames, 64, 128)
+            local_context = scene_context[:, None].expand(-1, num_frames, -1, -1)
+            local_context = local_context.reshape(batch_size * num_frames, 8, 128)
+            # Keep the original fused path for confidence and detail context.
+            # Only the depth feature path receives the new zero-start residual.
+            depth_features = hr_memory(depth_features, local_memory, local_context)
         depth_features = depth_feature_upsampler(depth_features) if depth_feature_upsampler is not None else depth_features
         coarse = None
         if quality_outputs:

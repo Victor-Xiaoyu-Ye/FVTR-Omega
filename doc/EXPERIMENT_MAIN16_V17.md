@@ -1,0 +1,118 @@
+# V17：原生16帧、Scene Token、High-Res Memory与SP联合实验
+
+2026-11-10。覆盖先前的64卡分组建议和未提交草案。全部8节点×8张910B用于同一个实验。
+本协议描述可执行代码；CPU测试通过不等于910B容量、OBS可用性或质量提升已得到验证。
+接手时发现的问题、修复与本地验证范围见[审查记录](REVIEW_MAIN16_IMPLEMENTATION.md)。
+
+## 目标与结构
+
+从已训练的FVTR-Omega继续联合微调，以原生高分辨率16帧恢复场景深度、相机和三维点。
+保留官方Apple FastViTHD、完整Ω预训练24对frame/inter-frame blocks及CameraHead、已有Late skip、
+可学习PixelShuffle恢复和v16浅层detail recovery。没有ADS View Attention、语义或LLM任务。
+
+| 路径 | 本次实现 |
+|---|---|
+| RGB | ScanNet++原生1168×1752，严格匹配GT；对称padding至1216×1792，无插值伪造高分辨率 |
+| 主干token | S4 /64、1536通道，adapter到1024；每帧532 patch＋Ω原17 camera/register prefix |
+| HR Memory v2 | 每帧64个128维可学习query，读取原生S2(/16,C384)、S3(/32,C768)全部空间样本；带归一化二维Fourier坐标，没有先平均池化到8×8 |
+| Scene Token v2 | 独立8×128可学习token读取全场景compact memory；不是将原17prefix改名 |
+| 几何交互 | 第4/11/17号Ω层（从0计）用8个scene key更新本地camera/register/patch tokens；零初始化输出残差 |
+| 深度恢复 | DPT深度特征读取64 local memory＋8 scene keys，空间query分块；在Late之后、learned upsampler/detail recovery之前融合 |
+| 训练 | encoder、adapter、Ω、CameraHead、DPT、新旧恢复模块均训练；BN统计冻结，未监督confidence projection冻结 |
+
+新增HR Memory354,688、Scene Token463,360，共818,048参数。两条新增输出投影零初始化，
+初始几何输出继承父模型；已有模块权重全部严格读取。新模块LR1e-4，旧模块沿用显式分组LR，
+不按64/24卡数盲目放大学习率。主损失为depth、camera、scene point、梯度、GT边缘多尺度及法向/coarse监督。
+
+Scene Token目前**增强**已有Ω交互，没有删除或用少数scene token替代其19个global attention层。
+因此不能将本实验表述为已完成所有稀疏attention替换。高分辨率困难区域目前由GT边缘/法向损失监督，
+尚无独立困难坐标query-depth辅助头或自适应token选择；它们应按质量/成本证据再做消融。
+缓存也不在本轮。以上边界不影响三项本轮要求进入真实前向、反向和测量。
+
+## SP与全局几何
+
+固定节点内SP8、跨节点8个独立场景副本。每卡2帧；每节点一场景的reference在该节点local rank0。
+SP2/4/8通用固定布局已实现；SP4的第二组reference为local rank4。主配置不动态切SP。
+
+训练reader只下载本rank的RGB/GT；所有组员用相同sample index选出同一个16帧窗口，保留全局帧ID。
+encoder、Ω frame block、本地query输出与MLP、DPT/稠密loss按帧留在owner。global attention只gather K/V，
+register attention只交换prefix K/V；CameraHead仅gather最终17prefix，保持完整预训练跨帧相机交互。
+不再把整段Ω输出在8张卡重复计算，不传全分辨率图像/深度。小型camera trunk仍在组内重复计算。
+
+scene尺度使用全场景有效点sum/count与首相机参考；各loss沿用原分母。可微scene SUM配合全64rank DDP平均，
+不额外乘除SP。累积4次：8逻辑场景×4＝32场景/更新、512图像/更新；不是64独立场景。
+DDP bucket view、encoder逐block和DPT逐帧重计算、更新后释放梯度均启用。参数/Adam仍复制，不声称ZeRO。
+DI_throughput仍为实际encoder patch tokens/s/NPU，同时保存图像吞吐、通信和原始显存字节。
+
+## 数据与初始化
+
+使用当前已发布ScanNet++ v11来源、原train/val划分。16个唯一真实帧来自冗余连通共视图；
+不重复帧凑16，不要求任意16帧两两全连接。覆盖所有满足明确资格的训练场景，逐场景记录无法构窗的原因，
+训练/验证选边均进行双向遮挡感知几何审核；源缺失、SHA或几何异常明确失败，不暗中丢场景。
+准备在8节点分片，复用已验收逐帧记录和本轮几何chunk回执；无需本地上传数据包或重新下载基础预训练模型。
+
+旧1/2/4/8帧验证窗口各保留自己的manifest/window SHA；16帧主验证单独固定SHA。
+不同cohort均值不可直接用作“仅帧数变化”的因果结论。
+
+初始化先查`scannetpp_quality_v16_joint8_quality_20261106_01`是否有完整final2000、所有24rank/3节点完成及review证据。
+没有则立即使用用户已固定的joint4 final1800：
+`d3dfac9fad9283f043ec8b5126a742413b4573d95a153aeb9268219c5bf885df`。
+pilot64不当作收敛终点，不等待旧作业。不恢复旧world24优化器；本轮新优化器/调度/RNG/样本流。
+receipt、逐文件源码SHA与新模块初始化清单落盘；不能`strict=False`隐藏缺失。
+
+## 一次作业自动执行
+
+1. 检查八节点拓扑、fresh目录和双写；本地校验/拉取固定依赖和父权重。
+2. 仅复用已发布4帧快照，真实父权重做SP1/SP2数值、全部梯度、Adam两步与保存恢复对照。
+   使用保持原ID/相机坐标的256×448中心crop诊断，不把它当全分辨率容量或精度结果。
+   再在设备跑SP4/8合成几何及真实Ω小block等价fixture。
+3. 全64rank原生16帧SP8/BF16容量测试，至少3次完整更新（每次累积4），含首次Adam、常驻Adam验证、
+   全状态保存/恢复。最大reserved85%仍保留，失败不自动改模型/帧数/分辨率。
+4. 基于稳态第2/3更新的全rank最慢计时，增加1.5倍时间余量，默认48小时预算，预留6小时数据准备、
+   6小时报告/测速/恢复；每次验证保存至少预留30分钟。首步编译已计入已花时间，不摊到所有更新。
+   在step0前封存128–4096范围内的64倍数总更新数，续训不能改步数/LR合同。这是估计，非平台时间保证。
+5. 准备并发布16帧数据快照，旧锚点复用；正式64步pilot，所有64rank/8节点验收后自动精确续训到封存终点。
+   不需要用户在64步手工批准，不在pilot到长训之间重新构造数据。
+6. 全rank完成、双写核验，生成定性定量review；分别跑SP1的1/2/4/8/16帧和SP8的8/16帧独立推理测速。
+   SP8给场景critical-path P50/P90、各卡显存、card-seconds与单独通信profiling；不能用DDP吞吐冒充加速比。
+
+所有CPU阶段沿用全卡keepalive，短摘要输出，NPU计算开始前完成释放。旧run、快照、断点保持不变。
+无法访问的外部数据/OBS与真实910B结果由上述集群检查产生；本机没有这些设备访问证据。
+
+## 启动与恢复
+
+在所有worker沿用原checkout，拉取同一提交后运行同一条命令。不能边跑边更新源码。
+
+```bash
+CAMPAIGN_ID=main16_20261110_01 \
+NNODES=8 NPROC_PER_NODE=8 \
+MAIN16_TOTAL_HOURS=48 \
+RESUME=0 START_STAGE=pilot \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_main16_v17.sh
+```
+
+平台提供`OUTPUT_URL`、`VC_TASK_INDEX`/`NODE_RANK`、`VC_WORKER_HOSTS`/`MASTER_ADDR`。
+run自动命名`scannetpp_main16_v17_main16_20261110_01`，不要覆盖RUN_NAME/STOP_AFTER/TRAIN_STEPS。
+`TASK_MODE=capacity`只到全64rank容量与预算封存，`TASK_MODE=prepare`只准备数据，不依赖训练父checkpoint。
+
+中断恢复使用同campaign、同源码，`RESUME=1 START_STAGE=pilot`继续未完成pilot；
+已通过64门槛则用`RESUME=1 START_STAGE=train`。准备attempt换`INPUT_ATTEMPT_SUFFIX=02`，已有正确cache复用。
+容量失败重试使用新`CAPACITY_ATTEMPT_ID`，不要覆盖失败证据；若修改科学配置/源码，必须新campaign。
+已训练完成仅重做review用`START_STAGE=review`；仅测速用`START_STAGE=measure`和新的`MEASURE_ATTEMPT_ID`。
+测速两个run名含`sp1`/`sp8`，不会互相覆盖。
+
+## 输出与验收
+
+本地：`/cache/yexiaoyu/fvtr_omega/runs/<RUN_NAME>/`；持久镜像：
+`obs://yw-ads-training-gy1/data/external/personal/g00833899/y50046448/fvtr_omega/runs/<RUN_NAME>/`；
+平台第二副本：`${OUTPUT_URL}/fvtr_omega/<RUN_NAME>/`。
+
+- `launcher/main16/parent.json`、`budget.json`封存来源与预算；各node的`sp-gate-*`和`capacity-*`留设备证据。
+- `metrics.jsonl`、TensorBoard、dashboard；各组LR/梯度、DI、数据耗时、内存和SP/DP/frame映射。
+- 定期250步、pilot64、最终验证；AbsRel/δ1、GT边缘/梯度、法向、绝对/相对位姿、scene point误差。
+- 固定窗口RGB/GT/预测深度与点云预览、逐窗口统计；完整checkpoint含optimizer/scheduler/RNG/样本进度，best/final指针。
+- `runtime_failure.json`保留首次设备/训练异常，发布/清理错误作为次要证据，避免盖住真正原因。
+- 独立`measure_main16_v17_sp1_<ID>`和`..._sp8_<ID>`含原始计时样本与完整checkpoint/window/硬件身份。
+
+本轮是完整模块组合候选，不是已经取得SOTA。相对Ω/DA3同协议质量—时延、encoder迁移/token压缩归因、
+新Scene/Memory的关闭/重训消融及外部泛化仍是论文证据要求，不能把已有继续训练收益全归于新模块。

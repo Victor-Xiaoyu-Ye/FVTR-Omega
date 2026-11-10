@@ -1,0 +1,190 @@
+# Provisional capacity template only. The launcher seals measured steps before step0.
+model:
+  name: fastvithd_omega
+  encoder_checkpoint: ${FVTR_DEPS}/checkpoints/fastvithd_apple.safetensors
+  omega_checkpoint: ${FVTR_DEPS}/checkpoints/vggt_omega_1b_416_reproduce.pt
+  scene_parallel_size: 8
+  high_res_memory:
+    version: 2
+    tokens_per_frame: 64
+    channels: 128
+    heads: 4
+  scene_tokens:
+    version: 2
+    tokens: 8
+    channels: 128
+    heads: 4
+  activation_checkpointing: true
+  depth_upsampler:
+    type: pixelshuffle
+    scale: 4
+  freeze_encoder: false
+  freeze_backend: false
+  joint_finetune:
+    encoder_norm: frozen_stats
+  depth_skip:
+    version: 2
+    stages: [s2, s3]
+    channels: 256
+    placement: late
+  detail_recovery:
+    version: 1
+    channels: 128
+initialization:
+  full_model_receipt: ${FVTR_FULL_MODEL_RECEIPT}
+  expected_source_sha256: ${MAIN16_PARENT_SHA256}
+data:
+  dataset: scannetpp
+  content_resolution: [1168, 1752]
+  manifest: ${FVTR_EXPERIMENT}/manifests/scannetpp.json
+  views: 16
+  resolution: [1216, 1792]
+  seed: 3419
+  max_stride: 8
+  backend: auto
+  io_retries: 6
+  min_valid_fraction: 0.1
+  invalid_geometry:
+    policy: error
+  window_policy: covisible16_connected_v1
+evaluation:
+  # Quality anchors use full-scene SP1 replicas; training remains fixedSP8.
+  execution: replicated_sp1
+  protocol_version: 2
+  synchronized_errors: true
+  windows: ${FVTR_EXPERIMENT}/manifests/scannetpp_eval_16v.json
+  at_start: true
+  at_steps: [64]
+  scene_preview: true
+  preview_views: 4
+  preview_sample_indices: [0, 8, 16, 24, 32, 40]
+  detail_metrics:
+    log_edge_threshold: 0.05
+  additional:
+  - name: 8v
+    views: 8
+    windows: ${FVTR_EIGHT_INPUT}/manifests/scannetpp_eval_8v.json
+    every: 250
+    data_override:
+      manifest: ${FVTR_EIGHT_INPUT}/manifests/scannetpp.json
+      window_policy: covisible8_connected_v1
+  - name: 4v
+    views: 4
+    windows: ${FVTR_FOUR_INPUT}/manifests/scannetpp_eval_4v.json
+    every: 250
+    data_override:
+      manifest: ${FVTR_FOUR_INPUT}/manifests/scannetpp.json
+      window_policy: covisible4_v1
+  - name: 2v
+    views: 2
+    windows: ${FVTR_FOUR_INPUT}/manifests/scannetpp_eval_2v.json
+    every: 250
+    data_override:
+      manifest: ${FVTR_FOUR_INPUT}/manifests/scannetpp.json
+      window_policy: covisible4_v1
+  - name: 1v
+    views: 1
+    windows: ${FVTR_FOUR_INPUT}/manifests/scannetpp_eval_1v.json
+    every: 250
+    data_override:
+      manifest: ${FVTR_FOUR_INPUT}/manifests/scannetpp.json
+      window_policy: covisible4_v1
+  expected_data: {}
+  consolidate_windows: true
+train:
+  encoder_activation_checkpointing: true
+  depth_head_activation_checkpointing: true
+  ddp_gradient_as_bucket_view: true
+  release_gradients_after_step: true
+  seed: 3417
+  # Not the training budget: prepare_main16_stage.py replaces this after the probe.
+  steps: 64
+  warmup_steps: 50
+  learning_rate: 1.0e-05
+  weight_decay: 0.01
+  #8 logical scene replicas x4 accumulation =32 scenes/update; no automatic LR scaling.
+  accumulation_steps: 4
+  scenes_per_rank: 1
+  workers: 2
+  loader_context: spawn
+  loader_timeout_seconds: 300
+  prefetch_factor: 1
+  bf16: true
+  gradient_clip: 1.0
+  save_every: 250
+  eval_every: 250
+  loss_weights:
+    depth: 1.0
+    camera: 1.0
+    gradient: 0.1
+    point: 0.5
+    detail:
+      version: 1
+      scales: [1, 2, 4, 8]
+      log_edge_threshold: 0.05
+      edge_depth_weight: 0.1
+      gradient_weight: 0.2
+    quality:
+      version: 1
+      normal_weight: 0.05
+      coarse_weight: 0.2
+      normal_log_jump: 0.05
+  sample_offset: 0
+  pose_metrics: true
+  parameter_groups:
+  - name: adapter
+    prefixes: [adapter.]
+    learning_rate: 1.0e-05
+    expected_parameters: 1579008
+  - name: encoder
+    prefixes: [encoder.]
+    learning_rate: 1.0e-06
+    expected_parameters: 121500576
+  - name: aggregator
+    prefixes: [backend.aggregator.]
+    learning_rate: 2.0e-06
+    expected_parameters: 604764160
+  - name: camera
+    prefixes: [backend.camera_head.]
+    learning_rate: 5.0e-06
+    expected_parameters: 203565065
+  - name: depth
+    prefixes: [backend.dense_head.]
+    learning_rate: 1.0e-05
+    expected_parameters: 32326672
+  - name: upsampler
+    prefixes: [backend.depth_upsampler.]
+    learning_rate: 1.0e-05
+    expected_parameters: 1123584
+  - name: detail_skip
+    prefixes: [backend.depth_skip.]
+    learning_rate: 1.0e-05
+    expected_parameters: 432128
+  - name: detail_recovery
+    prefixes: [backend.detail_recovery.]
+    learning_rate: 0.0001
+    expected_parameters: 928128
+  - name: hr_memory
+    prefixes: [backend.hr_memory.]
+    learning_rate: 0.0001
+    expected_parameters: 354688
+  - name: scene_tokens
+    prefixes: [backend.scene_tokens.]
+    learning_rate: 0.0001
+    expected_parameters: 463360
+  detail_experiment: 1
+  quality_experiment: 1
+  quality_stage: joint
+longrun:
+  version: 1
+  local_keep_last: 3
+  minimum_free_gib: 60
+  publication_timeout_seconds: 1800
+  max_device_memory_fraction: 0.85
+runtime:
+  device: npu
+  output_dir: ${FVTR_RUN_DIR}
+  destinations: ["${FVTR_CURRENT_OUTPUT}", "${FVTR_MIRROR_OUTPUT}"]
+  require_dual_write: true
+  sync_seconds: 60
+  resume: false

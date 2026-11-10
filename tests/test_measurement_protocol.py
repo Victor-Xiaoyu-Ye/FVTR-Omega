@@ -9,6 +9,7 @@ import threading
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
@@ -132,7 +133,13 @@ class MeasurementProtocolTest(unittest.TestCase):
         self.addCleanup(torch.set_num_threads, self.old_threads)
 
     def run_entry(
-        self, *, timing_only=False, receipt=False, dataset=TinyDataset, profile=False
+        self,
+        *,
+        timing_only=False,
+        receipt=False,
+        dataset=TinyDataset,
+        profile=False,
+        sp_size=1,
     ):
         config = self.root / "config.yaml"
         config.write_text(yaml.safe_dump(self.cfg), encoding="utf-8")
@@ -153,6 +160,7 @@ class MeasurementProtocolTest(unittest.TestCase):
             args.append("--timing-only")
         if profile:
             args.append("--profile-components")
+        args.extend(["--scene-parallel-size", str(sp_size)])
         if receipt:
             source = self.root / "receipt.json"
             source.write_text(json.dumps({"pointer": {"sha256": "a" * 64}}))
@@ -231,6 +239,54 @@ class MeasurementProtocolTest(unittest.TestCase):
             self.assertNotIn("view_counts", data)
             self.assertNotIn("view_scene_policy", data)
         self.assertEqual(self.cfg, original)
+
+    def test_sp8_measures_both_compatible_protocols_with_local_frames(self):
+        class FixedData(TinyDataset):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                self.windows = [
+                    dict(
+                        scene_id=f"scene-{i}",
+                        frame_ids=[f"frame-{i}-{v}" for v in range(self.views)],
+                    )
+                    for i in range(3)
+                ]
+
+        self.cfg["model"]["scene_parallel_size"] = 8
+        self.cfg["data"]["views"] = 16
+        self.cfg["evaluation"].update(
+            protocol_version=2,
+            windows="windows-16v.json",
+            additional=[
+                dict(name=f"{views}v", views=views, windows=f"windows-{views}v.json")
+                for views in (8, 4, 2, 1)
+            ],
+        )
+        parallel = SimpleNamespace(
+            size=8,
+            rank=0,
+            ranks=tuple(range(8)),
+            frame_slice=lambda views: slice(0, views // 8),
+        )
+        with (
+            patch("fvtr.parallel.create_scene_parallel", return_value=parallel),
+            patch.object(self.model, "set_scene_parallel", create=True),
+            patch(
+                "fvtr.sp_benchmark.benchmark_scene_parallel",
+                side_effect=lambda model, images, runtime, **kwargs: (
+                    entry.benchmark_model(
+                        model,
+                        images,
+                        runtime,
+                        **{k: v for k, v in kwargs.items() if k != "parallel"},
+                    )
+                ),
+            ),
+        ):
+            result = self.run_entry(timing_only=True, sp_size=8, dataset=FixedData)
+        self.assertEqual([row["protocol"] for row in result["timing"]], ["16v", "8v"])
+        self.assertEqual([row["input_shape"][1] for row in result["timing"]], [2, 1])
+        self.assertEqual([len(row["frame_ids"]) for row in result["timing"]], [16, 8])
 
     def test_node_local_paths_do_not_change_setup_but_science_and_timing_do(self):
         identities = []

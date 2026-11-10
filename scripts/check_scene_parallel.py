@@ -1,0 +1,564 @@
+"""Device gate: trusted 4v center-crop SP1/SP2 plus SP4/SP8 math fixtures.
+
+This disposable diagnostic uses FP32 for the strict numerical comparison. It is
+not the native16 BF16 capacity probe, a training run, or quality acceptance.
+Only model/train/initialization from --config are read before 16v preparation.
+"""
+
+import argparse
+import copy
+import gc
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import numpy as np
+import torch
+import torch.distributed as dist
+import yaml
+from torch.utils.data import default_collate
+
+from fvtr.data.factory import create_dataset
+from fvtr.io.artifacts import atomic_json, sha256
+from fvtr.io.npu_checkpoint import load_trusted_cpu
+from fvtr.losses import reconstruction_loss
+from fvtr.models import build_model
+from fvtr.models.full_initialization import (
+    initialize_full_model,
+    full_model_metadata,
+    validate_full_model_source,
+)
+from fvtr.parallel import create_scene_parallel, shard_scene_batch
+from fvtr.parallel.validation import check_fixture
+from fvtr.sp_losses import reconstruction_loss_sp
+from fvtr.training.longrun import source_fingerprint
+from fvtr.training.memory import configure_memory_policy, record_runtime_failure
+from fvtr.training.optimizer import build_optimizer
+from fvtr.training.runtime import Runtime
+from fvtr.training.trainer import move
+
+RTOL, ATOL = 1e-4, 1e-5
+
+
+def collective(runtime, label, action, *args, **kwargs):
+    value, error = None, None
+    try:
+        value = action(*args, **kwargs)
+    except Exception as exc:
+        error = f"rank={runtime.rank} {type(exc).__name__}: {exc}"
+    errors = runtime.all_objects(error)
+    if any(errors):
+        raise RuntimeError(f"{label}: {errors}")
+    return value
+
+
+def cpu(value):
+    if torch.is_tensor(value):
+        return value.detach().cpu()
+    if isinstance(value, dict):
+        return {k: cpu(v) for k, v in value.items()}
+    if isinstance(value, (tuple, list)):
+        return type(value)(cpu(v) for v in value)
+    return value
+
+
+def close(actual, expected, name, *, exact=False, differences=None):
+    if torch.is_tensor(expected):
+        actual = actual.detach().cpu()
+        if actual.shape != expected.shape or actual.dtype != expected.dtype:
+            raise AssertionError(f"{name}: tensor metadata differs")
+        torch.testing.assert_close(
+            actual,
+            expected,
+            rtol=0 if exact else RTOL,
+            atol=0 if exact else ATOL,
+            msg=name,
+        )
+        if differences is not None:
+            if not actual.numel():
+                error = 0.0
+            elif actual.dtype == torch.bool:
+                error = float((actual != expected).any())
+            else:
+                error = float((actual - expected).abs().max())
+            category = name.split(".", 1)[0]
+            row = differences.setdefault(
+                category, dict(max_abs=0.0, tensor=name, compared_tensors=0)
+            )
+            row["compared_tensors"] += 1
+            if error > row["max_abs"]:
+                row.update(max_abs=error, tensor=name)
+    elif isinstance(expected, np.ndarray):
+        if not np.array_equal(actual, expected):
+            raise AssertionError(f"{name}: arrays differ")
+    elif isinstance(expected, dict):
+        if actual.keys() != expected.keys():
+            raise AssertionError(f"{name}: keys differ")
+        for key in expected:
+            close(actual[key], expected[key], f"{name}.{key}", exact=exact)
+    elif isinstance(expected, (tuple, list)):
+        if len(actual) != len(expected):
+            raise AssertionError(f"{name}: lengths differ")
+        for i, (a, e) in enumerate(zip(actual, expected)):
+            close(a, e, f"{name}.{i}", exact=exact)
+    elif actual != expected:
+        raise AssertionError(f"{name}: values differ")
+
+
+def average_gradients(model, runtime):
+    # Diagnostic explicit reducer, mathematically the same world average as DDP.
+    # The real DDP bucket/recovery implementation is tested by capacity + pilot.
+    for name, parameter in model.named_parameters():
+        if not parameter.requires_grad:
+            continue
+        if parameter.grad is None:
+            raise AssertionError(f"Unused trainable tensor: {name}")
+        if runtime.world > 1:
+            dist.all_reduce(parameter.grad)
+            parameter.grad.div_(runtime.world)
+        if not bool(torch.isfinite(parameter.grad).all()):
+            raise FloatingPointError(f"Nonfinite gradient: {name}")
+
+
+def one_step(model, optimizer, scheduler, batch, runtime, config, parallel=None):
+    optimizer.zero_grad(set_to_none=True)
+    # No autocast here: compare the unchanged mathematical operation in FP32.
+    prediction = model(batch["images"], quality_auxiliary=True)
+    weights = config["train"].get("loss_weights")
+    if parallel is None:
+        loss, metrics, target = reconstruction_loss(
+            prediction, batch, weights, pose_metrics=True
+        )
+    else:
+        loss, metrics, target = reconstruction_loss_sp(
+            prediction, batch, weights, pose_metrics=True, parallel=parallel
+        )
+    loss.backward()
+    average_gradients(model, runtime)
+    result = dict(
+        prediction={
+            k: cpu(prediction[k])
+            for k in (
+                "depth",
+                "pose_enc",
+                "extrinsics",
+                "intrinsics",
+                "quality_coarse_depth",
+            )
+        },
+        loss=cpu(loss),
+        metrics=cpu(metrics),
+        scale=cpu(target["scale"]),
+    )
+    del prediction, loss, metrics, target
+    return result
+
+
+def commit_update(model, optimizer, scheduler, config):
+    torch.nn.utils.clip_grad_norm_(
+        model.parameters(), config["train"]["gradient_clip"], error_if_nonfinite=True
+    )
+    optimizer.step()
+    scheduler.step()
+    optimizer.zero_grad(set_to_none=True)
+
+
+def save_local(runtime, path, value):
+    collective(
+        runtime,
+        "Disposable diagnostic save",
+        lambda: torch.save(cpu(value), path) if runtime.local_rank == 0 else None,
+    )
+    digest = collective(runtime, "Diagnostic file hash", lambda: sha256(path))
+    # Per-node prediction payload differs by scene; weight/gradient equality is
+    # checked tensor by tensor, not by comparing node-local paths or files.
+    return digest
+
+
+def verify_prediction(result, expected, gradients, model, parallel):
+    for key, value in result["prediction"].items():
+        close(
+            value,
+            expected["result"]["prediction"][key][:, parallel.frame_slice(4)],
+            key,
+        )
+    for key in ("loss", "metrics", "scale"):
+        close(result[key], expected["result"][key], key)
+    close(
+        {n: p.grad for n, p in model.named_parameters() if p.requires_grad},
+        gradients,
+        "gradients",
+    )
+
+
+def verify_state(model, optimizer, scheduler, expected, runtime=None):
+    exact = runtime is not None
+    for name, value in (
+        ("model", model.state_dict()),
+        ("optimizer", optimizer.state_dict()),
+        ("scheduler", scheduler.state_dict()),
+    ):
+        close(value, expected[name], name, exact=exact or name == "scheduler")
+    if runtime is not None:
+        close(
+            runtime.rng_state(),
+            expected["rng"][runtime.rank],
+            "restored.rng",
+            exact=True,
+        )
+
+
+def trusted_four(config, trusted, runtime, root):
+    if trusted["data"]["views"] != 4:
+        raise ValueError("Trusted comparison requires original four-frame protocol")
+    data = {
+        k: v
+        for k, v in trusted["data"].items()
+        if k not in ("view_counts", "view_scene_policy")
+    }
+    dataset = collective(
+        runtime,
+        "Trusted four-frame windows",
+        lambda: create_dataset(
+            split="val", **data, window_manifest=trusted["evaluation"]["windows"]
+        ),
+    )
+    runtime.require_consensus(
+        dict(manifest=dataset.fingerprint, windows=dataset.window_fingerprint),
+        "Trusted four-frame data",
+    )
+    # Eight physical ranks on each node share one scene in BOTH diagnostic arms.
+    # World averaging therefore has the same eight-scene DP objective in each.
+    sample_index = (runtime.rank // int(os.getenv("LOCAL_WORLD_SIZE", "8"))) % len(
+        dataset
+    )
+    batch_cpu = collective(
+        runtime,
+        "Trusted frame decode",
+        lambda: default_collate([dataset[sample_index]]),
+    )
+    if (
+        len(batch_cpu["frame_ids"]) != 4
+        or len({tuple(x) for x in batch_cpu["frame_ids"]}) != 4
+    ):
+        raise ValueError("Trusted gate requires four distinct real frame IDs")
+    # This is an algebra/gradient diagnostic, not a capacity or quality result.
+    # The full-resolution SP8 probe follows separately with the actual BF16 path.
+    height, width = batch_cpu["images"].shape[-2:]
+    h, w = 256, 448
+    if height < h or width < w:
+        raise ValueError("Trusted gate images are smaller than the diagnostic crop")
+    top, left = (height - h) // 2, (width - w) // 2
+    for key in ("images", "depth", "valid"):
+        batch_cpu[key] = batch_cpu[key][
+            ..., top : top + h, left : left + w
+        ].contiguous()
+    batch_cpu["intrinsics"] = batch_cpu["intrinsics"].clone()
+    batch_cpu["intrinsics"][..., 0, 2] -= left
+    batch_cpu["intrinsics"][..., 1, 2] -= top
+    model_config = copy.deepcopy(config["model"])
+    model_config["scene_parallel_size"] = (
+        2  # explicit diagnostic arm, never changes training config
+    )
+    # New module initialization must be identical on every diagnostic rank.
+    runtime.seed(config["train"]["seed"] - runtime.rank)
+    model = collective(
+        runtime, "Diagnostic model construction", lambda: build_model(model_config)
+    )
+    hashes = collective(
+        runtime,
+        "Base weights",
+        lambda: {
+            k.removesuffix("_checkpoint") + "_sha256": sha256(v)
+            for k, v in model_config.items()
+            if k.endswith("_checkpoint")
+        },
+    )
+    metadata, _ = full_model_metadata(
+        config["initialization"]["full_model_receipt"], model_config
+    )
+    validate_full_model_source(metadata, config["initialization"])
+    identity = collective(
+        runtime,
+        "Strict pinned parent",
+        initialize_full_model,
+        model,
+        config["initialization"]["full_model_receipt"],
+        model_config,
+        hashes,
+    )
+    model = collective(
+        runtime,
+        "Diagnostic device load",
+        lambda value: value.to(runtime.device).train(),
+        model,
+    )
+    configure_memory_policy(model, config["train"])
+    parallel = create_scene_parallel(
+        2, local_world_size=int(os.getenv("LOCAL_WORLD_SIZE", "8"))
+    )
+    model.set_scene_parallel(parallel)
+    initial = root / "initial.pt"
+    initial_sha = save_local(runtime, initial, model.state_dict())
+    reference_files = []
+    optimizer, _ = build_optimizer(model, config["train"])
+    scheduler = torch.optim.lr_scheduler.LambdaLR(
+        optimizer, lambda s: 1 / (1 + s * 0.1)
+    )
+    with model.scene_parallel_disabled():
+        batch = move(batch_cpu, runtime.device)
+        for step in (1, 2):
+            result = collective(
+                runtime,
+                f"SP1 reference step{step}",
+                one_step,
+                model,
+                optimizer,
+                scheduler,
+                batch,
+                runtime,
+                config,
+            )
+            gradients = {
+                n: p.grad for n, p in model.named_parameters() if p.requires_grad
+            }
+            gradients_path = root / f"grad{step}.pt"
+            gradient_sha = save_local(runtime, gradients_path, gradients)
+            del gradients
+            commit_update(model, optimizer, scheduler, config)
+            path = root / f"reference{step}.pt"
+            digest = save_local(
+                runtime,
+                path,
+                dict(
+                    result=result,
+                    model=model.state_dict(),
+                    optimizer=optimizer.state_dict(),
+                    scheduler=scheduler.state_dict(),
+                ),
+            )
+            reference_files.append((path, digest, gradients_path, gradient_sha))
+        del batch, result
+    optimizer.state.clear()
+    if sha256(initial) != initial_sha:
+        raise ValueError("Diagnostic initialization bytes changed")
+    initial_state = load_trusted_cpu(initial)
+    model.load_state_dict(initial_state, strict=True)
+    del initial_state, optimizer, scheduler
+    gc.collect()
+    optimizer, _ = build_optimizer(model, config["train"])
+    scheduler = torch.optim.lr_scheduler.LambdaLR(
+        optimizer, lambda s: 1 / (1 + s * 0.1)
+    )
+    batch = move(shard_scene_batch(batch_cpu, parallel), runtime.device)
+    for step, (path, digest, gradient_path, gradient_sha) in enumerate(
+        reference_files, start=1
+    ):
+        result = collective(
+            runtime,
+            f"SP2 step{step}",
+            one_step,
+            model,
+            optimizer,
+            scheduler,
+            batch,
+            runtime,
+            config,
+            parallel,
+        )
+        if sha256(path) != digest or sha256(gradient_path) != gradient_sha:
+            raise ValueError("Diagnostic reference bytes changed")
+        expected = load_trusted_cpu(path)
+        gradients = load_trusted_cpu(gradient_path)
+        collective(
+            runtime,
+            f"SP2 outputs/loss/gradients step{step}",
+            verify_prediction,
+            result,
+            expected,
+            gradients,
+            model,
+            parallel,
+        )
+        del gradients, result
+        commit_update(model, optimizer, scheduler, config)
+        collective(
+            runtime,
+            f"SP2 Adam/scheduler step{step}",
+            verify_state,
+            model,
+            optimizer,
+            scheduler,
+            expected,
+        )
+        del expected
+        if step == 1:
+            # Save the actual SP2 state, perturb it, and restore it before the next
+            # update. A no-op load of untouched state is not a recovery check.
+            resume = root / "sp2-resume.pt"
+            rng = runtime.all_objects(runtime.rng_state())
+            resume_sha = save_local(
+                runtime,
+                resume,
+                dict(
+                    model=model.state_dict(),
+                    optimizer=optimizer.state_dict(),
+                    scheduler=scheduler.state_dict(),
+                    rng=rng,
+                ),
+            )
+            if sha256(resume) != resume_sha:
+                raise ValueError("Diagnostic resume bytes changed")
+            restored = load_trusted_cpu(resume)
+            with torch.no_grad():
+                next(model.parameters()).zero_()
+            optimizer.state.clear()
+            scheduler.last_epoch = -99
+            runtime.seed(911)
+            model.load_state_dict(restored["model"], strict=True)
+            optimizer.load_state_dict(restored["optimizer"])
+            scheduler.load_state_dict(restored["scheduler"])
+            runtime.restore_rng(restored["rng"][runtime.rank])
+            collective(
+                runtime,
+                "Exact SP2 restored state",
+                verify_state,
+                model,
+                optimizer,
+                scheduler,
+                restored,
+                runtime,
+            )
+            del restored
+    receipt = dict(
+        name="trusted4_sp1_sp2",
+        passed=True,
+        updates=2,
+        precision="fp32",
+        diagnostic_crop_hw=[h, w],
+        full_resolution_capacity=False,
+        scene_id=batch_cpu["scene_id"],
+        frame_ids=batch_cpu["frame_ids"],
+        window_sha256=dataset.window_fingerprint,
+        checks=[
+            "local_outputs",
+            "all_loss_metrics",
+            "global_scale",
+            "every_trainable_gradient",
+            "Adam_parameters_and_moments",
+            "scheduler",
+            "exact_save_restore_then_next_update",
+        ],
+        reducer="explicit_world_average; real_DDP_bucket_path_is_separate_capacity_gate",
+        initialization=identity["verified_source"]["sha256"],
+    )
+    del batch, batch_cpu, model, optimizer, scheduler
+    gc.collect()
+    return receipt
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--trusted-config", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--device", choices=("cpu", "npu", "cuda"), default="npu")
+    parser.add_argument("--fixture", action="store_true")
+    args = parser.parse_args()
+    cfg = yaml.safe_load(
+        os.path.expandvars(Path(args.config).read_text(encoding="utf-8"))
+    )
+    trusted = yaml.safe_load(
+        os.path.expandvars(Path(args.trusted_config).read_text(encoding="utf-8"))
+    )
+    torch.set_num_threads(2)
+    rt = Runtime(args.device)
+    output = Path(args.output)
+    output.mkdir(parents=True, exist_ok=True)
+    report_path = output / f"rank_{rt.rank:05d}.json"
+    stage = "initialization"
+    temporary = None
+    success = False
+    try:
+        if report_path.exists():
+            raise FileExistsError(
+                "Use a fresh gate output directory; never overwrite evidence"
+            )
+        if (
+            not args.fixture
+            or rt.world % 8
+            or int(os.getenv("LOCAL_WORLD_SIZE", "8")) != 8
+        ):
+            raise ValueError(
+                "Complete gate requires --fixture and complete eight-device nodes"
+            )
+        if shutil.disk_usage(output).free < 60 * 1024**3:
+            raise OSError(
+                "Full-model equivalence gate requires 60 GiB disposable local disk space"
+            )
+        source = source_fingerprint()
+        policy = {
+            k: v for k, v in cfg["model"].items() if not k.endswith("_checkpoint")
+        }
+        rt.require_consensus(
+            dict(
+                source=source,
+                policy=policy,
+                source_sha256=cfg["initialization"]["expected_source_sha256"],
+            ),
+            "SP gate identity",
+        )
+        if rt.local_rank == 0:
+            temporary = tempfile.TemporaryDirectory(prefix=".sp-gate-", dir=output)
+        roots = rt.all_objects(temporary.name if temporary else None)
+        root = Path(roots[rt.rank - rt.local_rank])
+        stage = "trusted4_sp1_sp2"
+        checks = [trusted_four(cfg, trusted, rt, root)]
+        for size in (4, 8):
+            stage = f"fixture_sp{size}"
+            parallel = create_scene_parallel(size, local_world_size=8)
+            result = check_fixture(parallel, rt)
+            checks.append(dict(result, name=stage, passed=True))
+        atomic_json(
+            report_path,
+            dict(
+                schema="fvtr-scene-parallel-gate-v1",
+                rank=rt.rank,
+                world_size=rt.world,
+                passed=True,
+                source_tree=source,
+                model_policy=policy,
+                source_sha256=cfg["initialization"]["expected_source_sha256"],
+                checks=checks,
+                tolerances=dict(rtol=RTOL, atol=ATOL),
+                device=rt.device.type,
+            ),
+        )
+        rt.barrier()
+        success = True
+    except Exception as exc:
+        atomic_json(
+            output / f"failure_rank_{rt.rank:05d}.json",
+            dict(
+                rank=rt.rank,
+                stage=stage,
+                passed=False,
+                error=f"{type(exc).__name__}: {exc}",
+            ),
+        )
+        # Device failure details are captured by the shared implementation.
+        record_runtime_failure(rt, output / f"rank{rt.rank}", exc, phase=stage, step=0)
+        raise
+    finally:
+        # On failure preserve the first evidence and avoid new barriers. Launcher's
+        # process-group supervisor terminates peers; no topology/retry fallback.
+        if success and temporary is not None:
+            temporary.cleanup()
+        rt.close()
+
+
+if __name__ == "__main__":
+    main()

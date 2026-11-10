@@ -1,21 +1,31 @@
-"""Deterministic original-ID four-view cliques, never repeated/padded frames."""
+"""Deterministic original-ID cliques/connected graphs, never repeated/padded frames."""
 
 from itertools import combinations, pairwise
 
 POLICY = "covisible4_v1"
 EIGHT_POLICY = "covisible8_connected_v1"
+SIXTEEN_POLICY = "covisible16_connected_v1"
+POLICY_VIEWS = {POLICY: 4, EIGHT_POLICY: 8, SIXTEEN_POLICY: 16}
 
 
 def windows_for_policy(scene, policy):
     if policy == POLICY:
         return four_view_windows(scene)
-    if policy != EIGHT_POLICY:
+    if policy not in (EIGHT_POLICY, SIXTEEN_POLICY):
         raise ValueError("Unknown native multiframe policy")
-    return eight_view_windows(scene)
+    return _connected_windows(scene, POLICY_VIEWS[policy])
 
 
 def eight_view_windows(scene):
-    """A four-view clique extended by four locally redundant covisible frames.
+    return _connected_windows(scene, 8)
+
+
+def sixteen_view_windows(scene):
+    return _connected_windows(scene, 16)
+
+
+def _connected_windows(scene, views):
+    """A four-view clique extended by locally redundant covisible frames.
 
     Each addition links to the previous frame AND at least one other retained
     frame. Every link is an audited pair (ordinal gap <=8). This yields a
@@ -30,15 +40,19 @@ def eight_view_windows(scene):
         if not 0 < idx[b] - idx[a] <= 8:
             raise ValueError("Eight-view graph contains invalid original ordinals")
         neighbors.setdefault(a, []).append(b)
+    positions = {f: i for i, f in enumerate(scene["frames"])}
     result = []
-    for core in four_view_windows(scene):
+    for core in four_view_windows(scene, remaining_views=12 if views == 16 else 0):
         beam = [core]
-        for _ in range(4):
+        for _ in range(views - 4):
             expanded = [
                 w + [n]
                 for w in beam
                 for n in neighbors.get(w[-1], ())
                 if sum((f, n) in edges for f in w) >= 2
+                # Native16 must not spend its beam on long terminal jumps that
+                # cannot leave enough real frames. Keep the sealed8 policy intact.
+                and (views == 8 or len(positions) - positions[n] >= views - len(w))
             ]
             beam = sorted(
                 expanded,
@@ -47,7 +61,7 @@ def eight_view_windows(scene):
             )[:32]
             if not beam:
                 break
-        if beam and len(beam[0]) == 8:
+        if beam and len(beam[0]) == views:
             result.append(beam[0])
     return result
 
@@ -55,18 +69,31 @@ def eight_view_windows(scene):
 def geometry_directions(scene, window, policy):
     if policy == POLICY:
         return [(i, j) for i in range(4) for j in range(4) if i != j]
-    if policy != EIGHT_POLICY or len(window) != 8:
+    if (
+        policy not in (EIGHT_POLICY, SIXTEEN_POLICY)
+        or len(window) != POLICY_VIEWS[policy]
+    ):
         raise ValueError("Unsupported directed-window geometry policy")
     edges = {tuple(p) for p in scene["training_pairs"]}
     return [
         (i, j)
-        for i in range(8)
-        for j in range(8)
+        for i in range(len(window))
+        for j in range(len(window))
         if i != j and (window[min(i, j)], window[max(i, j)]) in edges
     ]
 
 
-def four_view_windows(scene):
+def selected_edges(scene, windows):
+    """Unique audited edges used anywhere in the retained windows, ordinal ordered."""
+    edges = {tuple(p) for p in scene["training_pairs"]}
+    selected = {
+        pair for window in windows for pair in combinations(window, 2) if pair in edges
+    }
+    indices = scene["source_indices"]
+    return sorted(selected, key=lambda pair: tuple(indices[f] for f in pair))
+
+
+def four_view_windows(scene, *, remaining_views=0):
     """One spread-out clique per reference; every edge is a prior audited pair.
 
     All original ordinal gaps are <=8 and all six edges have bidirectional
@@ -75,6 +102,7 @@ def four_view_windows(scene):
     """
     edges = {tuple(pair) for pair in scene["training_pairs"]}
     indices = scene["source_indices"]
+    positions = {f: i for i, f in enumerate(scene["frames"])}
     neighbors = {}
     for first, second in edges:
         neighbors.setdefault(first, []).append(second)
@@ -89,6 +117,8 @@ def four_view_windows(scene):
                     raise ValueError(
                         "Four-view graph contains invalid original ordinals"
                     )
+                if len(positions) - positions[candidate[-1]] - 1 < remaining_views:
+                    continue
                 score = (
                     min(b - a for a, b in pairwise(ordinals)),
                     ordinals[-1] - ordinals[0],

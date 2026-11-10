@@ -129,6 +129,23 @@ class ScanNetPPTest(unittest.TestCase):
             **options,
         )
 
+    def test_scene_parallel_reads_only_owned_frames_preserving_global_identity(self):
+        from fvtr.parallel import scene_layout, shard_scene_batch
+
+        dataset = self.dataset()
+        full = default_collate([dataset[13]])
+        for rank in (0, 1):
+            dataset.frame_partition = (rank, 2)
+            with patch.object(dataset, "_load_frame", wraps=dataset._load_frame) as read:
+                partial = default_collate([dataset[13]])
+            self.assertEqual(read.call_count, 1)
+            context = scene_layout(2, rank, 2, local_world_size=2)
+            shard = shard_scene_batch(partial, context)
+            self.assertEqual(shard["global_frame_ids"], full["frame_ids"])
+            self.assertEqual(shard["local_reference_index"], 0 if rank == 0 else -1)
+            for key in ("images", "depth", "valid", "intrinsics", "camera_to_world"):
+                torch.testing.assert_close(shard[key], full[key][:, rank:rank+1], rtol=0, atol=0)
+
     def windows(self, views=2, **updates):
         frames = ["DSC00002", "DSC00009"][:views]
         spec = dict(

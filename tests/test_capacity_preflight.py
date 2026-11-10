@@ -1,6 +1,7 @@
 """Capacity lifecycle, actual recomputation gradients, and cheap failure ordering."""
 
 import copy
+import contextlib
 import importlib.util
 import json
 from pathlib import Path
@@ -22,6 +23,27 @@ from fvtr.training.trainer import train
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class TinySPModel(TinyModel):
+    scene_parallel_size = 2
+
+    def __init__(self):
+        super().__init__()
+        self.dropout.p = 0
+        self.scene_parallel = None
+
+    def set_scene_parallel(self, context):
+        self.scene_parallel = context
+
+    @contextlib.contextmanager
+    def scene_parallel_disabled(self):
+        previous = self.scene_parallel
+        self.scene_parallel = None
+        try:
+            yield
+        finally:
+            self.scene_parallel = previous
+
+
 def _capacity_worker(rank, cfg, directory, port):
     import os
 
@@ -36,7 +58,12 @@ def _capacity_worker(rank, cfg, directory, port):
     )
     torch.set_num_threads(1)
     with (
-        patch("fvtr.training.capacity.build_model", return_value=TinyModel()),
+        patch(
+            "fvtr.training.capacity.build_model",
+            return_value=TinySPModel()
+            if cfg["model"].get("scene_parallel_size") == 2
+            else TinyModel(),
+        ),
         patch("fvtr.training.capacity.full_model_metadata", return_value=({}, {})),
         patch("fvtr.training.capacity.validate_full_model_source"),
         patch("fvtr.training.capacity.initialize_full_model"),
@@ -44,13 +71,16 @@ def _capacity_worker(rank, cfg, directory, port):
         probe(cfg, directory)
 
 
-def test_two_rank_gloo_capacity_lifecycle(tmp_path):
+@pytest.mark.parametrize("sp", [1, 2])
+def test_two_rank_gloo_capacity_lifecycle(tmp_path, sp):
     import socket
     import time
 
     import torch.multiprocessing as mp
 
     cfg = capacity_config(tmp_path)
+    cfg["model"]["scene_parallel_size"] = sp
+    cfg["evaluation"]["execution"] = "replicated_sp1"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -200,9 +230,12 @@ def test_real_three_updates_adam_resident_all_evaluations_no_training_artifacts(
     assert [
         r["step"] for r in report["history"] if r["phase"] == "after_optimizer"
     ] == [1, 2, 3]
-    assert [r["phase"] for r in report["history"]][-3:] == [
-        f"resident_optimizer_evaluation_{v}v" for v in (4, 1, 2)
-    ]
+    assert [
+        r["phase"]
+        for r in report["history"]
+        if r["phase"].startswith("resident_optimizer_evaluation_")
+    ] == [f"resident_optimizer_evaluation_{v}v" for v in (4, 1, 2)]
+    assert report["checkpoint_roundtrip"]["status"] == "passed"
     assert not list((tmp_path / "capacity").rglob("*.pt"))
     assert not list((tmp_path / "capacity").rglob("*.npz"))
     assert not list((tmp_path / "capacity").rglob("metrics.jsonl"))

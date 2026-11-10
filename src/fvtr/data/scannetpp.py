@@ -30,7 +30,7 @@ from .mvs_synth import (
     decode_depth,
 )
 from .sampling import InsufficientGeometryError, geometry_sampling_policy
-from .scannet_windows import POLICY, EIGHT_POLICY, windows_for_policy
+from .scannet_windows import POLICY_VIEWS, windows_for_policy
 
 SCHEMA = "fvtr-scannetpp-v1"
 SUPERVISION = "ScanNet++ v2 rendered mesh GT z-depth; anonymous regions invalid; metric source; normalized scene evaluation"
@@ -140,18 +140,38 @@ def _depth_statistics(depth):
 
 def load_frame(storage, roots, scene_id, entry, expected_sha256=None):
     """Read all three native payloads; corrupt/missing objects are never excluded."""
+    return _load_frame(storage, roots, scene_id, entry, expected_sha256)
+
+
+def load_geometry_frame(storage, roots, scene_id, entry, expected_sha256):
+    """Reuse the sealed RGB/frame audit; SHA-check native depth/mask for new edges."""
+    return _load_frame(
+        storage, roots, scene_id, entry, expected_sha256, geometry_only=True
+    )
+
+
+def _load_frame(
+    storage, roots, scene_id, entry, expected_sha256, *, geometry_only=False
+):
     k, pose = validate_frame_entry(entry, entry["frame_name"])
     _identity(scene_id, "scene ID")
     identity = f"{scene_id}/{entry['frame_name']}"
     blobs = {
         key: storage.read_bytes(join(roots["source_root"], scene_id, entry[key]))
         for key in MODALITIES
+        if not geometry_only or key != "image"
     }
     hashes = {key: hashlib.sha256(blob).hexdigest() for key, blob in blobs.items()}
-    if expected_sha256 is not None and hashes != expected_sha256:
+    expected = (
+        {key: expected_sha256[key] for key in blobs}
+        if geometry_only and expected_sha256 is not None else expected_sha256
+    )
+    if expected is not None and hashes != expected:
         raise ValueError(f"ScanNet++ payload SHA256 differs: {identity}")
     arrays = {}
     for key, mode in (("image", "RGB"), ("anon_mask", "L")):
+        if key not in blobs:
+            continue
         try:
             with Image.open(io.BytesIO(blobs[key])) as image:
                 if image.format != "JPEG" or image.size != (entry["w"], entry["h"]):
@@ -170,7 +190,7 @@ def load_frame(storage, roots, scene_id, entry, expected_sha256=None):
     anon_valid = arrays["anon_mask"] >= 128
     valid = np.isfinite(depth) & (depth > 0) & anon_valid
     return dict(
-        rgb=arrays["image"],
+        **({"rgb": arrays["image"]} if not geometry_only else {}),
         depth=np.where(valid, depth, 0).astype(np.float32),
         valid=valid.astype(np.bool_),
         intrinsics=k,
@@ -223,17 +243,12 @@ class ScanNetPPOnline(SceneWindowDataset):
         window_policy=None,
         **kwargs,
     ):
-        if window_policy not in (None, POLICY, EIGHT_POLICY):
+        if window_policy is not None and window_policy not in POLICY_VIEWS:
             raise ValueError("Unsupported ScanNet++ window policy")
         self.window_policy = window_policy
-        allowed = (
-            (1, 2, 4, 8)
-            if window_policy == EIGHT_POLICY
-            else (1, 2, 4)
-            if window_policy
-            else (1, 2)
-        )
-        train_views = 8 if window_policy == EIGHT_POLICY else 4 if window_policy else 2
+        self.frame_partition = None
+        train_views = POLICY_VIEWS.get(window_policy, 2)
+        allowed = tuple(v for v in (1, 2, 4, 8, 16) if v <= train_views)
         if (
             split not in ("train", "val")
             or views not in allowed
@@ -452,6 +467,14 @@ class ScanNetPPOnline(SceneWindowDataset):
             )
         if len(chosen) == 2 and chosen not in scene["training_pairs"]:
             raise ValueError("ScanNet++ evaluation pair was not audited")
+        global_chosen = chosen
+        partition = self.frame_partition
+        if partition is not None:
+            rank, size = partition
+            if len(chosen) % size or not 0 <= rank < size:
+                raise ValueError("Invalid reader frame partition")
+            count = len(chosen) // size
+            chosen = chosen[rank * count:(rank + 1) * count]
         loaded = [self._load_frame(scene, frame) for frame in chosen]
         source_indices = [scene["source_indices"][frame] for frame in chosen]
         if any(frame["valid"].mean() < self.min_valid_fraction for frame in loaded):
@@ -470,7 +493,7 @@ class ScanNetPPOnline(SceneWindowDataset):
             transform_frame(f, self.resolution, self.content_resolution) for f in loaded
         ]
         top, _, left, _ = self.data_transform["padding_tblr"]
-        return dict(
+        result = dict(
             images=torch.from_numpy(np.stack([f["rgb"] for f in loaded]))
             .permute(0, 3, 1, 2)
             .float()
@@ -490,3 +513,10 @@ class ScanNetPPOnline(SceneWindowDataset):
             content_rect=torch.tensor([top, left, *self.content_resolution]),
             supervision=SUPERVISION,
         )
+        if partition is not None:
+            result.update(
+                global_frame_ids=global_chosen,
+                global_frame_indices=torch.tensor([scene["source_indices"][f] for f in global_chosen]),
+                reader_frame_partition=torch.tensor(partition),
+            )
+        return result

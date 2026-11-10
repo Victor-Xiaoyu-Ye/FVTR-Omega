@@ -3,18 +3,19 @@
 import copy
 import json
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from types import SimpleNamespace
 
 from fvtr.data.scannet_windows import (
-    POLICY,
-    EIGHT_POLICY,
+    POLICY_VIEWS,
     fixed_anchors,
-    windows_for_policy,
     geometry_directions,
+    selected_edges,
+    windows_for_policy,
 )
-from fvtr.data.scannetpp import ScanNetPPOnline, load_frame
+from fvtr.data.scannetpp import ScanNetPPOnline, load_frame, load_geometry_frame
 
 from . import dataset_preparation as shared
 from . import scannet_experiment as parent
@@ -34,6 +35,75 @@ PARENT_MANIFEST_SHA = "bf1f6ef8cf74e46532a9661495202a784fcb76224786ed6ae1e71dde5
 MANIFEST = "manifests/scannetpp.json"
 WINDOWS = {v: f"manifests/scannetpp_eval_{v}v.json" for v in (4, 2, 1)}
 FILES = (MANIFEST, *WINDOWS.values(), "audit/multiframe.json", "source/recipe.json")
+SIXTEEN_GEOMETRY = dict(PROTOCOL, directions="all_selected_window_edges_bidirectional")
+GEOMETRY_EDGES_PER_CHUNK = 1024
+
+
+def window_files(views):
+    return {
+        v: f"manifests/scannetpp_eval_{v}v.json" for v in (16, 8, 4, 2, 1) if v <= views
+    }
+
+
+def exclusion_reason(views):
+    return {
+        4: "no_four_view_clique",
+        8: "no_eight_view_connected_window",
+        16: "no_sixteen_view_connected_window",
+    }[views]
+
+
+def geometry_chunk_identity(recipe, name, number):
+    return {
+        "recipe_sha256": fingerprint(recipe),
+        "scene_id": name,
+        "chunk_index": number,
+    }
+
+
+def geometry_chunk_paths(recipe, name, number):
+    suffix = f"{name}/{number:05d}.json"
+    return f"geometry-cache/{fingerprint(recipe)}/{suffix}", f"audit/geometry/{suffix}"
+
+
+def validate_geometry_chunk(chunk, recipe, record, number, edges):
+    shared._checked(chunk, geometry_chunk_identity(recipe, record["id"], number))
+    geometry = chunk["geometry"]
+    if [row["frame_ids"] for row in geometry] != [list(e) for e in edges]:
+        raise ValueError("Sixteen-view selected edge coverage differs")
+    for edge, row in zip(edges, geometry):
+        directions = row["directions"]
+        if [(d["source"], d["target"]) for d in directions] != [(0, 1), (1, 0)]:
+            raise ValueError("Sixteen-view bidirectional geometry coverage differs")
+        for direction in directions:
+            for end in ("source", "target"):
+                frame_id = edge[direction[end]]
+                if (
+                    direction[f"{end}_frame_id"] != frame_id
+                    or direction[f"{end}_ordinal"] != record["source_indices"][frame_id]
+                ):
+                    raise ValueError("Sixteen-view directed frame identity differs")
+            validate_result(direction, recipe["pair_geometry"])
+
+
+def sixteen_counts(rows):
+    counts = {}
+    for split in ("train", "val"):
+        parent_rows = [r for r in rows if r["split"] == split]
+        accepted = [r for r in parent_rows if r["window_count"]]
+        counts[split] = {
+            "parent_scenes": len(parent_rows),
+            "accepted_scenes": len(accepted),
+            "excluded_scenes": len(parent_rows) - len(accepted),
+            "fraction": len(accepted) / max(1, len(parent_rows)),
+            "parent_frames": sum(r["parent_frame_count"] for r in parent_rows),
+            "accepted_scene_frames": sum(r["parent_frame_count"] for r in accepted),
+            "window_frames": sum(r["window_frame_count"] for r in accepted),
+            "window_count": sum(r["window_count"] for r in accepted),
+            "audited_edges": sum(r["audited_edge_count"] for r in accepted),
+            "audited_directions": sum(r["audited_edge_count"] * 2 for r in accepted),
+        }
+    return counts
 
 
 def read_json(path):
@@ -74,14 +144,11 @@ class WindowBuilder:
     def __init__(
         self, source, storage, roots, evaluation_scenes=12, windows_per_scene=4, views=4
     ):
-        if views not in (4, 8):
-            raise ValueError("Only four/eight-view snapshots are supported")
+        if views not in (4, 8, 16):
+            raise ValueError("Only four/eight/sixteen-view snapshots are supported")
         self.views = views
-        self.policy = EIGHT_POLICY if views == 8 else POLICY
-        self.window_files = {
-            v: f"manifests/scannetpp_eval_{v}v.json"
-            for v in ((8, 4, 2, 1) if views == 8 else (4, 2, 1))
-        }
+        self.policy = {v: p for p, v in POLICY_VIEWS.items()}[views]
+        self.window_files = window_files(views)
         self.files = (
             MANIFEST,
             *self.window_files.values(),
@@ -104,6 +171,13 @@ class WindowBuilder:
             "min_eligible_scene_fraction": 0.8,
             "pair_geometry": dict(PROTOCOL),
         }
+        if views == 16:
+            self.recipe.update(
+                schema="fvtr-scannetpp-multiframe-recipe-v4",
+                pair_geometry=dict(SIXTEEN_GEOMETRY),
+                geometry_scope="all_training_and_validation_window_edges",
+                geometry_edges_per_chunk=GEOMETRY_EDGES_PER_CHUNK,
+            )
         self.windows = {
             name: windows_for_policy(self.record(name), self.policy)
             for name in self.descriptors
@@ -129,6 +203,104 @@ class WindowBuilder:
             raise ValueError(f"Parent record differs: {name}")
         return read_json(path)
 
+    def audit_all_edges(self, name, record, windows):
+        """Check every train/val graph edge once, with bounded native geometry RAM."""
+        edges = selected_edges(record, windows)
+        chunks, frames = [], OrderedDict()
+
+        def frame(frame_id):
+            if frame_id not in frames:
+                # Original ordinal gap <=8; keep only nine depth/mask arrays.
+                while len(frames) >= 9:
+                    frames.popitem(last=False)
+                value = load_geometry_frame(
+                    self.storage,
+                    self.manifest["roots"],
+                    name,
+                    record["frame_entries"][frame_id],
+                    record["payload_sha256"][frame_id],
+                )
+                if value["native_valid_fraction"] < 0.1:
+                    raise ValueError(
+                        f"Pinned frame lost native geometry: {name}/{frame_id}"
+                    )
+                frames[frame_id] = value
+            frames.move_to_end(frame_id)
+            return frames[frame_id]
+
+        size = self.recipe["geometry_edges_per_chunk"]
+        for number, start in enumerate(range(0, len(edges), size)):
+            selected = edges[start : start + size]
+            relative, path = geometry_chunk_paths(self.recipe, name, number)
+            identity = geometry_chunk_identity(self.recipe, name, number)
+            local = self.local / relative
+            chunk = shared._read_mirrors(
+                self.storage,
+                self.roots,
+                relative,
+                identity,
+                local,
+                repair=True,
+                immutable=True,
+            )
+            if chunk is None:
+                geometry = []
+                for first, second in selected:
+                    pair = [first, second]
+                    loaded = [frame(first), frame(second)]
+                    directions = [
+                        {
+                            "source": i,
+                            "target": j,
+                            "source_frame_id": pair[i],
+                            "target_frame_id": pair[j],
+                            "source_ordinal": record["source_indices"][pair[i]],
+                            "target_ordinal": record["source_indices"][pair[j]],
+                            **measure_pair(
+                                loaded[i], loaded[j], self.recipe["pair_geometry"]
+                            ),
+                        }
+                        for i, j in ((0, 1), (1, 0))
+                    ]
+                    geometry.append({"frame_ids": pair, "directions": directions})
+                if any(not d["passed"] for row in geometry for d in row["directions"]):
+                    details = {
+                        "scene_id": name,
+                        "recipe_sha256": fingerprint(self.recipe),
+                        "protocol": self.recipe["pair_geometry"],
+                        "geometry": geometry,
+                        "status": "failed_geometry",
+                        "chunk_index": number,
+                        "scope": self.recipe["geometry_scope"],
+                        "source_record_sha256": self.descriptors[name]["record_sha256"],
+                    }
+                    diagnostic = f"window-diagnostics/{fingerprint(self.recipe)}/{name}/{number:05d}.json"
+                    shared._write_dual(
+                        self.storage,
+                        self.roots,
+                        self.local / diagnostic,
+                        diagnostic,
+                        details,
+                    )
+                    raise WindowGeometryError(details)
+                chunk = shared._seal({"identity": identity, "geometry": geometry})
+                shared._write_dual(self.storage, self.roots, local, relative, chunk)
+            validate_geometry_chunk(chunk, self.recipe, record, number, selected)
+            chunks.append(
+                {
+                    "receipt_path": relative,
+                    "path": path,
+                    "content_sha256": chunk["content_sha256"],
+                    "edge_count": len(selected),
+                }
+            )
+            print(
+                f"16-view geometry {name}: {start + len(selected)}/{len(edges)} edges; "
+                "both directions verified",
+                flush=True,
+            )
+        return edges, chunks
+
     def audit_scene(self, name):
         recipe_hash = fingerprint(self.recipe)
         identity = {"recipe_sha256": recipe_hash, "scene_id": name}
@@ -152,6 +324,26 @@ class WindowBuilder:
             else []
         )
         record = self.record(name)
+        if self.views == 16:
+            edges, chunks = self.audit_all_edges(name, record, windows)
+            row = shared._seal(
+                {
+                    "identity": identity,
+                    "scene_id": name,
+                    "split": record["split"],
+                    "window_count": len(windows),
+                    "anchors": anchors,
+                    "geometry": [],
+                    "exclusion": None if windows else exclusion_reason(16),
+                    "geometry_chunks": chunks,
+                    "audited_edge_count": len(edges),
+                    "parent_frame_count": len(record["frames"]),
+                    "window_frame_count": len({f for w in windows for f in w}),
+                    "source_record_sha256": self.descriptors[name]["record_sha256"],
+                }
+            )
+            shared._write_dual(self.storage, self.roots, local, relative, row)
+            return {"scene_id": name, "receipt_path": relative, "cache_hit": False}
         geometry = []
         # Bound live native arrays to one window per worker. Check all 12 directed edges.
         for window in anchors:
@@ -296,7 +488,7 @@ class WindowBuilder:
 
     def write_payload(self, local, recipe, index, refs):
         local = Path(local)
-        rows, descriptors = [], []
+        rows, descriptors, geometry_files = [], [], []
         for ref in refs:
             name = ref["scene_id"]
             row = shared._read_mirrors(
@@ -310,6 +502,33 @@ class WindowBuilder:
             if row is None:
                 raise ValueError(f"Four-view receipt missing: {name}")
             rows.append(row)
+            if self.views == 16:
+                for number, descriptor in enumerate(row["geometry_chunks"]):
+                    relative, path = geometry_chunk_paths(recipe, name, number)
+                    if (
+                        descriptor["path"] != path
+                        or descriptor["receipt_path"] != relative
+                    ):
+                        raise ValueError("Sixteen-view geometry chunk path differs")
+                    chunk = shared._read_mirrors(
+                        self.storage,
+                        self.roots,
+                        relative,
+                        geometry_chunk_identity(recipe, name, number),
+                        local / relative,
+                        repair=True,
+                        require_dual=True,
+                        immutable=True,
+                    )
+                    if (
+                        chunk is None
+                        or chunk["content_sha256"] != descriptor["content_sha256"]
+                    ):
+                        raise ValueError(
+                            f"Sixteen-view geometry chunk missing/different: {name}"
+                        )
+                    atomic_json(local / path, chunk)
+                    geometry_files.append(path)
             if row["window_count"]:
                 record = self.record(name)
                 record["training_windows"] = self.windows[name]
@@ -326,6 +545,8 @@ class WindowBuilder:
                 "accepted_scenes": accepted,
                 "fraction": accepted / max(1, original),
             }
+        if self.views == 16:
+            coverage = sixteen_counts(rows)
         audit = {
             "recipe_sha256": fingerprint(recipe),
             "coverage": coverage,
@@ -333,6 +554,23 @@ class WindowBuilder:
             "selected_evaluation_scenes": self.selected,
             "parent_manifest_sha256": recipe["parent_manifest_sha256"],
         }
+        if self.views == 16:
+            audit["exclusions"] = [
+                {k: row[k] for k in ("scene_id", "split", "exclusion")}
+                for row in rows
+                if row["exclusion"] is not None
+            ]
+            audit["geometry_scope"] = recipe["geometry_scope"]
+            print(
+                json.dumps(
+                    {
+                        "event": "sixteen_view_coverage",
+                        "coverage": coverage,
+                        "exclusions": audit["exclusions"],
+                    }
+                ),
+                flush=True,
+            )
         atomic_json(local / "audit/multiframe.json", audit)
         if len(self.selected) != recipe["evaluation_scenes"] or any(
             v["fraction"] < recipe["min_eligible_scene_fraction"]
@@ -373,7 +611,7 @@ class WindowBuilder:
                 verification={
                     "frame_payload_sha256_checked": True,
                     "cross_view_directions": "audited_graph_bidirectional"
-                    if self.views == 8
+                    if self.views in (8, 16)
                     else "all_12",
                     "geometry_protocol": recipe["pair_geometry"],
                     "source_frame_audit_reused": True,
@@ -384,6 +622,7 @@ class WindowBuilder:
             atomic_json(local / filename, payload)
         atomic_json(local / "source/recipe.json", recipe)
         files = [*self.files, *(f"manifests/{d['record_path']}" for d in descriptors)]
+        files.extend(geometry_files)
         atomic_json(
             local / "bundle.json",
             {
@@ -395,23 +634,54 @@ class WindowBuilder:
         )
 
 
+def validate_sixteen_geometry(local, recipe, record, row):
+    edges = selected_edges(record, record["training_windows"])
+    if (
+        row["audited_edge_count"] != len(edges)
+        or row["parent_frame_count"] != len(record["frames"])
+        or row["window_frame_count"]
+        != len({f for w in record["training_windows"] for f in w})
+        or row["geometry"] != []
+    ):
+        raise ValueError("Sixteen-view full-window geometry counts differ")
+    size = recipe["geometry_edges_per_chunk"]
+    chunks = row["geometry_chunks"]
+    if len(chunks) != (len(edges) + size - 1) // size:
+        raise ValueError("Sixteen-view geometry chunks incomplete")
+    for number, descriptor in enumerate(chunks):
+        relative, path = geometry_chunk_paths(recipe, record["id"], number)
+        if descriptor["path"] != path or descriptor["receipt_path"] != relative:
+            raise ValueError("Sixteen-view geometry chunk path differs")
+        chunk = read_json(local / path)
+        selected = edges[number * size : (number + 1) * size]
+        if chunk["content_sha256"] != descriptor["content_sha256"] or descriptor[
+            "edge_count"
+        ] != len(selected):
+            raise ValueError("Sixteen-view geometry chunk descriptor differs")
+        validate_geometry_chunk(chunk, recipe, record, number, selected)
+
+
 def validate_payload(local, recipe):
     local = Path(local)
     policy = recipe.get("window_policy")
-    views_count = 8 if policy == EIGHT_POLICY else 4
+    views_count = POLICY_VIEWS.get(policy, 4)
     expected_schema = (
-        "fvtr-scannetpp-multiframe-recipe-v3"
-        if views_count == 8
-        else "fvtr-scannetpp-multiframe-recipe-v2"
+        f"fvtr-scannetpp-multiframe-recipe-v{ {4: 2, 8: 3, 16: 4}[views_count] }"
     )
-    window_files = {
-        v: f"manifests/scannetpp_eval_{v}v.json"
-        for v in ((8, 4, 2, 1) if views_count == 8 else (4, 2, 1))
-    }
+    files = window_files(views_count)
     if (
         recipe.get("schema") != expected_schema
-        or policy not in (POLICY, EIGHT_POLICY)
-        or recipe.get("pair_geometry") != PROTOCOL
+        or policy not in POLICY_VIEWS
+        or recipe.get("pair_geometry")
+        != (SIXTEEN_GEOMETRY if views_count == 16 else PROTOCOL)
+        or (
+            views_count == 16
+            and (
+                recipe.get("geometry_scope")
+                != "all_training_and_validation_window_edges"
+                or recipe.get("geometry_edges_per_chunk") != GEOMETRY_EDGES_PER_CHUNK
+            )
+        )
     ):
         raise ValueError("Unsupported four-view visibility recipe")
     if read_json(local / "source/recipe.json") != recipe:
@@ -431,13 +701,7 @@ def validate_payload(local, recipe):
         if (name in descriptors) != (row["window_count"] > 0):
             raise ValueError("Four-view exclusions differ")
         if row["exclusion"] != (
-            None
-            if row["window_count"]
-            else (
-                "no_eight_view_connected_window"
-                if views_count == 8
-                else "no_four_view_clique"
-            )
+            None if row["window_count"] else exclusion_reason(views_count)
         ):
             raise ValueError("Four-view exclusion reason differs")
     coverage = {}
@@ -449,6 +713,16 @@ def validate_payload(local, recipe):
             "accepted_scenes": accepted,
             "fraction": accepted / max(1, original),
         }
+    if views_count == 16:
+        coverage = sixteen_counts(list(rows.values()))
+        if audit.get("geometry_scope") != recipe["geometry_scope"] or audit.get(
+            "exclusions"
+        ) != [
+            {k: row[k] for k in ("scene_id", "split", "exclusion")}
+            for row in rows.values()
+            if row["exclusion"] is not None
+        ]:
+            raise ValueError("Sixteen-view coverage/exclusion evidence differs")
     if coverage != audit["coverage"]:
         raise ValueError("Four-view coverage statistics differ")
     if any(
@@ -478,7 +752,12 @@ def validate_payload(local, recipe):
                 if desc["id"] in recipe["selected_evaluation_scenes"]
                 else []
             )
-            if row["anchors"] != anchors or len(row["geometry"]) != len(anchors):
+            if row["anchors"] != anchors:
+                raise ValueError("Four-view fixed anchors differ")
+            if views_count == 16:
+                validate_sixteen_geometry(local, recipe, record, row)
+                continue
+            if len(row["geometry"]) != len(anchors):
                 raise ValueError("Four-view fixed anchors differ")
             for ids, geometry in zip(anchors, row["geometry"]):
                 directions = geometry["directions"]
@@ -503,7 +782,7 @@ def validate_payload(local, recipe):
         selected
     ):
         raise ValueError("Four-view evaluation scene coverage differs")
-    for views, filename in window_files.items():
+    for views, filename in files.items():
         payload = read_json(local / filename)
         expected = [
             {"scene_id": n, "frame_ids": w[:views]}

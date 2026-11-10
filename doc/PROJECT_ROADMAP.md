@@ -1,5 +1,23 @@
 # 项目总路线与推进台账
 
+## 2026-11-10实现复核：全部64卡投入唯一原生16帧主实验
+
+本节覆盖下方拆资源建议。执行[主实验协议](EXPERIMENT_MAIN16_V17.md)：
+新campaign main16_20261110_01，完整权重初始化、新优化器/调度/RNG/样本流；
+八帧只有final64的本地证据，集群若无验收final2000则立即用固定joint4 final1800，不等待八帧长训。
+最新补充要求将独立Scene Token、High-Res Memory与固定节点内SP一并接入，不是仅扩帧。
+保持官方FastViTHD+Ω24组48block、CameraHead跨帧语义和所有已有恢复路径联合训练；本轮不加cache/ADS。
+
+本轮推进16帧窗口/reader/所有训练选边几何审计/原split/旧锚点保留、八节点分片准备、
+DDP桶复用/及时清grad、保存恢复容量测试、测量预算封存、64rank真实64步后自动长训及独立评测。
+候选固定SP8/DP8/accum4，有效32个逻辑场景/更新；不是64个独立场景。
+reader/编码器/稠密head/Ω Query与MLP按帧分片，跨卡只交换K/V、memory和camera prefix。
+独立8个scene tokens条件化Ω和DPT，每帧64个learned memory queries读取原生S2/S3，无先验平均池化。
+原Ω19个global层仍保留；不把新增scene分支称为全局attention替换。新模块严格白名单初始化。
+CPU/Gloo数学验证与真实父模型NPU等价门禁分开，失败后不自动改变拓扑/帧数/分辨率。
+所有集群容量、真实数据覆盖、64rank完成与最终质量增益仍待作业实测；CPU验证不是这些证据。
+本轮不启动其他实验，不改写任何旧run，不更新运行中集群源码。
+
 ## 2026-11-09短期资源：8节点64卡，仅几天
 
 建议按[投稿前48–72小时排期](SUBMISSION_SPRINT_64_NPU.md)并行主线、encoder/token控制、

@@ -1,5 +1,16 @@
 # FVTR-Omega
 
+**2026-11-10完整主实验：全部64卡，原生16真实帧＋独立Scene Token＋High-Res Memory＋固定SP。**
+执行入口与验收边界见[main16协议](doc/EXPERIMENT_MAIN16_V17.md)，配置为
+[scannetpp_main16_v17.yaml](configs/scannetpp_main16_v17.yaml)，启动入口为
+[train_main16_v17.sh](scripts/cluster/train_main16_v17.sh)。候选SP8/DP8/accum4，有效32场景/更新；
+原Ω24组和CameraHead保留预训练权重；encoder/head/Ω Query和MLP本地计算，跨卡通信K/V与相机prefix。
+64个learned query读取原生S2/S3，8个scene token条件化几何主干和DPT。原19个global层仍保留。
+严格新模块初始化、先等价/容量再全量准备、真实64步自动续训；不得静默降帧/降分辨率/切拓扑。
+本地CPU/Gloo证据不等于910B容量、64rank训练完成或质量有效；暂无本轮集群结果。
+接手修复及已通过测试的范围见[实现审查](doc/REVIEW_MAIN16_IMPLEMENTATION.md)。
+此决定覆盖下文旧资源拆分与“16/SP/Memory待后续”的执行建议；历史结果及run身份保持不变。
+
 2026-11-09：[四帧测速、八帧pilot与404复盘](doc/RESULT_QUALITY_V16_PILOT8.md)。
 joint4四帧P50=312.789ms；八帧已训练64步，训练峰值35.142GiB/reserved63.851%，用户日志确认gate通过。
 自动续训进入输入复核，末尾没有退出原因。首次发布去除对未上传对象的反复读取，保留双份完整SHA，

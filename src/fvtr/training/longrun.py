@@ -11,7 +11,7 @@ import threading
 import time
 
 
-def source_fingerprint(project=None, scientific_only=False):
+def source_fingerprint(project=None, scientific_only=False, *, include_inventory=False):
     project = Path(project or Path(__file__).resolve().parents[3])
     files = []
     for directory in ("src", "scripts", "third_party", "configs"):
@@ -22,18 +22,23 @@ def source_fingerprint(project=None, scientific_only=False):
         )
     files.extend(project / name for name in ("requirements.txt", "pyproject.toml"))
     if scientific_only:
-        prefixes = ("src/fvtr/models/", "src/fvtr/data/", "third_party/")
+        prefixes = (
+            "src/fvtr/models/", "src/fvtr/data/", "src/fvtr/parallel/", "third_party/"
+        )
         names = {
             "src/fvtr/geometry.py",
             "src/fvtr/losses.py",
             "src/fvtr/detail_losses.py",
             "src/fvtr/quality_losses.py",
+            "src/fvtr/sp_geometry.py",
+            "src/fvtr/sp_losses.py",
             "src/fvtr/training/quality.py",
             "src/fvtr/training/quality_diagnostics.py",
             "src/fvtr/pose_metrics.py",
             "src/fvtr/training/optimizer.py",
             "src/fvtr/training/trainer.py",
             "src/fvtr/training/runtime.py",
+            "src/fvtr/training/scene_parallel.py",
             "src/fvtr/training/memory.py",
             "src/fvtr/training/evaluation.py",
             "src/fvtr/training/evaluation_groups.py",
@@ -49,12 +54,28 @@ def source_fingerprint(project=None, scientific_only=False):
             or p.relative_to(project).as_posix() in names
         ]
     digest = hashlib.sha256()
+    inventory = []
     for path in sorted(files):
         name = path.relative_to(project).as_posix().encode()
         payload = path.read_bytes().replace(b"\r\n", b"\n")
+        file_hash = hashlib.sha256(payload)
         digest.update(len(name).to_bytes(8, "big") + name)
-        digest.update(hashlib.sha256(payload).digest())
-    return dict(sha256=digest.hexdigest(), files=len(files), version=1)
+        digest.update(file_hash.digest())
+        if include_inventory:
+            inventory.append(
+                dict(
+                    path=name.decode(),
+                    sha256=file_hash.hexdigest(),
+                    normalized_bytes=len(payload),
+                )
+            )
+    result = dict(sha256=digest.hexdigest(), files=len(files), version=1)
+    if include_inventory:
+        result["inventory"] = inventory
+        result["normalization"] = (
+            "CRLF-to-LF; relative POSIX paths; no node-local paths"
+        )
+    return result
 
 
 def loader_options(config):
@@ -214,6 +235,10 @@ def resource_report(
     if data_config and train_config and Path("/dev/shm").is_dir():
         h, w = data_config["resolution"]
         views = max(data_config.get("view_counts") or [data_config["views"]])
+        sp_size = getattr(model, "scene_parallel_size", 1)
+        if views % sp_size:
+            raise ValueError("Loader scene size must divide evenly over SP owners")
+        views //= sp_size
         processes = int(os.getenv("LOCAL_WORLD_SIZE", "1"))
         prefetched = (
             train_config["workers"] * train_config.get("prefetch_factor", 2) + 2
@@ -224,6 +249,7 @@ def resource_report(
         report.update(
             shared_memory_required_bytes=shm_needed, shared_memory_free_bytes=shm_free
         )
+        report["loader_frames_per_owner"] = views
         if shm_free < shm_needed:
             raise OSError(
                 f"Insufficient /dev/shm for loader prefetch: {json.dumps(report)}"

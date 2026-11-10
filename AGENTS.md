@@ -1,5 +1,31 @@
 # Working agreement
 
+2026-11-10 reviewed implementation OVERRIDES the split-resource sprint below: ALL
+8 nodes / 64 Ascend910B cards belong to ONE native16 full-accepted-data joint
+experiment. Read doc/EXPERIMENT_MAIN16_V17.md and the latest context/roadmap first.
+Normal checkout remains /cache/yexiaoyu/FVTR-Omega; do not mutate an active job's
+source. New campaign main16_20261110_01 is weights-only initialization, NOT a
+world24 resume. Accept joint8 only with final2000 + full completion evidence;
+otherwise use user-pinned joint4 final1800 SHA d3dfac9f...f885df. Never accept
+pilot final64 as convergence. Keep original1/2/4/8 anchors and separate16 SHA.
+Latest user correction REQUIRES independent Scene Tokens + High-Res Memory +
+fixed node-local SP, not just extending views. Candidate: SP8/DP8/accum4 =32
+logical scenes/update; SP2/4/8 are explicit supported layouts, not fallbacks.
+Reader/encoder/dense heads and Omega queries/MLPs are frame-local. Attention
+gathers K/V; only final17prefix and the small CameraHead computation replicate.
+Eight independent scene tokens are separate from the existing17 prefix tokens;
+64 learned queries read native S2/S3 with Fourier coordinates (no8x8 avg pool).
+Scene tokens condition Omega layers4/11/17 and DPT; original19 global layers stay.
+New version2 modules add818048 parameters, zero residual init. No cache/ADS.
+Full-model trusted4 center-crop SP1/SP2 + realOmega SP4/8 fixtures precede native16 capacity,
+then real64rank pilot. No silent topology, frame-count or resolution fallback.
+Capacity uses real SP8 loss/model paths, not replicatedSP1 training. Mainline
+local implementation / CPU tests / real910B capacity /64rank training /
+quality gain must be reported separately. Old scientific-source resumes remain
+bound to their old source; keep all old run and checkpoint identities immutable.
+
+All dated entries below are historical; the final steering above takes precedence.
+
 2026-11-09 user has8 nodes/64 NPUs for only a few days. Read
 doc/SUBMISSION_SPRINT_64_NPU.md: proposed48–72h parallel main/control/evaluation/
 ablation allocation, not an implemented or launched suite. Preserve original8v
