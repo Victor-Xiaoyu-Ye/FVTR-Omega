@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import sys
 import time
 from unittest.mock import patch
 
@@ -15,11 +16,16 @@ from test_capacity_preflight import TinySPModel
 from fvtr.training.runtime import Runtime
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 
 
 class GateModel(TinySPModel):
+    def __init__(self):
+        super().__init__()
+        self.adapter = torch.nn.Identity()
+
     def forward(self, images, quality_auxiliary=False):
-        prediction = super().forward(images)
+        prediction = super().forward(self.adapter(images))
         prediction["quality_coarse_depth"] = prediction["depth"]
         return prediction
 
@@ -87,7 +93,9 @@ def _worker(rank, directory, port):
                 return_value={"verified_source": {"sha256": "test-parent"}},
             ),
         ):
-            result = entry.trusted_four(config, trusted, runtime, Path(directory))
+            result = entry.trusted_four(
+                config, trusted, runtime, Path(directory), Path(directory) / "reports"
+            )
         (Path(directory) / f"rank{rank}.json").write_text(json.dumps(result))
     finally:
         runtime.close()
@@ -115,3 +123,11 @@ def test_trusted_gate_two_updates_gradient_adam_and_restoration(tmp_path):
         result = json.loads((tmp_path / f"rank{rank}.json").read_text())
         assert result["passed"] and result["updates"] == 2
         assert result["checks"][-1] == "exact_save_restore_then_next_update"
+        for step in (1, 2):
+            comparison = json.loads(
+                (
+                    tmp_path / "reports" / f"comparison_step{step}_rank_{rank:05d}.json"
+                ).read_text()
+            )
+            assert comparison["passed"] and comparison["gradients_checked"]
+            assert comparison["forward"]["boundaries"]["adapter"]["passed"]

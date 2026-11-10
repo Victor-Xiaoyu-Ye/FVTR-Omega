@@ -7,7 +7,9 @@ Only model/train/initialization from --config are read before 16v preparation.
 
 import argparse
 import copy
+from contextlib import nullcontext
 import gc
+import json
 import os
 from pathlib import Path
 import shutil
@@ -15,7 +17,6 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import numpy as np
 import torch
 import torch.distributed as dist
 import yaml
@@ -39,8 +40,8 @@ from fvtr.training.memory import configure_memory_policy, record_runtime_failure
 from fvtr.training.optimizer import build_optimizer
 from fvtr.training.runtime import Runtime
 from fvtr.training.trainer import move
-
-RTOL, ATOL = 1e-4, 1e-5
+from sp_gate_compare import ATOL, RTOL, close, strict_fp32
+from sp_gate_trace import ForwardTrace
 
 
 def collective(runtime, label, action, *args, **kwargs):
@@ -50,8 +51,12 @@ def collective(runtime, label, action, *args, **kwargs):
     except Exception as exc:
         error = f"rank={runtime.rank} {type(exc).__name__}: {exc}"
     errors = runtime.all_objects(error)
-    if any(errors):
-        raise RuntimeError(f"{label}: {errors}")
+    failed = [error for error in errors if error is not None]
+    if failed:
+        raise RuntimeError(
+            f"{label}: {len(failed)}/{len(errors)} ranks failed; "
+            f"first errors: {failed[:3]}; see rank-local diagnostic JSON"
+        )
     return value
 
 
@@ -63,49 +68,6 @@ def cpu(value):
     if isinstance(value, (tuple, list)):
         return type(value)(cpu(v) for v in value)
     return value
-
-
-def close(actual, expected, name, *, exact=False, differences=None):
-    if torch.is_tensor(expected):
-        actual = actual.detach().cpu()
-        if actual.shape != expected.shape or actual.dtype != expected.dtype:
-            raise AssertionError(f"{name}: tensor metadata differs")
-        torch.testing.assert_close(
-            actual,
-            expected,
-            rtol=0 if exact else RTOL,
-            atol=0 if exact else ATOL,
-            msg=name,
-        )
-        if differences is not None:
-            if not actual.numel():
-                error = 0.0
-            elif actual.dtype == torch.bool:
-                error = float((actual != expected).any())
-            else:
-                error = float((actual - expected).abs().max())
-            category = name.split(".", 1)[0]
-            row = differences.setdefault(
-                category, dict(max_abs=0.0, tensor=name, compared_tensors=0)
-            )
-            row["compared_tensors"] += 1
-            if error > row["max_abs"]:
-                row.update(max_abs=error, tensor=name)
-    elif isinstance(expected, np.ndarray):
-        if not np.array_equal(actual, expected):
-            raise AssertionError(f"{name}: arrays differ")
-    elif isinstance(expected, dict):
-        if actual.keys() != expected.keys():
-            raise AssertionError(f"{name}: keys differ")
-        for key in expected:
-            close(actual[key], expected[key], f"{name}.{key}", exact=exact)
-    elif isinstance(expected, (tuple, list)):
-        if len(actual) != len(expected):
-            raise AssertionError(f"{name}: lengths differ")
-        for i, (a, e) in enumerate(zip(actual, expected)):
-            close(a, e, f"{name}.{i}", exact=exact)
-    elif actual != expected:
-        raise AssertionError(f"{name}: values differ")
 
 
 def average_gradients(model, runtime):
@@ -123,10 +85,13 @@ def average_gradients(model, runtime):
             raise FloatingPointError(f"Nonfinite gradient: {name}")
 
 
-def one_step(model, optimizer, scheduler, batch, runtime, config, parallel=None):
+def one_step(
+    model, optimizer, scheduler, batch, runtime, config, parallel=None, trace=None
+):
     optimizer.zero_grad(set_to_none=True)
     # No autocast here: compare the unchanged mathematical operation in FP32.
-    prediction = model(batch["images"], quality_auxiliary=True)
+    with trace if trace is not None else nullcontext():
+        prediction = model(batch["images"], quality_auxiliary=True)
     weights = config["train"].get("loss_weights")
     if parallel is None:
         loss, metrics, target = reconstruction_loss(
@@ -178,20 +143,53 @@ def save_local(runtime, path, value):
     return digest
 
 
-def verify_prediction(result, expected, gradients, model, parallel):
-    for key, value in result["prediction"].items():
-        close(
-            value,
-            expected["result"]["prediction"][key][:, parallel.frame_slice(4)],
-            key,
-        )
-    for key in ("loss", "metrics", "scale"):
-        close(result[key], expected["result"][key], key)
-    close(
-        {n: p.grad for n, p in model.named_parameters() if p.requires_grad},
-        gradients,
-        "gradients",
+def verify_prediction(result, expected, gradients, model, parallel, report_path, trace):
+    report = dict(
+        passed=False,
+        comparisons={},
+        gradients_check_started=False,
+        gradients_checked=False,
+        forward=trace.report(),
     )
+    errors = []
+    pairs = [
+        (key, value, expected["result"]["prediction"][key][:, parallel.frame_slice(4)])
+        for key, value in result["prediction"].items()
+    ]
+    pairs += [
+        (key, result[key], expected["result"][key])
+        for key in ("loss", "metrics", "scale")
+    ]
+    try:
+        # Record every output, loss and scale before failing. Do not misreport a
+        # depth failure as proof that gradients have also failed comparison.
+        for key, actual, reference in pairs:
+            try:
+                close(actual, reference, key, differences=report["comparisons"])
+            except AssertionError as exc:
+                errors.append(str(exc))
+        if errors:
+            report["comparison_errors"] = errors
+            raise AssertionError(
+                f"{len(errors)} output/loss/scale comparisons failed; "
+                f"first boundary={report['forward']['first_outside_tolerance']}; "
+                f"details={report_path}; first failure: {errors[0]}"
+            )
+        if trace.errors or report["forward"]["missing_boundaries"]:
+            raise AssertionError(f"Incomplete forward diagnostic: {report['forward']}")
+        report["gradients_check_started"] = True
+        close(
+            {n: p.grad for n, p in model.named_parameters() if p.requires_grad},
+            gradients,
+            "gradients",
+        )
+        report["gradients_checked"] = True
+        report["passed"] = True
+    except Exception as exc:
+        report["error"] = str(exc)
+        raise
+    finally:
+        atomic_json(report_path, report)
 
 
 def verify_state(model, optimizer, scheduler, expected, runtime=None):
@@ -211,7 +209,7 @@ def verify_state(model, optimizer, scheduler, expected, runtime=None):
         )
 
 
-def trusted_four(config, trusted, runtime, root):
+def trusted_four(config, trusted, runtime, root, output):
     if trusted["data"]["views"] != 4:
         raise ValueError("Trusted comparison requires original four-frame protocol")
     data = {
@@ -311,6 +309,7 @@ def trusted_four(config, trusted, runtime, root):
     with model.scene_parallel_disabled():
         batch = move(batch_cpu, runtime.device)
         for step in (1, 2):
+            trace = ForwardTrace(model)
             result = collective(
                 runtime,
                 f"SP1 reference step{step}",
@@ -321,7 +320,12 @@ def trusted_four(config, trusted, runtime, root):
                 batch,
                 runtime,
                 config,
+                trace=trace,
             )
+            trace_path = root / f"forward{step}.pt"
+            collective(runtime, "SP1 forward diagnostic capture", trace.require_capture)
+            trace_sha = save_local(runtime, trace_path, trace.values)
+            del trace
             gradients = {
                 n: p.grad for n, p in model.named_parameters() if p.requires_grad
             }
@@ -340,7 +344,9 @@ def trusted_four(config, trusted, runtime, root):
                     scheduler=scheduler.state_dict(),
                 ),
             )
-            reference_files.append((path, digest, gradients_path, gradient_sha))
+            reference_files.append(
+                (path, digest, gradients_path, gradient_sha, trace_path, trace_sha)
+            )
         del batch, result
     optimizer.state.clear()
     if sha256(initial) != initial_sha:
@@ -354,9 +360,19 @@ def trusted_four(config, trusted, runtime, root):
         optimizer, lambda s: 1 / (1 + s * 0.1)
     )
     batch = move(shard_scene_batch(batch_cpu, parallel), runtime.device)
-    for step, (path, digest, gradient_path, gradient_sha) in enumerate(
-        reference_files, start=1
-    ):
+    for step, (
+        path,
+        digest,
+        gradient_path,
+        gradient_sha,
+        trace_path,
+        trace_sha,
+    ) in enumerate(reference_files, start=1):
+        if sha256(trace_path) != trace_sha:
+            raise ValueError("Diagnostic forward reference bytes changed")
+        trace = ForwardTrace(
+            model, reference=load_trusted_cpu(trace_path), parallel=parallel
+        )
         result = collective(
             runtime,
             f"SP2 step{step}",
@@ -368,6 +384,7 @@ def trusted_four(config, trusted, runtime, root):
             runtime,
             config,
             parallel,
+            trace,
         )
         if sha256(path) != digest or sha256(gradient_path) != gradient_sha:
             raise ValueError("Diagnostic reference bytes changed")
@@ -382,8 +399,10 @@ def trusted_four(config, trusted, runtime, root):
             gradients,
             model,
             parallel,
+            output / f"comparison_step{step}_rank_{runtime.rank:05d}.json",
+            trace,
         )
-        del gradients, result
+        del gradients, result, trace
         commit_update(model, optimizer, scheduler, config)
         collective(
             runtime,
@@ -511,12 +530,23 @@ def main():
             ),
             "SP gate identity",
         )
+        stage = "strict_fp32_setup"
+        precision = collective(rt, stage, strict_fp32, rt.device)
+        atomic_json(output / f"precision_rank_{rt.rank:05d}.json", precision)
+        rt.require_consensus(precision["after"], "Strict FP32 precision")
+        if rt.rank == 0:
+            print("[SP precision] " + json.dumps(precision), flush=True)
         if rt.local_rank == 0:
-            temporary = tempfile.TemporaryDirectory(prefix=".sp-gate-", dir=output)
+            # The launcher publishes output.parent. Large disposable model/Adam
+            # snapshots belong in its already-excluded cache, never in the report
+            # directory where its watcher could upload partially written tensors.
+            scratch = output.parent / ".checkpoint-cache"
+            scratch.mkdir(parents=True, exist_ok=True)
+            temporary = tempfile.TemporaryDirectory(prefix="sp-gate-", dir=scratch)
         roots = rt.all_objects(temporary.name if temporary else None)
         root = Path(roots[rt.rank - rt.local_rank])
         stage = "trusted4_sp1_sp2"
-        checks = [trusted_four(cfg, trusted, rt, root)]
+        checks = [trusted_four(cfg, trusted, rt, root, output)]
         for size in (4, 8):
             stage = f"fixture_sp{size}"
             parallel = create_scene_parallel(size, local_world_size=8)
@@ -534,6 +564,7 @@ def main():
                 source_sha256=cfg["initialization"]["expected_source_sha256"],
                 checks=checks,
                 tolerances=dict(rtol=RTOL, atol=ATOL),
+                precision_policy=precision,
                 device=rt.device.type,
             ),
         )

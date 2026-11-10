@@ -13,7 +13,11 @@ import torch
 
 
 def rebuild_cpu(storage, offset, size, stride, requires_grad, hooks, npu_format):
-    if storage.device.type != "cpu" or not isinstance(npu_format, (int, bool)):
+    # Legacy records still require TypedStorage to recover dtype/element offset.
+    # Inspect its backing storage as upstream does; TypedStorage.device emits a
+    # deprecation warning. Do not replace the reconstruction's typed argument.
+    backing = getattr(storage, "_untyped_storage", storage)
+    if backing.device.type != "cpu" or not isinstance(npu_format, (int, bool)):
         raise ValueError("Only CPU-backed NPU checkpoint tensor records are supported")
     return torch._utils._rebuild_tensor_v2(
         storage, offset, size, stride, requires_grad, hooks

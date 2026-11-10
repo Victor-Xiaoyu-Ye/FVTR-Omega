@@ -1,5 +1,13 @@
 # Working agreement
 
+2026-11-10 main16 device preflight stopped at SP2 depth comparison on all64 ranks,
+before native16 capacity or training. See doc/EXPERIMENT_MAIN16_V17.md: the gate now
+explicitly disables NPU HF32 in its own process and saves numeric/boundary evidence;
+rtol1e-4/atol1e-5 and BF16 training remain unchanged. Root cause still needs910B
+readback; CPU full-base-weight SP2 passes, not trained-parent/HCCL proof. Legacy
+TypedStorage warning was removed without changing tensor dtype/offset/stride.
+Retry preflight-only failure with fresh CAPACITY_ATTEMPT_ID, RESUME=0, same entry.
+
 2026-11-10 latest user correction/result review takes precedence over the older
 implementation description below. Scene Tokens are intended to REPLACE much of
 dense cross-frame attention and reduce SP communication. Current v17 retains19

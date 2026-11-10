@@ -1,5 +1,19 @@
 # Project context
 
+## Main16 SP preflight diagnostics, 2026-11-10
+
+八节点作业停在可信4帧SP1/SP2首步的depth比较；尚未进入原生16帧容量/正式训练。
+旧assert的msg覆盖了torch的数值详情，因此无法凭原日志判定差异量级或具体根因。
+等价检查现显式关闭NPU conv/matmul HF32、设置must_keep_origin_dtype并记录回读；
+只影响独立检查进程，不改正式BF16训练。RTOL=1e-4/ATOL=1e-5不变。
+scripts/sp_gate_compare.py与sp_gate_trace.py保存逐rank输出/loss/scale误差、首个超阈值边界，
+以及梯度是否实际完成比较；hooks在反向前移除，中间层差异只用于定位，不另设准入门槛。
+临时模型/Adam/激活文件放launcher已排除的.checkpoint-cache，JSON证据继续双写。
+npu_checkpoint仅改用底层UntypedStorage查询device，保留typed重建所需dtype/offset/stride。
+完整Apple/Ω基座＋新模块的双进程CPU前向检查：depth最大差5.96e-7，88处记录均通过；
+本机无已训父权重/NPU，不能据此声称910B根因已证实或设备门禁已通过。
+预检失败且仅launcher产物可保持campaign、RESUME=0，更换CAPACITY_ATTEMPT_ID后重试原入口。
+
 ## V16 joint8 final2000 reviewed, 2026-11-10
 
 见[最终八帧复盘](doc/RESULT_QUALITY_V16_FINAL8.md)：连续2000步、rank0完成/双写及review匹配，

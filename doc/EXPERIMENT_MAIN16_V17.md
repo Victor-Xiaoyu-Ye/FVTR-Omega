@@ -79,6 +79,35 @@ receipt、逐文件源码SHA与新模块初始化清单落盘；不能`strict=Fa
 所有CPU阶段沿用全卡keepalive，短摘要输出，NPU计算开始前完成释放。旧run、快照、断点保持不变。
 无法访问的外部数据/OBS与真实910B结果由上述集群检查产生；本机没有这些设备访问证据。
 
+### 2026-11-10 SP2 depth未通过的处理
+
+首个集群尝试在可信4帧SP2 step1的depth比较失败，64rank均报同类错误。
+原脚本`msg=name`覆盖了assert_close详情，不能据此判断误差是1e-6还是明显错位，
+也不能声称梯度比较已经失败：检查先停在depth。正式16帧训练尚未开始。
+
+修正检查进程的精度契约：关闭NPU conv/matmul HF32，设置ACL_PRECISION_MODE为
+must_keep_origin_dtype，回读验证。仅禁用autocast不够；
+[torch_npu 2.7.1官方实现](https://github.com/Ascend/pytorch/blob/v2.7.1/torch_npu/npu/npu_config.py)
+中conv HF32默认开启。此缺口可能影响不同batch大小的数值比较，尚不能确认为本次唯一根因。
+比较仍使用rtol=1e-4/atol=1e-5；BF16容量与正式训练是后续独立进程，不继承本诊断设置。
+
+每个`launcher/nodeN/sp-gate-<CAPACITY_ATTEMPT_ID>/`保存：
+
+- `precision_rank_*.json`：检查前/后的精度开关；rank0也打印短摘要。
+- `comparison_step1_rank_*.json`及step2：输出/loss/尺度误差、超差元素数、实际/预期值，
+  encoder、adapter、各frame/inter-frame子层、Camera/DPT等边界的首个超差位置。
+- `gradients_check_started`/`gradients_checked`区分未执行、失败与全部完成；
+  同一步梯度/Adam/恢复检查继续沿用原要求，中间层trace不单独决定是否通过。
+
+trace仅观察前向，反向前移除hooks；大临时tensor放同节点`.checkpoint-cache`，
+避免日志发布器扫描/上传未写完的模型与Adam文件。小JSON仍进入原双写链路。
+TypedStorage弃用提醒来自旧NPU序列化记录；现在通过底层storage查询device，
+没有把原typed参数替换掉，dtype、offset、stride和共享storage保持不变。
+
+本地额外执行完整Apple/Ω基座＋新模块、256×448四帧的CPU/Gloo双进程前向对照，
+深度最大绝对差5.96e-7、pose编码最大差1.19e-7，88处诊断记录均通过。
+这是基座权重的CPU验证，不是已训父权重或910B/HCCL的通过证明。
+
 ## 启动与恢复
 
 在所有worker沿用原checkout，拉取同一提交后运行同一条命令。不能边跑边更新源码。
@@ -98,6 +127,10 @@ run自动命名`scannetpp_main16_v17_main16_20261110_01`，不要覆盖RUN_NAME/
 中断恢复使用同campaign、同源码，`RESUME=1 START_STAGE=pilot`继续未完成pilot；
 已通过64门槛则用`RESUME=1 START_STAGE=train`。准备attempt换`INPUT_ATTEMPT_SUFFIX=02`，已有正确cache复用。
 容量失败重试使用新`CAPACITY_ATTEMPT_ID`，不要覆盖失败证据；若修改科学配置/源码，必须新campaign。
+本次仅SP预检失败、run中只有launcher产物时，在全部worker更新到同一修复提交，保持
+原campaign与`RESUME=0 START_STAGE=pilot`，额外设置
+`CAPACITY_ATTEMPT_ID=main16_20261110_01_capacity_02`后重跑原命令即可。
+不要用`RESUME=1`恢复这个尚无训练checkpoint的尝试，也无需删除已有数据/权重缓存。
 已训练完成仅重做review用`START_STAGE=review`；仅测速用`START_STAGE=measure`和新的`MEASURE_ATTEMPT_ID`。
 测速两个run名含`sp1`/`sp8`，不会互相覆盖。
 
