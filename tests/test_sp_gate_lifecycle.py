@@ -87,7 +87,7 @@ def _worker(rank, directory, port, corrupt):
     def check_gradients(model, expected):
         if corrupt and rank == 0:
             # Corrupt only one rank AFTER world reduction. Every peer must still
-            # record state and reject collectively before step2, without a hang.
+            # record both finite updates and reject collectively, without a hang.
             model.value.grad.mul_(2)
         return compare(model, expected)
 
@@ -147,15 +147,19 @@ def test_trusted_gate_two_updates_gradient_adam_and_restoration(tmp_path, corrup
         if corrupt:
             assert (
                 not result["passed"]
-                and "SP2 complete step1: 1/2 ranks failed" in result["error"]
+                and "SP2 complete two updates:" in result["error"]
+                and "step1:" in result["error"]
             )
             assert (
                 tmp_path / "reports" / f"state_step1_rank_{rank:05d}.json"
             ).is_file()
-            assert not (
+            assert (
                 tmp_path / "reports" / f"comparison_step2_rank_{rank:05d}.json"
             ).exists()
-            assert not (tmp_path / "sp2-resume.pt").exists()
+            assert (tmp_path / "reports" / f"state_step2_rank_{rank:05d}.json").exists()
+            assert (
+                tmp_path / "sp2-resume.pt"
+            ).exists()  # Disposable, not a training ckpt.
             continue
         assert result["passed"] and result["updates"] == 2
         assert result["checks"][-1] == "exact_save_restore_then_next_update"

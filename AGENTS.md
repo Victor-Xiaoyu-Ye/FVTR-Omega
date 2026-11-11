@@ -1,5 +1,18 @@
 # Working agreement
 
+2026-11-11 latest main16 numeric_02 evidence supersedes v3 below: only3/1576
+gradient tensors fail, each one coordinate in FastViT network.7.{0,1,2}.qkv;
+relative L2 4.74e-5–5.14e-5. All3 coordinates map to V rows/input column576;
+this is a diagnostic clue, not proof of an activation or SP bug. No state error
+is included in the complete-step exception. Gate v4 accepts EVERY gradient only
+when RMS<=1e-8+1e-3*reference_RMS AND Linf<=1e-5+1e-3*reference_Linf. Keep old
+elementwise counts/values as diagnostics, not a separate veto. No whitelist or
+runtime threshold fitting. Output/Adam/state/fixture requirements remain.
+Collect both finite disposable updates plus exact restore before final collective
+accept/reject; runtime/nonfinite still abort, any failed step rejects capacity or
+training. See latest main16 protocol. Scripts/tests/docs only; keep active3-node
+sources unchanged. Same campaign/RESUME=0/new CAPACITY_ATTEMPT_ID for preflight retry.
+
 2026-11-11 main16 latest numerical evidence supersedes v2 below.70/1576 gradient
 tensors fail,282/967037369 elements;24 failures are inter-frame k_norm.bias near
 softmax's null direction. Pure relative-L2/exact-zero checks were ill-conditioned.

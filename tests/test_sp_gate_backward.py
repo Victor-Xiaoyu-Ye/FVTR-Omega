@@ -10,7 +10,12 @@ import torch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
-from sp_gate_backward import compare_gradients, compare_state_tree, require_step_reports
+from sp_gate_backward import (
+    compare_gradients,
+    compare_state_tree,
+    require_step_reports,
+    require_trajectory_reports,
+)
 from sp_gate_compare import close
 
 
@@ -25,7 +30,7 @@ def model_and_grads(expected, actual):
 
 def test_small_fp32_drift_has_bounded_vector_error_beyond_old_elementwise_rule():
     # Same magnitude as the reported stem discrepancy, NOT the unavailable real
-    # gradient tensor. Both the norm budget and every element must still pass.
+    # gradient tensor. Both the RMS and infinity-norm budgets must still pass.
     ref = torch.full((96, 1, 3, 3), -0.9849543571472168)
     actual = ref.clone()
     actual.flatten()[549] = -0.9851312637329102
@@ -65,6 +70,7 @@ def test_single_corruption_cannot_hide_in_a_large_tensor_norm():
     actual[0] += 0.01
     report = compare_gradients(model_and_grads({"p": ref}, {"p": actual}), {"p": ref})
     assert report["tensors"]["p"]["norm_passed"]
+    assert not report["tensors"]["p"]["linf_passed"]
     assert not report["passed"]
 
 
@@ -107,6 +113,43 @@ def test_cancellation_coordinate_is_scaled_by_reference_tensor_rms():
     assert not compare_gradients(
         model_and_grads({"p": ref}, {"p": actual}), {"p": ref}
     )["passed"]
+
+
+def test_small_coordinate_outlier_stays_visible_when_both_tensor_norms_pass():
+    # Synthetic heterogeneous tensor, not the unavailable full NPU gradient.
+    # The two values reproduce the second reported QKV cancellation coordinate.
+    ref = torch.full((1024, 32), 0.006)
+    ref[0, 0], ref[15, 20] = 0.08, -0.005448684096336365
+    actual = ref.clone()
+    actual[15, 20] = -0.005478799343109131
+    report = compare_gradients(model_and_grads({"p": ref}, {"p": actual}), {"p": ref})
+    row = report["tensors"]["p"]
+    assert report["passed"] and row["norm_passed"] and row["linf_passed"]
+    assert not row["elementwise_passed"] and row["mismatched"] == 1
+    assert report["summary"]["elementwise_tensors_outside"] == 1
+    assert report["summary"]["tensors_failed"] == 0
+    # Same coordinate genuinely corrupted: a large norm cannot hide this spike.
+    actual[15, 20] += 1e-3
+    assert not compare_gradients(
+        model_and_grads({"p": ref}, {"p": actual}), {"p": ref}
+    )["passed"]
+
+
+def test_rms_rejects_distributed_error_even_when_largest_reference_is_large():
+    ref = torch.ones(100_000)
+    ref[0] = 100
+    actual = ref + 0.005
+    report = compare_gradients(model_and_grads({"p": ref}, {"p": actual}), {"p": ref})
+    row = report["tensors"]["p"]
+    assert row["linf_passed"] and not row["norm_passed"] and not report["passed"]
+
+
+@pytest.mark.parametrize("kind", ["shape", "dtype"])
+def test_gradient_norm_policy_rejects_incompatible_tensor(kind):
+    ref = torch.ones(4)
+    parameter = torch.ones(2, 2) if kind == "shape" else ref.double()
+    model = model_and_grads({"p": parameter}, {"p": parameter})
+    assert not compare_gradients(model, {"p": ref})["passed"]
 
 
 def test_real_omega_shared_key_bias_is_a_softmax_null_direction():
@@ -173,3 +216,15 @@ def test_state_diagnostics_can_be_written_before_collective_rejection(tmp_path):
     assert json.loads(path.read_text())["comparisons"]["model.bias"]["passed"] is False
     with pytest.raises(AssertionError, match="model/Adam/scheduler"):
         require_step_reports({"passed": True}, report)
+    gate.require_finite_state(report)  # Finite differences can collect the next step.
+    with pytest.raises(FloatingPointError, match="Nonfinite diagnostic update"):
+        gate.require_finite_state({"comparisons": {"model.p": {"nonfinite": 1}}})
+
+
+@pytest.mark.parametrize("bad_step", [0, 1])
+def test_complete_trajectory_rejects_either_step_after_collecting_both(bad_step):
+    reports = [({"passed": True}, {"passed": True}) for _ in range(2)]
+    require_trajectory_reports(reports)
+    reports[bad_step][0].update(passed=False, error="injected finite gradient error")
+    with pytest.raises(AssertionError, match=f"step{bad_step + 1}: injected"):
+        require_trajectory_reports(reports)

@@ -41,7 +41,11 @@ from fvtr.training.optimizer import build_optimizer
 from fvtr.training.runtime import Runtime
 from fvtr.training.trainer import move
 from sp_gate_adam import capture_update, explain_state_differences
-from sp_gate_backward import compare_gradients, compare_state_tree, require_step_reports
+from sp_gate_backward import (
+    compare_gradients,
+    compare_state_tree,
+    require_trajectory_reports,
+)
 from sp_gate_compare import close, strict_fp32
 from sp_gate_policy import ADAM_POLICY, ATOL, RTOL, GATE_SCHEMA, GRADIENT_POLICY
 from sp_gate_trace import ForwardTrace
@@ -146,6 +150,12 @@ def previous_models(sources):
             cache[path] = load_trusted_cpu(path)
         result[name] = cache[path]["model"] if wrapped else cache[path]
     return result
+
+
+def require_finite_state(report):
+    bad = [name for name, row in report["comparisons"].items() if row.get("nonfinite")]
+    if bad:
+        raise FloatingPointError(f"Nonfinite diagnostic update state: {bad[:3]}")
 
 
 def save_local(runtime, path, value):
@@ -461,6 +471,7 @@ def trusted_four(config, trusted, runtime, root, output):
     previous_sources = {
         name: (initial, initial_sha, False) for name in ("actual", "reference")
     }
+    step_reports = []
     for step, (
         path,
         digest,
@@ -530,8 +541,9 @@ def trusted_four(config, trusted, runtime, root, output):
         )
         del expected
         # These are disposable updates, never published training checkpoints.
-        # A finite mismatch still gets Adam/parameter evidence in the same attempt;
-        # it cannot enter the next step or native16 capacity without passing BOTH.
+        # Collect BOTH finite diagnostic updates in this attempt. A numerical
+        # mismatch never authorizes capacity/training; the final collective checks
+        # the complete trajectory. Runtime/nonfinite errors still stop immediately.
         summary = comparison.get("gradients", {}).get("summary")
         if summary is not None:
             summary = dict(summary, failed_names=summary["failed_names"][:3])
@@ -551,14 +563,13 @@ def trusted_four(config, trusted, runtime, root, output):
                 ),
                 flush=True,
             )
+        step_reports.append((comparison, state_comparison))
         collective(
             runtime,
-            f"SP2 complete step{step}",
-            require_step_reports,
-            comparison,
+            f"SP2 finite state step{step}",
+            require_finite_state,
             state_comparison,
         )
-        del comparison, state_comparison
         if step == 1:
             # Save the actual SP2 state, perturb it, and restore it before the next
             # update. A no-op load of untouched state is not a recovery check.
@@ -600,6 +611,12 @@ def trusted_four(config, trusted, runtime, root, output):
             previous_sources = dict(
                 actual=(resume, resume_sha, True), reference=(path, digest, True)
             )
+    collective(
+        runtime,
+        "SP2 complete two updates",
+        require_trajectory_reports,
+        step_reports,
+    )
     receipt = dict(
         name="trusted4_sp1_sp2",
         passed=True,

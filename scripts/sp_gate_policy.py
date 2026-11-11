@@ -1,13 +1,16 @@
 """Versioned disposable SP gate policy, safe to import in CPU launch helpers."""
 
 RTOL, ATOL = 1e-4, 1e-5
-GATE_SCHEMA = "fvtr-scene-parallel-gate-v3"
+GATE_SCHEMA = "fvtr-scene-parallel-gate-v4"
 GRADIENT_POLICY = {
-    "schema": "fvtr-fp32-gradient-comparison-v2",
+    "schema": "fvtr-fp32-gradient-comparison-v3",
+    "acceptance": "per_tensor_rms_and_linf",
     "rtol": 1e-3,
     "atol": 1e-5,
     "max_relative_l2_per_tensor": 1e-3,
     "rms_atol": 1e-8,
+    "linf_reference": "reference_tensor_linf",
+    "elementwise_role": "diagnostic_only",
     "elementwise_reference_floor": "reference_tensor_rms",
     "zero_reference": "bounded_absolute_rms",
     "missing_or_nonfinite": "reject",

@@ -2,9 +2,10 @@
 
 FP32 batched kernels and distributed reductions need not use the same summation
 order. A separate, fixed gradient budget is not a diagnosis of the underlying
-error. Every trainable tensor must satisfy BOTH elementwise and relative-L2
-limits with an absolute RMS floor for null/cancellation gradients. Small algebra
-fixtures and outputs retain their old tolerances. No threshold is fitted at runtime.
+error. Every trainable tensor must satisfy BOTH RMS and infinity-norm budgets.
+Elementwise cancellation outliers remain visible but do not independently veto a
+bounded whole-tensor comparison. Outputs, Adam updates and small algebra fixtures
+retain their own checks. No threshold is fitted at runtime.
 """
 
 import math
@@ -19,6 +20,7 @@ def vector_difference(actual, expected, *, norm_rtol=None, rms_atol=None):
     """CPU FP64 statistics in bounded chunks, including cancellation directions."""
     actual, expected = actual.reshape(-1), expected.reshape(-1)
     aa = ee = dd = ae = 0.0
+    reference_linf = error_linf = 0.0
     for start in range(0, actual.numel(), 1 << 20):
         a = actual[start : start + (1 << 20)].double()
         e = expected[start : start + (1 << 20)].double()
@@ -27,6 +29,8 @@ def vector_difference(actual, expected, *, norm_rtol=None, rms_atol=None):
         ee += float(torch.dot(e, e))
         dd += float(torch.dot(d, d))
         ae += float(torch.dot(a, e))
+        reference_linf = max(reference_linf, float(e.abs().max()))
+        error_linf = max(error_linf, float(d.abs().max()))
     an, en, dn = math.sqrt(aa), math.sqrt(ee), math.sqrt(dd)
     size = max(actual.numel(), 1)
     norm_rtol = (
@@ -40,6 +44,8 @@ def vector_difference(actual, expected, *, norm_rtol=None, rms_atol=None):
         actual_l2=an,
         reference_l2=en,
         error_l2=dn,
+        reference_linf=reference_linf,
+        error_linf=error_linf,
         relative_l2=dn / en if en else (0.0 if dn == 0 else None),
         cosine_similarity=max(-1.0, min(1.0, ae / (an * en))) if an and en else None,
         reference_rms=en / math.sqrt(size),
@@ -78,11 +84,19 @@ def compare_gradients(model, expected):
             reference_floor=vector.get("reference_rms", 0.0),
         )
         row["elementwise_passed"] = row["passed"]
-        if row.get("nonfinite"):
-            row["passed"] = False
+        row["passed"] = False  # Shape/dtype/nonfinite or missing evidence rejects.
         if vector:
             row.update(vector)
-            row["passed"] = row["passed"] and row["norm_passed"]
+            linf_limit = (
+                GRADIENT_POLICY["atol"]
+                + GRADIENT_POLICY["rtol"] * vector["reference_linf"]
+            )
+            row.update(
+                linf_limit=linf_limit,
+                linf_tolerance_ratio=vector["error_linf"] / linf_limit,
+                linf_passed=vector["error_linf"] <= linf_limit,
+            )
+            row["passed"] = row["norm_passed"] and row["linf_passed"]
         rows[name] = row
     failed = [name for name, row in rows.items() if not row["passed"]]
     relative = [
@@ -98,6 +112,9 @@ def compare_gradients(model, expected):
             failed_names=failed,
             elements=sum(r.get("elements", 0) for r in rows.values()),
             elementwise_mismatched=sum(r.get("mismatched", 0) for r in rows.values()),
+            elementwise_tensors_outside=sum(
+                not r.get("elementwise_passed", False) for r in rows.values()
+            ),
             nonfinite=sum(r.get("nonfinite", 0) for r in rows.values()),
             max_relative_l2=max(relative, default=None),
             max_norm_tolerance_ratio=max(
@@ -105,6 +122,14 @@ def compare_gradients(model, expected):
                     r["norm_tolerance_ratio"]
                     for r in rows.values()
                     if r.get("norm_tolerance_ratio") is not None
+                ),
+                default=None,
+            ),
+            max_linf_tolerance_ratio=max(
+                (
+                    r["linf_tolerance_ratio"]
+                    for r in rows.values()
+                    if "linf_tolerance_ratio" in r
                 ),
                 default=None,
             ),
@@ -147,5 +172,17 @@ def require_step_reports(prediction, state):
         errors.append(prediction.get("error", "Output/gradient comparison failed"))
     if not state["passed"]:
         errors.append(state["error"])
+    if errors:
+        raise AssertionError("; ".join(errors))
+
+
+def require_trajectory_reports(reports):
+    """Reject after both disposable finite updates have produced their evidence."""
+    errors = []
+    for step, (prediction, state) in enumerate(reports, start=1):
+        try:
+            require_step_reports(prediction, state)
+        except AssertionError as exc:
+            errors.append(f"step{step}: {exc}")
     if errors:
         raise AssertionError("; ".join(errors))

@@ -2,15 +2,16 @@
 
 ## SP完整模型梯度门禁，2026-11-11
 
-`scripts/sp_gate_policy.py`集中定义CPU启动器可读取的v3门禁与固定数值预算。
-`sp_gate_backward.py`逐参数检查元素误差和FP64 CPU分块RMS；后者使用1e-8绝对底限加1e-3相对项，
-逐元素相对尺度下限为参考梯度RMS。缺失/非有限/超预算拒绝，没有按参数名免检。
+`scripts/sp_gate_policy.py`集中定义CPU启动器可读取的v4门禁与固定数值预算。
+`sp_gate_backward.py`逐参数检查FP64 CPU分块RMS与Linf：前者1e-8绝对项加1e-3*参考RMS，
+后者1e-5绝对项加1e-3*参考Linf，两项同时通过。逐元素统计保留为诊断，不单独否决。
+缺失/非有限/形状或dtype不符/超预算拒绝，没有按参数名免检。
 `sp_gate_adam.py`只解释原参数逐元素失败：对应梯度先通过、整参数RMS受限、每个超差坐标两侧
 校正后Adam RMS<=eps、两侧更新都由SHA固定历史参数/动量及真实已使用LR复算吻合，缺任何条件就拒绝。
 state报告保留strict_passed、原差异和复算证明；buffers/moments/scheduler/精确恢复不使用此解释。
-原输出/loss及SP4/8 fixture门槛保持。有限梯度超差仍记录同一步更新状态，再集体失败；
-任何失败都不能进入第二步/容量/训练。大状态继续留在排除发布的临时cache，仅JSON双写。
-`prepare_main16_stage.py`核对全部64rank的v3、gradient_policy和adam_policy，旧/缺失/改宽回执拒绝预算封存。
+原输出/loss及SP4/8 fixture门槛保持。有限超差时仍采全两次临时诊断更新及精确恢复，最后集体判定；
+运行时/非有限立即中止，任何一步失败都不能进入容量/正式训练。大状态留在排除发布的临时cache，仅JSON双写。
+`prepare_main16_stage.py`核对全部64rank的v4、gradient_policy和adam_policy，旧/缺失/改宽回执拒绝预算封存。
 只改变独立诊断脚本，不改变生产forward/loss/collective、BF16和科学恢复指纹。
 
 ## 论文补充实验 v18，2026-11-11
