@@ -3,6 +3,11 @@
 用户新增 **3 节点 / 24 张910B，约3–5天**，独立于八节点main16。
 本轮补可归因的质量与速度证据，不重训已经完成的v16，也不占用八节点主实验。
 
+启动修复：普通DL3DV三臂不能启用`consolidate_windows`，它在现有trainer中属于recovery/quality
+专用合同；已移除误加选项，不通过添加`recovery_experiment=1`改变模型。逐rank窗口保存和独立测量汇总保留。
+若因此在训练前退出，保持SUITE_ID，从失败的`control_*`阶段以`RESUME=0 START_STAGE=pilot`重启，
+更换PAPER_ATTEMPT_ID。默认首个控制阶段为`control_dino_native_s3407`；不重跑已完成的原生测量。
+
 | 顺序 | 实验 | 固定条件 | 要回答的问题 |
 |---|---|---|---|
 | 1 | joint8 final2000、joint4 final1800 重测 | 原生ScanNet++，固定1/2/4/8帧窗口，SP1 | 补齐八帧推理速度，与四帧阶段同口径比较 |

@@ -23,6 +23,8 @@ from fvtr.measurement_capacity import (
 from fvtr.training.capacity import probe
 from fvtr.training.completion import read_measurement_complete
 from fvtr.training.evaluation_specs import evaluation_specs
+from fvtr.training.quality import quality_contract
+from fvtr.training.refinement import recovery_contract
 
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -50,6 +52,13 @@ def test_all_control_arms_match_budget_data_and_backend_policy():
                 and not cfg["model"]["freeze_backend"]
             )
             assert [s["views"] for s in evaluation_specs(cfg)] == [2, 8]
+            # Exercise the same cross-module contract hooks as train(), not just
+            # equality between three configurations sharing the same mistake.
+            contract = {"schema": "fvtr-training-v9", "evaluation": {}}
+            assert quality_contract(cfg, contract) is False
+            recovery_contract(cfg, contract)
+            assert contract["schema"] == "fvtr-training-v9"
+            assert not cfg["evaluation"].get("consolidate_windows")
         assert "depth_upsampler" not in configs[0]["model"]
         assert (
             configs[1]["model"]["depth_upsampler"]

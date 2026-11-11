@@ -1,5 +1,12 @@
 # Project context
 
+## Paper suite startup configuration correction, 2026-11-11
+
+三节点v18的普通DL3DV控制配置误启用consolidate_windows，触发旧recovery专用合同，训练前退出。
+已移除该多余选项，保留逐rank逐窗口结果与独立测量汇总；不添加recovery_experiment或修改三臂模型。
+9项v18测试通过，其中全部三臂×两seed实际调用quality/recovery合同校验。
+原suite从失败的control阶段、RESUME=0、新PAPER_ATTEMPT_ID启动，已完成的原生测量保留。
+
 ## Main16 backward gate update, 2026-11-11
 
 本轮已通过输出/loss/尺度比较；用户补充确认HF32关闭生效，首个前向超阈值边界是Ω

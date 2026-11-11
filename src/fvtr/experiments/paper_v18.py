@@ -87,7 +87,6 @@ def config(project, phase):
             protocol_version=2,
             at_steps=[64],
             synchronized_errors=True,
-            consolidate_windows=True,
             detail_metrics={"log_edge_threshold": 0.05},
         )
         cfg["train"].update(

@@ -1,5 +1,13 @@
 # Working agreement
 
+2026-11-11 v18 control startup fix: remove accidental consolidate_windows=True
+from the ordinary DL3DV controls. That option belongs to the explicit recovery/
+quality contracts; do NOT enable recovery_experiment or add skip just to pass it.
+Six arm/seed configs now exercise the real quality/recovery contract hooks in
+tests. Existing per-rank windows and independent measurement collection remain.
+The reported failure precedes fresh-run/step0: same suite, start at the failed
+control phase with RESUME=0 and a new PAPER_ATTEMPT_ID; preserve prior measurements.
+
 2026-11-11 main16 retry reaches backward comparison: outputs/loss/scale pass,
 HF32-off readback is verified, first out-of-tolerance forward boundary is Omega
 frame_blocks.18 (not proof of the first nonzero error). First encoder gradient has
