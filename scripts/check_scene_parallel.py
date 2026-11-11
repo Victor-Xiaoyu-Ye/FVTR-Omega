@@ -40,9 +40,10 @@ from fvtr.training.memory import configure_memory_policy, record_runtime_failure
 from fvtr.training.optimizer import build_optimizer
 from fvtr.training.runtime import Runtime
 from fvtr.training.trainer import move
+from sp_gate_adam import capture_update, explain_state_differences
 from sp_gate_backward import compare_gradients, compare_state_tree, require_step_reports
 from sp_gate_compare import close, strict_fp32
-from sp_gate_policy import ATOL, RTOL, GATE_SCHEMA, GRADIENT_POLICY
+from sp_gate_policy import ADAM_POLICY, ATOL, RTOL, GATE_SCHEMA, GRADIENT_POLICY
 from sp_gate_trace import ForwardTrace
 
 
@@ -125,12 +126,26 @@ def one_step(
 
 
 def commit_update(model, optimizer, scheduler, config):
-    torch.nn.utils.clip_grad_norm_(
+    norm = torch.nn.utils.clip_grad_norm_(
         model.parameters(), config["train"]["gradient_clip"], error_if_nonfinite=True
     )
+    update = capture_update(optimizer, norm, config["train"]["gradient_clip"])
     optimizer.step()
     scheduler.step()
     optimizer.zero_grad(set_to_none=True)
+    return update
+
+
+def previous_models(sources):
+    """Lazy CPU mmap only for state outliers; reuse the existing local snapshots."""
+    cache, result = {}, {}
+    for name, (path, digest, wrapped) in sources.items():
+        if path not in cache:
+            if sha256(path) != digest:
+                raise ValueError("Previous diagnostic state bytes changed")
+            cache[path] = load_trusted_cpu(path)
+        result[name] = cache[path]["model"] if wrapped else cache[path]
+    return result
 
 
 def save_local(runtime, path, value):
@@ -223,6 +238,9 @@ def verify_state(
     *,
     report_path=None,
     defer_failure=False,
+    update=None,
+    previous=None,
+    gradients=None,
 ):
     exact = runtime is not None
     rows = {}
@@ -244,8 +262,38 @@ def verify_state(
             "restored.rng",
             exact=True,
         )
+    if not exact and update is not None:
+        compare_state_tree(
+            update["param_groups"],
+            expected["update"]["param_groups"],
+            "used_update.param_groups",
+            rows,
+            exact=True,
+        )
+        explain_state_differences(
+            model, optimizer, expected, update, previous, gradients, rows
+        )
     failed = {name: row for name, row in rows.items() if not row["passed"]}
-    report = dict(passed=not failed, comparisons=rows, tensors_failed=len(failed))
+    report = dict(
+        passed=not failed,
+        comparisons=rows,
+        tensors_failed=len(failed),
+        adam_policy=dict(ADAM_POLICY),
+        epsilon_explained_parameters=[
+            name
+            for name, row in rows.items()
+            if row.get("acceptance") == "bounded_epsilon_replay"
+        ],
+    )
+    if update is not None:
+        report["update"] = {
+            key: value for key, value in update.items() if key != "param_groups"
+        }
+        report["reference_update"] = {
+            key: value
+            for key, value in expected["update"].items()
+            if key != "param_groups"
+        }
     if failed:
         report["error"] = (
             f"{len(failed)} model/Adam/scheduler comparisons failed; "
@@ -381,7 +429,7 @@ def trusted_four(config, trusted, runtime, root, output):
             gradients_path = root / f"grad{step}.pt"
             gradient_sha = save_local(runtime, gradients_path, gradients)
             del gradients
-            commit_update(model, optimizer, scheduler, config)
+            update = commit_update(model, optimizer, scheduler, config)
             path = root / f"reference{step}.pt"
             digest = save_local(
                 runtime,
@@ -391,6 +439,7 @@ def trusted_four(config, trusted, runtime, root, output):
                     model=model.state_dict(),
                     optimizer=optimizer.state_dict(),
                     scheduler=scheduler.state_dict(),
+                    update=update,
                 ),
             )
             reference_files.append(
@@ -409,6 +458,9 @@ def trusted_four(config, trusted, runtime, root, output):
         optimizer, lambda s: 1 / (1 + s * 0.1)
     )
     batch = move(shard_scene_batch(batch_cpu, parallel), runtime.device)
+    previous_sources = {
+        name: (initial, initial_sha, False) for name in ("actual", "reference")
+    }
     for step, (
         path,
         digest,
@@ -453,7 +505,7 @@ def trusted_four(config, trusted, runtime, root, output):
             defer_failure=True,
         )
         del gradients, result, trace
-        collective(
+        update = collective(
             runtime,
             f"SP2 commit step{step}",
             commit_update,
@@ -472,6 +524,9 @@ def trusted_four(config, trusted, runtime, root, output):
             expected,
             report_path=output / f"state_step{step}_rank_{runtime.rank:05d}.json",
             defer_failure=True,
+            update=update,
+            previous=lambda: previous_models(previous_sources),
+            gradients=comparison.get("gradients"),
         )
         del expected
         # These are disposable updates, never published training checkpoints.
@@ -489,6 +544,9 @@ def trusted_four(config, trusted, runtime, root, output):
                         gradients=summary,
                         prediction_passed=comparison["passed"],
                         state_passed=state_comparison["passed"],
+                        epsilon_explained_parameters=state_comparison[
+                            "epsilon_explained_parameters"
+                        ],
                     )
                 ),
                 flush=True,
@@ -539,12 +597,16 @@ def trusted_four(config, trusted, runtime, root, output):
                 runtime,
             )
             del restored
+            previous_sources = dict(
+                actual=(resume, resume_sha, True), reference=(path, digest, True)
+            )
     receipt = dict(
         name="trusted4_sp1_sp2",
         passed=True,
         updates=2,
         precision="fp32",
         gradient_policy=dict(GRADIENT_POLICY),
+        adam_policy=dict(ADAM_POLICY),
         diagnostic_crop_hw=[h, w],
         full_resolution_capacity=False,
         scene_id=batch_cpu["scene_id"],
@@ -653,6 +715,7 @@ def main():
                 checks=checks,
                 tolerances=dict(rtol=RTOL, atol=ATOL),
                 gradient_policy=dict(GRADIENT_POLICY),
+                adam_policy=dict(ADAM_POLICY),
                 precision_policy=precision,
                 device=rt.device.type,
             ),

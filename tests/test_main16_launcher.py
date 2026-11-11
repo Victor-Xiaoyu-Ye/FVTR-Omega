@@ -350,6 +350,7 @@ def capacity_reports(seconds=10):
                 source_sha256="a" * 64,
                 tolerances=dict(rtol=1e-4, atol=1e-5),
                 gradient_policy=dict(helper.GRADIENT_POLICY),
+                adam_policy=dict(helper.ADAM_POLICY),
                 checks=[
                     dict(name=n, passed=True)
                     for n in ("trusted4_sp1_sp2", "fixture_sp4", "fixture_sp8")
@@ -406,6 +407,8 @@ def test_budget_is_measured_bounded_and_keeps_reserves_not_old2000():
         lambda r: r[0]["sp_gate"].pop("gradient_policy"),
         lambda r: r[0]["sp_gate"]["gradient_policy"].update(rtol=0.1),
         lambda r: r[0]["sp_gate"]["tolerances"].update(rtol=0.01),
+        lambda r: r[0]["sp_gate"].pop("adam_policy"),
+        lambda r: r[0]["sp_gate"]["adam_policy"].update(parameter_rtol_l2=0.1),
     ],
 )
 def test_budget_fails_closed_on_incomplete_or_mismatched_evidence(mutation):

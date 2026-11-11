@@ -108,7 +108,7 @@ TypedStorage弃用提醒来自旧NPU序列化记录；现在通过底层storage�
 深度最大绝对差5.96e-7、pose编码最大差1.19e-7，88处诊断记录均通过。
 这是基座权重的CPU验证，不是已训父权重或910B/HCCL的通过证明。
 
-### 2026-11-11 完整模型梯度检查口径与一次性诊断
+### 2026-11-11 完整模型梯度检查口径与一次性诊断（v2，后续由v3修正）
 
 新日志已通过depth/pose/K、loss/各指标与scene尺度比较，停止于第一项encoder梯度。
 该张量864元素中18个超旧阈值，最大绝对差1.7691e-4、均差5.0729e-6，最大旧容差比1.6525。
@@ -121,7 +121,7 @@ TypedStorage弃用提醒来自旧NPU序列化记录；现在通过底层storage�
 明确整批与切片计算不保证完全相同。该事实支持单独设计反向验收，**不能证明本次全部差异仅为舍入误差**。
 原脚本还会在第一项梯度失败后立即停止，后续梯度和Adam无证据。
 
-现在使用显式`fvtr-scene-parallel-gate-v2`，不是自动增大阈值直到通过：
+当次使用显式`fvtr-scene-parallel-gate-v2`；以下保留为历史记录，当前验收以后一节v3为准：
 
 | 检查项 | 验收要求 |
 |---|---|
@@ -152,6 +152,51 @@ SP1/2/4/8数学fixture18项（其中1项重复验证）。故障测试覆盖倍�
 本地CPU检查不替代910B/HCCL全父权重验收；
 只有设备上的全部比较、SP4/8 fixture、原生16容量及真实pilot逐项通过，才可继续正式长训。
 
+### 2026-11-11 v3：近零梯度与Adam epsilon敏感坐标
+
+完整报告显示1576个梯度张量中70个未通过，967037369个元素中只有282个超逐元素阈值，
+无非有限值。其中24项是`inter_frame_blocks.*.attn.k_norm.bias`：已提供的两项最大绝对差约1.5e-10，
+逐元素检查通过，却被纯相对L2拒绝。对应attention没有RoPE；共享key bias对同一query的所有logit
+增加相同常数，softmax不变。这是理论零梯度方向，不能以接近零的参考范数作唯一分母。
+用仓库固定的真实Omega SelfAttention做FP64测试，验证了该不变性；不推广到带RoPE的frame attention。
+
+adapter的1572864个元素仅1个超差，整张量相对L2为4.5328e-5、cosine为0.9999999993。
+其余encoder及DPT条目目前只有失败名称，仍须设备重跑逐项验收，不能直接认定全部是舍入。
+新梯度规则对**每个张量同时要求**：
+
+```text
+abs(g_sp[i] - g_ref[i]) <= 1e-5 + 1e-3 * max(abs(g_ref[i]), RMS(g_ref))
+RMS(g_sp - g_ref)      <= 1e-8 + 1e-3 * RMS(g_ref)
+```
+
+这是固定的工程预算；不按失败参数名称免检，不在运行时调阈值。保留原relative_l2和cosine，
+新增reference_rms/error_rms及norm_tolerance_ratio；缺失、形状/dtype不符和非有限仍拒绝。
+有意义的小梯度倍增、符号/顺序错误及孤立大误差仍有故障回归覆盖。
+
+`scene_tokens.geometry_output.weight`的梯度本次通过，失败发生在首步Adam后的1/131072个权重：
+实际3.9676975575e-5、参考2.7328454962e-5，相差1.2348520613e-5。
+结合零初始化、首步lr=1e-4、eps=1e-8，用[AdamW公式](https://docs.pytorch.org/docs/2.7/generated/torch.optim.AdamW.html)
+反推裁剪后梯度分别约-6.5774e-9/-3.7605e-9；CPU真实Adam可复现这两个权重。
+这是基于已知首步条件的反推，不是已读取的NPU梯度/动量证据。
+
+v3仍先执行原参数逐元素比较。仅对失败的可训练参数追加受限解释，必须全部满足：
+
+1. 对应梯度已通过上述两项检查；整个参数张量的误差RMS <= 1e-9 + 1e-3 * 参考参数RMS。
+2. 每个原超差坐标在两侧的bias-corrected Adam二阶矩平方根均 <= eps。
+3. 两侧分别用SHA核验的各自上一步参数、当前Adam动量、**实际用于本步的LR**复算；
+   每个原超差坐标均须与实际更新吻合，rtol=1e-6、atol=1e-10。
+4. 原Adam一/二阶状态、buffers、scheduler及精确保存恢复仍通过原检查。
+
+缺少历史或复算不符就失败。两步实际设备更新照常执行，不替换梯度、不改epsilon、不重置权重。
+报告保留原mismatched/max_abs/strict_passed，另写`adam_epsilon`与`bounded_epsilon_replay`证据，
+不会把原有差异藏掉。整参数漂移、错误LR/动量/历史及非epsilon主导的差异均有拒绝测试。
+大状态复用已有临时快照并懒加载；无额外整模型副本上传。
+
+门禁schema为`fvtr-scene-parallel-gate-v3`，预算封存要求全部64rank的固定gradient_policy/adam_policy，
+旧版、缺策略或被放宽的回执均拒绝。原输出/loss与SP4/8数学fixture保持，生产模型、训练loss、
+SP归约、BF16和科学恢复指纹不变。本轮72项相关回归通过（41项数值/诊断/双进程更新恢复、31项启动器），
+**仍需910B/HCCL重跑证明设备上的所有梯度、两次实际更新及后续原生16容量通过**。
+
 ## 启动与恢复
 
 在所有worker沿用原checkout，拉取同一提交后运行同一条命令。不能边跑边更新源码。
@@ -173,7 +218,7 @@ run自动命名`scannetpp_main16_v17_main16_20261110_01`，不要覆盖RUN_NAME/
 容量失败重试使用新`CAPACITY_ATTEMPT_ID`，不要覆盖失败证据；若修改科学配置/源码，必须新campaign。
 本次仅SP预检失败、run中只有launcher产物时，在全部worker更新到同一修复提交，保持
 原campaign与`RESUME=0 START_STAGE=pilot`，额外设置
-`CAPACITY_ATTEMPT_ID=main16_20261111_gradient_01`后重跑原命令即可（若该ID已使用，再换新ID）。
+`CAPACITY_ATTEMPT_ID=main16_20261111_numeric_02`后重跑原命令即可（若该ID已使用，再换新ID）。
 不要用`RESUME=1`恢复这个尚无训练checkpoint的尝试，也无需删除已有数据/权重缓存。
 已训练完成仅重做review用`START_STAGE=review`；仅测速用`START_STAGE=measure`和新的`MEASURE_ATTEMPT_ID`。
 测速两个run名含`sp1`/`sp8`，不会互相覆盖。

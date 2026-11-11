@@ -1,5 +1,16 @@
 # Project context
 
+## Main16 near-zero numerical gate v3, 2026-11-11
+
+用户补齐失败名录：70/1576梯度张量、282/967037369元素超旧门槛，无非有限；其中24项为
+inter-frame k_norm.bias。上一版纯relative L2对约1e-10的零方向不适用。v3增加1e-8的绝对RMS下限，
+逐元素以reference tensor RMS作相对尺度下限；保留1e-3相对系数和1e-5逐元素绝对系数，所有张量都检查。
+Scene Token geometry_output.weight梯度已通过，只有更新后的一个权重超差。按零初始化、首步lr1e-4/
+eps1e-8反推，两侧裁剪后梯度约-3.7605e-9/-6.5774e-9，CPU Adam可重现权重2.73285e-5/3.96770e-5。
+这只是基于配置的解释，不冒充设备梯度实测。v3必须逐坐标验证eps主导、按各自历史/动量复算Adam，
+并限制整张量参数偏差，才允许解释该类旧逐元素超差；原错误与证明仍落盘。不能简单跳过state检查。
+生产模型/SP/优化器/精度和原启动入口保持；64rank设备成功仍待重跑。详见main16协议最新v3节。
+
 ## Paper suite startup configuration correction, 2026-11-11
 
 三节点v18的普通DL3DV控制配置误启用consolidate_windows，触发旧recovery专用合同，训练前退出。

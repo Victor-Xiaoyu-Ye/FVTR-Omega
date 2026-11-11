@@ -1,5 +1,19 @@
 # Working agreement
 
+2026-11-11 main16 latest numerical evidence supersedes v2 below.70/1576 gradient
+tensors fail,282/967037369 elements;24 failures are inter-frame k_norm.bias near
+softmax's null direction. Pure relative-L2/exact-zero checks were ill-conditioned.
+Gate v3 uses gradient RMS <=1e-8 +1e-3*reference_RMS and an elementwise reference
+RMS floor, with unchanged1e-3/1e-5 base coefficients. No ignored tensor list.
+Scene geometry_output gradient PASSED; one post-Adam weight differs1.235e-5.
+Only permit a previously failing parameter when its gradient passes, whole-tensor
+drift is bounded, EVERY outlier has bias-corrected Adam RMS<=eps, and BOTH updates
+replay from SHA-checked prior parameters/moments with actual used LR. Preserve
+original mismatches/proof in JSON. All other state/output/fixture checks and exact
+restore remain. No production model/loss/optimizer change; no NPU pass claim.
+See doc/EXPERIMENT_MAIN16_V17.md. Keep v18 active source untouched; eight-node
+preflight retry uses same campaign,RESUME=0,new CAPACITY_ATTEMPT_ID.
+
 2026-11-11 v18 control startup fix: remove accidental consolidate_windows=True
 from the ordinary DL3DV controls. That option belongs to the explicit recovery/
 quality contracts; do NOT enable recovery_experiment or add skip just to pass it.

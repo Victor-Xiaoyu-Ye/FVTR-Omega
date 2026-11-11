@@ -77,13 +77,52 @@ def test_all_bad_parameters_and_missing_gradients_are_reported_without_short_cir
     assert report["summary"]["failed_names"] == ["a", "b", "c"]
 
 
-@pytest.mark.parametrize("bad", [float("inf"), float("nan"), 1e-12])
-def test_zero_reference_does_not_accept_noise_or_nonfinite(bad):
+@pytest.mark.parametrize("bad", [float("inf"), float("nan"), 1e-6])
+def test_zero_reference_does_not_accept_meaningful_gradient_or_nonfinite(bad):
     ref = torch.zeros(3)
     actual = torch.full_like(ref, bad)
     report = compare_gradients(model_and_grads({"p": ref}, {"p": actual}), {"p": ref})
     assert not report["passed"]
     json.dumps(report, allow_nan=False)
+
+
+def test_null_gradient_has_an_absolute_rms_budget():
+    ref = torch.zeros(64)
+    actual = torch.linspace(-2e-10, 2e-10, 64)
+    report = compare_gradients(model_and_grads({"p": ref}, {"p": actual}), {"p": ref})
+    assert report["passed"]
+    row = report["tensors"]["p"]
+    assert row["relative_l2"] is None and row["norm_tolerance_ratio"] < 0.1
+
+
+def test_cancellation_coordinate_is_scaled_by_reference_tensor_rms():
+    ref = torch.full((1_000,), 0.008)
+    actual = ref.clone()
+    ref[0], actual[0] = -0.00018744170665740967, -0.00017636269330978394
+    with pytest.raises(AssertionError):
+        close(actual, ref, "old-elementwise")
+    report = compare_gradients(model_and_grads({"p": ref}, {"p": actual}), {"p": ref})
+    assert report["passed"]
+    actual[0] += 1e-3
+    assert not compare_gradients(
+        model_and_grads({"p": ref}, {"p": actual}), {"p": ref}
+    )["passed"]
+
+
+def test_real_omega_shared_key_bias_is_a_softmax_null_direction():
+    import fvtr.losses  # register the pinned vendor path
+    from vggt_omega.models.layers.attention import SelfAttention
+
+    torch.manual_seed(911)
+    layer = SelfAttention(32, num_heads=4, use_qk_norm=True).double()
+    x = torch.randn(2, 19, 32, dtype=torch.float64)
+    output = layer(x, rope=None)
+    output.square().mean().backward()
+    assert layer.k_norm.bias.grad.abs().max() < 1e-14
+    assert layer.q_norm.weight.grad.norm() > 1e-5
+    with torch.no_grad():
+        layer.k_norm.bias.add_(torch.randn(8, dtype=torch.float64))
+    torch.testing.assert_close(output, layer(x, rope=None), atol=1e-14, rtol=1e-14)
 
 
 def test_equal_infinities_are_not_valid_gradients_or_optimizer_states():

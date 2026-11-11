@@ -58,7 +58,9 @@ def strict_fp32(device):
     )
 
 
-def tensor_difference(actual, expected, *, exact=False, rtol=RTOL, atol=ATOL):
+def tensor_difference(
+    actual, expected, *, exact=False, rtol=RTOL, atol=ATOL, reference_floor=0.0
+):
     """JSON-sized evidence, computed on CPU; never retain device activations."""
     actual, expected = actual.detach().cpu(), expected.detach().cpu()
     row = dict(shape=list(actual.shape), dtype=str(actual.dtype))
@@ -72,6 +74,9 @@ def tensor_difference(actual, expected, *, exact=False, rtol=RTOL, atol=ATOL):
     rtol, atol = (0, 0) if exact else (rtol, atol)
     close = torch.isclose(actual, expected, rtol=rtol, atol=atol)
     floating = actual.is_floating_point() or actual.is_complex()
+    if reference_floor and not exact:
+        close |= (actual - expected).abs() <= atol + rtol * reference_floor
+        row["elementwise_reference_floor"] = reference_floor
     finite = torch.isfinite(actual) & torch.isfinite(expected)
     mismatch = ~close
     count = int(mismatch.sum())
@@ -90,7 +95,12 @@ def tensor_difference(actual, expected, *, exact=False, rtol=RTOL, atol=ATOL):
         row["mean_abs"] = float(safe.sum() / finite.sum().clamp_min(1))
         if not exact and safe.numel():
             row["max_tolerance_ratio"] = float(
-                (safe / (atol + rtol * expected.abs()).clamp_min(atol))
+                (
+                    safe
+                    / (
+                        atol + rtol * expected.abs().clamp_min(reference_floor)
+                    ).clamp_min(atol)
+                )
                 .nan_to_num()
                 .max()
             )

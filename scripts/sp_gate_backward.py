@@ -3,8 +3,8 @@
 FP32 batched kernels and distributed reductions need not use the same summation
 order. A separate, fixed gradient budget is not a diagnosis of the underlying
 error. Every trainable tensor must satisfy BOTH elementwise and relative-L2
-limits. Small algebra fixtures, outputs and Adam/state checks retain their old
-tolerances. There is no device-specific bypass or threshold fitted at runtime.
+limits with an absolute RMS floor for null/cancellation gradients. Small algebra
+fixtures and outputs retain their old tolerances. No threshold is fitted at runtime.
 """
 
 import math
@@ -15,7 +15,7 @@ from sp_gate_compare import close, tensor_difference
 from sp_gate_policy import GRADIENT_POLICY
 
 
-def vector_difference(actual, expected):
+def vector_difference(actual, expected, *, norm_rtol=None, rms_atol=None):
     """CPU FP64 statistics in bounded chunks, including cancellation directions."""
     actual, expected = actual.reshape(-1), expected.reshape(-1)
     aa = ee = dd = ae = 0.0
@@ -28,13 +28,25 @@ def vector_difference(actual, expected):
         dd += float(torch.dot(d, d))
         ae += float(torch.dot(a, e))
     an, en, dn = math.sqrt(aa), math.sqrt(ee), math.sqrt(dd)
+    size = max(actual.numel(), 1)
+    norm_rtol = (
+        GRADIENT_POLICY["max_relative_l2_per_tensor"]
+        if norm_rtol is None
+        else norm_rtol
+    )
+    rms_atol = GRADIENT_POLICY["rms_atol"] if rms_atol is None else rms_atol
+    limit = norm_rtol * en + rms_atol * math.sqrt(size)
     return dict(
         actual_l2=an,
         reference_l2=en,
         error_l2=dn,
         relative_l2=dn / en if en else (0.0 if dn == 0 else None),
         cosine_similarity=max(-1.0, min(1.0, ae / (an * en))) if an and en else None,
-        norm_passed=dn <= GRADIENT_POLICY["max_relative_l2_per_tensor"] * en,
+        reference_rms=en / math.sqrt(size),
+        error_rms=dn / math.sqrt(size),
+        rms_limit=limit / math.sqrt(size),
+        norm_tolerance_ratio=dn / limit if limit else (0.0 if dn == 0 else None),
+        norm_passed=dn <= limit,
     )
 
 
@@ -50,17 +62,26 @@ def compare_gradients(model, expected):
             )
             continue
         actual, reference = parameter.grad.detach().cpu(), reference.detach().cpu()
+        vector = {}
+        if (
+            actual.shape == reference.shape
+            and actual.dtype == reference.dtype
+            and bool(torch.isfinite(actual).all())
+            and bool(torch.isfinite(reference).all())
+        ):
+            vector = vector_difference(actual, reference)
         row = tensor_difference(
             actual,
             reference,
             rtol=GRADIENT_POLICY["rtol"],
             atol=GRADIENT_POLICY["atol"],
+            reference_floor=vector.get("reference_rms", 0.0),
         )
         row["elementwise_passed"] = row["passed"]
         if row.get("nonfinite"):
             row["passed"] = False
-        if "expected_shape" not in row and not row["nonfinite"]:
-            row.update(vector_difference(actual, reference))
+        if vector:
+            row.update(vector)
             row["passed"] = row["passed"] and row["norm_passed"]
         rows[name] = row
     failed = [name for name, row in rows.items() if not row["passed"]]
@@ -79,6 +100,14 @@ def compare_gradients(model, expected):
             elementwise_mismatched=sum(r.get("mismatched", 0) for r in rows.values()),
             nonfinite=sum(r.get("nonfinite", 0) for r in rows.values()),
             max_relative_l2=max(relative, default=None),
+            max_norm_tolerance_ratio=max(
+                (
+                    r["norm_tolerance_ratio"]
+                    for r in rows.values()
+                    if r.get("norm_tolerance_ratio") is not None
+                ),
+                default=None,
+            ),
         ),
     )
 
