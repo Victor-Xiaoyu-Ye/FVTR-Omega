@@ -53,7 +53,7 @@ class DepthFeatureUpsampler(nn.Module):
         return restored + self.refine(restored)
 
 
-def build_depth_upsampler(config):
+def build_depth_upsampler(config, *, seed=None):
     if (
         config != {"type": "pixelshuffle", "scale": 4}
         or type(config.get("scale")) is not int
@@ -61,4 +61,12 @@ def build_depth_upsampler(config):
         raise ValueError(
             "depth_upsampler requires exactly {type: pixelshuffle, scale: 4}"
         )
-    return DepthFeatureUpsampler()
+    if seed is None:
+        return DepthFeatureUpsampler()
+    if type(seed) is not int or not 0 <= seed < 2**32:
+        raise ValueError("depth_upsampler_seed must be an integer in [0, 2**32)")
+    # Matched encoder controls must not inherit different constructor RNG draws.
+    # Old configurations retain their exact initialization behavior.
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(seed)
+        return DepthFeatureUpsampler()

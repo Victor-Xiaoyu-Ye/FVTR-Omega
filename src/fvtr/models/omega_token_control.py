@@ -30,10 +30,22 @@ class OmegaTokenControl(nn.Module):
                 "DINO controls require the same encoder and Omega checkpoint"
             )
         use_checkpoint = config.get("activation_checkpointing", True)
+        self.depth_upsampler_config = config.get("depth_upsampler")
+        options = {}
+        if self.depth_upsampler_config is not None:
+            if config.get("pool_factor", 1) != 4 or config.get("freeze_backend", False):
+                raise ValueError(
+                    "Learned DINO restoration requires pool_factor=4 and a trainable depth head"
+                )
+            options["depth_upsampler"] = self.depth_upsampler_config
+        if "depth_upsampler_seed" in config:
+            if self.depth_upsampler_config is None:
+                raise ValueError("depth_upsampler_seed requires learned restoration")
+            options["depth_upsampler_seed"] = config["depth_upsampler_seed"]
         self.encoder = OmegaDinoEncoder(
             encoder_checkpoint, config.get("pool_factor", 1), use_checkpoint
         )
-        self.backend = GeometryBackend(checkpoint, use_checkpoint)
+        self.backend = GeometryBackend(checkpoint, use_checkpoint, **options)
         self.freeze_encoder = config.get("freeze_encoder", False)
         self.freeze_backend = config.get("freeze_backend", False)
         self.encoder.requires_grad_(not self.freeze_encoder)
@@ -60,10 +72,21 @@ class OmegaTokenControl(nn.Module):
         tokens = encoded["tokens"]
         output = self.backend(tokens, encoded["grid_hw"], images)
         b, v, _, h, w = images.shape
+        if self.depth_upsampler_config is not None and output["depth"].shape != (
+            b,
+            v,
+            h,
+            w,
+        ):
+            raise ValueError(
+                "Learned DINO depth decoder must produce the exact input resolution"
+            )
         for source, target in (
             ("depth_coarse", "depth"),
             ("confidence_coarse", "confidence"),
         ):
+            if target == "depth" and self.depth_upsampler_config is not None:
+                continue
             value = output[source]
             # Native factor=1 retains the exact official output without resampling.
             if value.shape[-2:] != (h, w):

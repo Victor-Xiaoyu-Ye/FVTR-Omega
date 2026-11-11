@@ -1,5 +1,15 @@
 # Project context
 
+## Additional three-node paper suite, 2026-11-11
+
+用户新增24张910B、3–5天，独立于八节点main16。见[论文补充实验](doc/EXPERIMENT_PAPER_V18.md)。
+标准入口train_paper_v18.sh先重测joint8/joint4与原版Ω原生窗口，再DL3DV256×448双帧三臂各2000步/两seed。
+两压缩臂均用同seed可学习恢复，全部encoder/Ω/DPT联合；只按固定快照读取，不重审计。全节点准备完成才torchrun。
+每臂容量3更新→真实64→自动2000→全rank双写→质量/独立计时；DL3DV与原生ScanNet分表。
+可独立重试测量ID，原版Ω明确设备OOM单独记证据；不缩图/伪造结果，其他错误仍失败。
+本地完整基座CPU和生命周期测试不是910B验收，未启动集群；新增模型选项改变科学源码，活动八节点不原地更新。
+Scene Token/Memory消融、稀疏替换dense global、DA3/外部基准仍待补齐。
+
 ## Main16 SP preflight diagnostics, 2026-11-10
 
 八节点作业停在可信4帧SP1/SP2首步的depth比较；尚未进入原生16帧容量/正式训练。

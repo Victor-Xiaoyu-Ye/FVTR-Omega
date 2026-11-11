@@ -68,6 +68,18 @@ class DepthUpsamplerTest(unittest.TestCase):
         self.assertLess((module(features) - target).square().mean(), initial)
         self.assertFalse(torch.equal(module(features), expected))
 
+    def test_shared_seed_is_independent_of_encoder_constructor_rng(self):
+        torch.manual_seed(19)
+        before = torch.get_rng_state()
+        first = build_depth_upsampler(CONFIG, seed=3407)
+        self.assertTrue(torch.equal(before, torch.get_rng_state()))
+        torch.rand(10000)
+        second = build_depth_upsampler(CONFIG, seed=3407)
+        for key, value in first.state_dict().items():
+            torch.testing.assert_close(value, second.state_dict()[key], rtol=0, atol=0)
+        different = build_depth_upsampler(CONFIG, seed=3408)
+        self.assertFalse(torch.equal(first.refine[0].weight, different.refine[0].weight))
+
     def test_parameter_budget_and_closed_configuration(self):
         module = build_depth_upsampler(CONFIG)
         self.assertEqual(sum(p.numel() for p in module.parameters()), 1123584)

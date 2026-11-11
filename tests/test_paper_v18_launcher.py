@@ -1,0 +1,130 @@
+"""Execute the actual shell suite with recording stubs, including failure and restart."""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from test_measurement_launcher import BASH, STUB, MeasurementLauncherTest
+
+ROOT = Path(__file__).resolve().parents[1]
+PAPER_STUB = (
+    STUB
+    + """
+if name == "paper_suite.py":
+    from fvtr.experiments.paper_v18 import phases, PARENTS
+    if sys.argv[1] == "plan":
+        print("\\n".join(phases(int(sys.argv[sys.argv.index("--seeds")+1]))))
+    if sys.argv[1] == "parent":
+        phase=sys.argv[sys.argv.index("--phase")+1]
+        print(" ".join(str(v) for v in PARENTS[phase.removeprefix("native_")]))
+    if sys.argv[1] == "render":
+        path=Path(sys.argv[sys.argv.index("--output")+1])
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text("{}")
+if name == "quality_stage.py":
+    path=Path(sys.argv[sys.argv.index("--output")+1])
+    path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_text(json.dumps({"sha256":"a"*64}))
+if name == "check_run_completion.py" and os.environ.get("TEST_FAIL_COMPLETION") == "1":
+    raise SystemExit(74)
+"""
+)
+
+
+def launch(tmp_path, **overrides):
+    fixture = MeasurementLauncherTest()
+    fixture.prepare(tmp_path)
+    cluster = tmp_path / "scripts/cluster"
+    for name in ("train_paper_v18.sh", "paper_v18_phase.sh"):
+        shutil.copyfile(ROOT / "scripts/cluster" / name, cluster / name)
+    for name in (
+        "paper_suite.py",
+        "quality_stage.py",
+        "check_run_completion.py",
+        "check_run_start.py",
+        "check_longrun_gate.py",
+        "check_longrun_approval.py",
+        "wait_launch_ready.py",
+    ):
+        (tmp_path / "scripts" / name).write_text(PAPER_STUB, encoding="utf-8")
+    # The plan stub imports only the genuine declarative phase matrix.
+    target = tmp_path / "src/fvtr/experiments"
+    shutil.copytree(
+        ROOT / "src/fvtr/experiments",
+        target,
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    env = fixture.environment(
+        tmp_path,
+        SUITE_ID="unit",
+        PAPER_SEEDS="1",
+        PAPER_RUN_BASE=(tmp_path / "runs").as_posix(),
+        PAPER_INPUT_CACHE=(tmp_path / "inputs").as_posix(),
+        **overrides,
+    )
+    result = subprocess.run(
+        [BASH, str(cluster / "train_paper_v18.sh")],
+        cwd=tmp_path / "src",
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    events = [
+        json.loads(line) for line in Path(env["TEST_EVENTS"]).read_text().splitlines()
+    ]
+    return result, events
+
+
+@pytest.mark.skipif(not BASH, reason="Bash required")
+def test_one_job_automatically_runs_each_control_pilot_resume_measure(tmp_path):
+    result, events = launch(tmp_path, START_PHASE="control_dino_native_s3407")
+    assert result.returncode == 0, result.stdout + result.stderr
+    launches = [e for e in events if e["name"] == "launch_distributed.py"]
+    assert (
+        len(launches) == 3 * 4 + 2
+    )  # capacity, pilot, resumed2000, measurement; Omega4/8
+    modes = [e["environment"]["TASK_MODE"] for e in launches]
+    assert modes == ["train", "train", "train", "measure"] * 3 + ["measure"] * 2
+    for e in launches:
+        assert e["args"][e["args"].index("--nnodes") + 1] == "3"
+        assert e["args"][e["args"].index("--nproc_per_node") + 1] == "8"
+    actual_train = [
+        e for e in launches if any(s.endswith("scripts/train.py") for s in e["args"])
+    ]
+    assert [e["environment"]["RESUME"] for e in actual_train] == ["0", "1"] * 3
+    guards = [e for e in events if e["name"] == "wait_launch_ready.py"]
+    assert len(guards) == len(launches)
+    for i, e in enumerate(events):
+        if e["name"] == "launch_distributed.py":
+            assert any(old["name"] == "wait_launch_ready.py" for old in events[:i])
+    assert not any(e["name"] == "ensure_experiment.py" for e in events)
+
+
+@pytest.mark.skipif(not BASH, reason="Bash required")
+def test_publication_failure_never_advances_to_next_phase(tmp_path):
+    result, events = launch(tmp_path, START_PHASE="omega_4v", TEST_FAIL_COMPLETION="1")
+    assert result.returncode != 0
+    launches = [e for e in events if e["name"] == "launch_distributed.py"]
+    assert len(launches) == 1
+    assert "omega_4v" in launches[0]["environment"]["RUN_NAME"]
+
+
+@pytest.mark.skipif(not BASH, reason="Bash required")
+def test_measure_restart_does_not_retrain_completed_control(tmp_path):
+    result, events = launch(
+        tmp_path,
+        START_PHASE="control_fastvit_s4_s3407",
+        START_STAGE="measure",
+        END_PHASE="control_fastvit_s4_s3407",
+        MEASURE_ATTEMPT_ID="retry01",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    launches = [e for e in events if e["name"] == "launch_distributed.py"]
+    assert [e["environment"]["TASK_MODE"] for e in launches] == ["measure"]
+    assert launches[0]["environment"]["RUN_NAME"].endswith("_retry01")
+    assert launches[0]["environment"]["MEASURE_SOURCE_ROOT"].endswith("_unit")
+    pin = next(e for e in events if e["name"] == "quality_stage.py")
+    assert pin["args"][pin["args"].index("--expected-step") + 1] == "2000"

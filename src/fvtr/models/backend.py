@@ -111,6 +111,7 @@ class GeometryBackend(nn.Module):
         detail_recovery=None,
         high_res_memory=None,
         scene_tokens=None,
+        depth_upsampler_seed=None,
     ):
         super().__init__()
         self.aggregator = TokenAggregator(use_checkpoint)
@@ -133,7 +134,7 @@ class GeometryBackend(nn.Module):
         )
         # Load every pretrained tensor strictly before registering new parameters.
         self.depth_upsampler = (
-            build_depth_upsampler(depth_upsampler)
+            build_depth_upsampler(depth_upsampler, seed=depth_upsampler_seed)
             if depth_upsampler is not None
             else None
         )

@@ -57,7 +57,7 @@ class NativeAggregatorView(nn.Module):
         return Aggregator.forward(self.aggregator, images)
 
 
-def small_backend(*args):
+def small_backend(*args, **kwargs):
     backend = GeometryBackend.__new__(GeometryBackend)
     nn.Module.__init__(backend)
     backend.aggregator = Aggregator(
@@ -76,6 +76,9 @@ def small_backend(*args):
         out_channels=[8, 8, 8, 8],
         intermediate_layer_idx=[0, 1, 0, 1],
     )
+    if kwargs.get("depth_upsampler") is not None:
+        from fvtr.models.depth_upsampler import DepthFeatureUpsampler
+        backend.depth_upsampler = DepthFeatureUpsampler(channels=8)
     return backend
 
 
@@ -180,6 +183,24 @@ class TokenControlTest(unittest.TestCase):
             self.assertEqual(model.backend.training, mode)
         self.assertFalse(any(p.requires_grad for p in model.encoder.parameters()))
         self.assertTrue(model.backend.dense_head.proj.weight.requires_grad)
+
+    def test_learned_pooled_restoration_uses_features_and_backpropagates(self):
+        model = self.model(4, joint_finetune={"encoder_norm": "frozen_stats"},
+                           depth_upsampler={"type": "pixelshuffle", "scale": 4},
+                           depth_upsampler_seed=3407)
+        result = model(torch.rand(1, 2, 3, 64, 128))
+        self.assertEqual(result["depth"].shape, (1, 2, 64, 128))
+        self.assertNotIn("depth_coarse", result)
+        result["depth"].square().mean().backward()
+        self.assertGreater(model.backend.depth_upsampler.subpixels.weight.grad.abs().sum(), 0)
+        self.assertGreater(model.encoder.body.patch_embed.proj.weight.grad.abs().sum(), 0)
+        self.assertFalse(any(p.requires_grad for p in model.backend.dense_head.proj_conf.parameters()))
+
+    def test_reject_recovery_on_native_grid_or_frozen_backend(self):
+        for factor, freeze in ((1, False), (4, True)):
+            with self.assertRaisesRegex(ValueError, "pool_factor=4"):
+                self.model(factor, freeze_backend=freeze,
+                           depth_upsampler={"type": "pixelshuffle", "scale": 4})
 
     def test_reject_bad_configuration_shape_and_missing_checkpoint_weights(self):
         for factor in (0, 3, True, 1.0):

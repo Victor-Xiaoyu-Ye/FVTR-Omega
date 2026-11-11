@@ -24,6 +24,7 @@ def main():
     p.add_argument("--timeout", type=float, default=1800)
     p.add_argument("--backend", default="auto")
     p.add_argument("--measurement", action="store_true")
+    p.add_argument("--allow-capacity-limit", action="store_true")
     a = p.parse_args()
     if not math.isfinite(a.timeout) or a.timeout <= 0:
         p.error("timeout must be positive and finite")
@@ -35,7 +36,8 @@ def main():
         while True:
             try:
                 reader = read_measurement_complete if a.measurement else read_complete
-                report = reader(storage, a.root, a.world, a.nodes)
+                options = {"allow_capacity_limit": True} if a.measurement and a.allow_capacity_limit else {}
+                report = reader(storage, a.root, a.world, a.nodes, **options)
                 atomic_json(a.output, dict(report, status="local_passed"))
                 break
             except Exception as exc:

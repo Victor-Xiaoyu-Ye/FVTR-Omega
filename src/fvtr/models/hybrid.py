@@ -50,6 +50,10 @@ class FastViTHDOmega(nn.Module):
             if self.depth_upsampler_config is not None
             else {}
         )
+        if "depth_upsampler_seed" in config:
+            if self.depth_upsampler_config is None:
+                raise ValueError("depth_upsampler_seed requires learned restoration")
+            backend_options["depth_upsampler_seed"] = config["depth_upsampler_seed"]
         if "depth_skip" in config:
             if not self.depth_upsampler_config or not config.get("joint_finetune"):
                 raise ValueError(

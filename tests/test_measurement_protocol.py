@@ -140,6 +140,7 @@ class MeasurementProtocolTest(unittest.TestCase):
         dataset=TinyDataset,
         profile=False,
         sp_size=1,
+        native_capacity=False,
     ):
         config = self.root / "config.yaml"
         config.write_text(yaml.safe_dump(self.cfg), encoding="utf-8")
@@ -158,6 +159,8 @@ class MeasurementProtocolTest(unittest.TestCase):
         ]
         if timing_only:
             args.append("--timing-only")
+        if native_capacity:
+            args.append("--record-native-capacity-limit")
         if profile:
             args.append("--profile-components")
         args.extend(["--scene-parallel-size", str(sp_size)])
@@ -187,6 +190,8 @@ class MeasurementProtocolTest(unittest.TestCase):
 
         def benchmark(*args, **kwargs):
             self.assertFalse(self.publishers[0].started, "Publication overlaps timing")
+            if native_capacity:
+                raise torch.OutOfMemoryError("NPU out of memory: explicit test fixture")
             return original_benchmark(*args, **kwargs)
 
         def closed():
@@ -228,7 +233,19 @@ class MeasurementProtocolTest(unittest.TestCase):
             stack.enter_context(patch("fvtr.training.evaluation.preview"))
             stack.enter_context(patch("builtins.print"))
             entry.main()
-        return json.loads((self.root / "measurement" / "measurement.json").read_text())
+        name = "capacity_limit.json" if native_capacity else "measurement.json"
+        return json.loads((self.root / "measurement" / name).read_text())
+
+    def test_native_oom_publishes_evidence_without_fabricating_measurement(self):
+        self.cfg["evaluation"]["additional"] = []
+        self.cfg["model"]["name"] = "omega_reference"
+        result = self.run_entry(native_capacity=True)
+        self.assertEqual(result["status"], "capacity_limited")
+        self.assertTrue(result["errors"][0]["device_oom"])
+        self.assertFalse((self.root / "measurement/measurement.json").exists())
+        status = json.loads((self.root / "measurement/rank_status.json").read_text())
+        self.assertEqual(status["status"], "capacity_limited")
+        self.assertTrue(self.publishers[0].closed)
 
     def test_protocols_strip_training_schedule_without_mutation(self):
         original = copy.deepcopy(self.cfg)

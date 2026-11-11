@@ -1,5 +1,15 @@
 # Working agreement
 
+2026-11-11 user additionally provides3 nodes/24 NPUs for3–5 days, independent of
+the8-node main16 job. Read doc/EXPERIMENT_PAPER_V18.md. Standard-path v18 suite
+remeasures native v16/Omega and trains matched fresh-base DINO native/pool4/FastViT
+controls,2000 updates each,two seeds,learned recovery in BOTH compressed arms.
+Reuse SHA-pinned snapshots; no full audit. Stage all nodes before rendezvous.
+Old active source/resume contracts remain pinned; optional new model policies
+change scientific source. No local CPU check implies NPU/OBS acceptance.
+This suite does not claim Scene/Memory causal ablations, sparse-global acceleration,
+DA3 or external official benchmarks are complete.
+
 2026-11-10 main16 device preflight stopped at SP2 depth comparison on all64 ranks,
 before native16 capacity or training. See doc/EXPERIMENT_MAIN16_V17.md: the gate now
 explicitly disables NPU HF32 in its own process and saves numeric/boundary evidence;

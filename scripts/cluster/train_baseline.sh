@@ -115,6 +115,18 @@ printf 'Dependency source (%s): %s\nDependency cache (%s): %s\n' "${DEPS_URL_ORI
 if [[ -n "${DEPS_MIRROR_URL:-}" ]]; then STAGE_ARGS+=(--root "${DEPS_MIRROR_URL}"); fi
 if [[ "${DEPS_REFRESH}" == 1 ]]; then STAGE_ARGS+=(--refresh); fi
 run_cpu_stage "${PROJECT}/scripts/prepare_dependencies.py" "${STAGE_ARGS[@]}" --local "${FVTR_DEPS}"
+if [[ "${PAPER_BASE_CAPACITY:-0}" == 1 && "${RESUME}" == 0 ]]; then
+  run_cpu_stage "${PROJECT}/scripts/check_run_start.py" --local "${FVTR_RUN_DIR}" \
+    --root "${FVTR_CURRENT_OUTPUT}" --root "${FVTR_MIRROR_OUTPUT}"
+  run_cpu_stage "${PROJECT}/scripts/wait_launch_ready.py" \
+    --root "${PAPER_LAUNCH_SYNC:?}/capacity" --nodes "${NNODES}" --node-rank "${NODE_RANK}" \
+    --world "$((NNODES*NPROC_PER_NODE))" --local "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/capacity-ready.json"
+  "${PYTHON_BIN}" "${PROJECT}/scripts/launch_distributed.py" \
+    --nnodes "${NNODES}" --nproc_per_node "${NPROC_PER_NODE}" --node_rank "${NODE_RANK}" \
+    --master_addr "${MASTER_ADDR}" --master_port "${MASTER_PORT}" \
+    "${PROJECT}/scripts/check_training_capacity.py" --config "${CONFIG:?}" \
+    --output "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/capacity"
+fi
 if [[ "${EARLY_CAPACITY}" == 1 ]]; then
   : "${FULL_INIT_SOURCE_ROOT:?Capacity probe requires pinned initialization}"
   prepare_full_source
@@ -253,6 +265,7 @@ elif [[ "${TASK_MODE}" == measure || "${TASK_MODE}" == diagnose ]]; then
     if [[ "${MEASURE_TIMING_ONLY:-0}" == 1 ]]; then TASK_ARGS+=(--timing-only); fi
     [[ "${MEASURE_COMPONENTS:-0}" == 0 || "${MEASURE_COMPONENTS:-0}" == 1 ]] || exit 2
     if [[ "${MEASURE_COMPONENTS:-0}" == 1 ]]; then TASK_ARGS+=(--profile-components); fi
+    if [[ "${MEASURE_NATIVE_CAPACITY_LIMIT:-0}" == 1 ]]; then TASK_ARGS+=(--record-native-capacity-limit); fi
   fi
   # Final exit still double-publishes logs; stop background traffic for timing.
   kill "${SYNC_PID}" 2>/dev/null || true
@@ -260,6 +273,11 @@ elif [[ "${TASK_MODE}" == measure || "${TASK_MODE}" == diagnose ]]; then
   SYNC_PID=""
 else
   echo 'TASK_MODE must be train, evaluate, measure or diagnose' >&2; exit 2
+fi
+if [[ -n "${PAPER_LAUNCH_SYNC:-}" ]]; then
+  run_cpu_stage "${PROJECT}/scripts/wait_launch_ready.py" \
+    --root "${PAPER_LAUNCH_SYNC}/ready" --nodes "${NNODES}" --node-rank "${NODE_RANK}" \
+    --world "$((NNODES*NPROC_PER_NODE))" --local "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/launch-ready.json"
 fi
 "${PYTHON_BIN}" "${PROJECT}/scripts/launch_distributed.py" \
   --nnodes "${NNODES}" --nproc_per_node "${NPROC_PER_NODE}" --node_rank "${NODE_RANK}" \

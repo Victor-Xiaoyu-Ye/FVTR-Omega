@@ -1,5 +1,9 @@
 # FVTR-Omega
 
+**2026-11-11：额外三节点论文补充实验。** 见[v18协议](doc/EXPERIMENT_PAPER_V18.md)：
+`scripts/cluster/train_paper_v18.sh`自动重测v16/Ω原生质量与速度，再跑三种encoder/token控制各两seed、2000步。
+两压缩臂均可学习恢复，封存输入直接复用；独立于正在跑的八节点main16。
+
 **2026-11-10完整主实验：全部64卡，原生16真实帧＋独立Scene Token＋High-Res Memory＋固定SP。**
 执行入口与验收边界见[main16协议](doc/EXPERIMENT_MAIN16_V17.md)，配置为
 [scannetpp_main16_v17.yaml](configs/scannetpp_main16_v17.yaml)，启动入口为

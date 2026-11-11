@@ -112,7 +112,9 @@ def checkpoint_roundtrip(model, optimizer, scheduler, rt, directory, step, recor
     completed = False
     try:
         if rt.local_rank == 0:
-            temporary = tempfile.TemporaryDirectory(prefix=".capacity-state-", dir=directory.parent)
+            scratch = directory.parent.parent / ".checkpoint-cache"
+            scratch.mkdir(parents=True, exist_ok=True)
+            temporary = tempfile.TemporaryDirectory(prefix=".capacity-state-", dir=scratch)
         roots = rt.all_objects(temporary.name if temporary else None)
         root = Path(roots[rt.rank - rt.local_rank])
         rng = rt.all_objects(rt.rng_state())
@@ -231,7 +233,7 @@ def probe(config, directory, updates=3):
             views=cfg["data"]["views"],
             world=rt.world,
             memory_limit=limit,
-            initialization_sha256=cfg["initialization"]["expected_source_sha256"],
+            initialization_sha256=cfg.get("initialization", {}).get("expected_source_sha256"),
             scientific_source=safety["scientific_source"],
         )
         rt.require_consensus(identity, "Capacity policy")
@@ -274,17 +276,23 @@ def probe(config, directory, updates=3):
             model, directory, rt, cfg["longrun"], cfg["data"], cfg["train"]
         )
         atomic_json(directory / "resources.json", resources)
-        metadata, _ = full_model_metadata(
-            cfg["initialization"]["full_model_receipt"], cfg["model"]
-        )
-        validate_full_model_source(metadata, cfg["initialization"])
         hashes = {
             f"{k}_sha256": sha256(cfg["model"][f"{k}_checkpoint"])
             for k in ("encoder", "omega")
         }
-        initialize_full_model(
-            model, cfg["initialization"]["full_model_receipt"], cfg["model"], hashes
-        )
+        if cfg.get("initialization"):
+            metadata, _ = full_model_metadata(
+                cfg["initialization"]["full_model_receipt"], cfg["model"]
+            )
+            validate_full_model_source(metadata, cfg["initialization"])
+            initialize_full_model(
+                model, cfg["initialization"]["full_model_receipt"], cfg["model"], hashes
+            )
+        elif cfg.get("capacity_initialization") != "pretrained_base":
+            raise ValueError("Fresh-base capacity requires explicit capacity_initialization=pretrained_base")
+        identity["base_hashes"] = hashes
+        rt.require_consensus(hashes, "Capacity base checkpoint hashes")
+        atomic_json(directory / "policy.json", identity)
         model.to(rt.device)
         parallel = configure_scene_training(model, cfg, rt)
         scene_rank = parallel.scene_rank if parallel else rt.rank

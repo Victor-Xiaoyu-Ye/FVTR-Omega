@@ -156,7 +156,9 @@ def read_complete(storage, roots, world, nodes):
     )
 
 
-def read_measurement_complete(storage, roots, world, nodes):
+def read_measurement_complete(
+    storage, roots, world, nodes, *, allow_capacity_limit=False
+):
     """All measurement replicas and launcher exits must be durably published."""
     if len(set(roots)) != 2 or nodes < 1 or world < nodes or world % nodes:
         raise ValueError("Invalid measurement completion destinations/topology")
@@ -169,23 +171,66 @@ def read_measurement_complete(storage, roots, world, nodes):
         times = []
         for rank in range(world):
             prefix = "" if rank == 0 else f"workers/rank{rank}/"
-            result = read(root, prefix + "measurement.json")
             status = read(root, prefix + "rank_status.json")
+            limited = (
+                status.get("status") == "capacity_limited" and allow_capacity_limit
+            )
+            result = read(
+                root,
+                prefix + ("capacity_limit.json" if limited else "measurement.json"),
+            )
             receipt = read(root, prefix + "publication_status.json")
             identity = result["model_identity"]
+            native = identity.get("kind") == "pretrained_base"
+            if native:
+                hashes = identity.get("base_hashes", {})
+                if (
+                    result["config"]["model"]["name"] != "omega_reference"
+                    or hashes != result.get("base_hashes")
+                    or not all(
+                        _sha(hashes.get(k)) for k in ("encoder_sha256", "omega_sha256")
+                    )
+                    or hashes["encoder_sha256"] != hashes["omega_sha256"]
+                ):
+                    raise ValueError("Invalid native Omega measurement identity")
+                identity = dict(
+                    step=0,
+                    sha256=hashes["omega_sha256"],
+                    contract_sha256=hashlib.sha256(
+                        json.dumps(
+                            {"kind": "pretrained_base", "base_hashes": hashes},
+                            sort_keys=True,
+                        ).encode()
+                    ).hexdigest(),
+                )
+            if limited and (
+                not native
+                or not result.get("errors")
+                or not any(row is not None for row in result["errors"])
+                or any(
+                    row is not None and row.get("device_oom") is not True
+                    for row in result["errors"]
+                )
+            ):
+                raise ValueError("Capacity limit lacks device OOM evidence")
             if (
                 result.get("schema") != "fvtr-reconstruction-measurement-v1"
-                or result.get("status") != "complete"
+                or result.get("status")
+                != ("capacity_limited" if limited else "complete")
                 or result["environment"]["rank"] != rank
                 or result["environment"]["world_size"] != world
                 or status.get("rank") != rank
-                or status.get("status") != "complete"
+                or status.get("status")
+                != ("capacity_limited" if limited else "complete")
                 or receipt.get("status") != "synced"
                 or receipt.get("errors") != []
                 or _timestamp(receipt["unix_time"]) < _timestamp(status["unix_time"])
                 or not _sha(identity.get("sha256"))
                 or not _sha(identity.get("contract_sha256"))
-                or sorted(r["environment"]["rank"] for r in result["all_ranks"])
+                or sorted(
+                    (r if limited else r["environment"])["rank"]
+                    for r in result["all_ranks"]
+                )
                 != list(range(world))
             ):
                 raise ValueError(f"Measurement rank {rank} is not complete/published")
@@ -193,6 +238,7 @@ def read_measurement_complete(storage, roots, world, nodes):
                 json.dumps(result["all_ranks"], sort_keys=True).encode()
             ).hexdigest()
             current = dict(
+                outcome="capacity_limited" if limited else "complete",
                 step=identity["step"],
                 sha256=identity["sha256"],
                 contract_sha256=identity["contract_sha256"],

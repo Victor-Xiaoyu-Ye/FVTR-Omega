@@ -21,6 +21,7 @@ from fvtr.io.artifacts import Publisher, atomic_json, sha256
 from fvtr.io.inference_checkpoint import load_inference_weights
 from fvtr.io.storage import Storage
 from fvtr.models import build_model
+from fvtr.measurement_capacity import MeasurementCapacityLimit, capacity_call
 from fvtr.training.evaluation import evaluate
 from fvtr.training.evaluation_specs import (
     config_for_evaluation,
@@ -147,6 +148,7 @@ def main():
     parser.add_argument("--config", required=True)
     parser.add_argument("--source-receipt")
     parser.add_argument("--timing-only", action="store_true")
+    parser.add_argument("--record-native-capacity-limit", action="store_true")
     parser.add_argument("--scene-parallel-size", type=int, choices=(1, 2, 4, 8), default=1)
     parser.add_argument("--profile-components", action="store_true")
     parser.add_argument("--windows-per-protocol", type=int, default=3)
@@ -345,10 +347,8 @@ def main():
                     rt, "Timing input", lambda: timing_input(dataset, index, rt.device, parallel)
                 )
                 rt.barrier()
-                measured = collective_call(
-                    rt,
-                    "Inference timing",
-                    lambda images=batch["images"]: benchmark_runner(
+                def timing_action(images=batch["images"]):
+                    return benchmark_runner(
                         model,
                         images,
                         rt,
@@ -356,8 +356,13 @@ def main():
                         warmup=args.warmup,
                         iterations=args.iterations,
                         output_tasks=args.output_tasks,
-                    ),
-                )
+                    )
+                if args.record_native_capacity_limit:
+                    if cfg["model"]["name"] != "omega_reference" or len(datasets) != 1 or len(protocols(cfg)) != 1:
+                        raise ValueError("Capacity-limit recording requires one native Omega protocol per run")
+                    measured = capacity_call(rt, timing_action)
+                else:
+                    measured = collective_call(rt, "Inference timing", timing_action)
                 timing.append(
                     dict(
                         protocol=name,
@@ -424,6 +429,15 @@ def main():
                 flush=True,
             )
         status = "complete"
+    except MeasurementCapacityLimit as exc:
+        # A separately named inference point has no fabricated quality or latency.
+        # Keep the full evidence; other models/protocols run in fresh processes.
+        result = dict(definition, status="capacity_limited", errors=exc.errors,
+                      requested_protocol=protocol, all_ranks=rt.all_objects(runtime_info))
+        atomic_json(local / "capacity_limit.json", result)
+        status = "capacity_limited"
+        if rt.rank == 0:
+            print(json.dumps(dict(status=status, errors=exc.errors)), flush=True)
     finally:
         try:
             atomic_json(

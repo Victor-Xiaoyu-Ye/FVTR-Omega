@@ -1,5 +1,13 @@
 # 项目总路线与推进台账
 
+## 2026-11-11额外三节点论文证据
+
+新增24卡可用3–5天，独立于8节点main16。[v18协议](EXPERIMENT_PAPER_V18.md)与train_paper_v18.sh已实现：
+先v16 joint4/joint8和原版Ω原生固定窗口质量—速度，再三臂DINO native/pool4/FastViT匹配可学习恢复、
+共同基座/样本/预算、两seed各2000步；默认自动接续并保存可比表。先取得主表与encoder/token归因。
+复用封存快照不重审计，全节点准备同步，三次Adam容量和真实64步前置，独立双写；CPU检查非集群验收。
+本轮不替代Scene Token/Memory去除消融、稀疏全局交互、SP速度、DA3与外部重建指标。
+
 ## 2026-11-10八帧最终复盘与Scene Token目标纠正
 
 [v16 joint8最终2000步](RESULT_QUALITY_V16_FINAL8.md)已完成：8v深度−9.88%、相对旋转−24.34%，

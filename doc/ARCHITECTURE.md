@@ -1,5 +1,15 @@
 # 架构与修改规范
 
+## 论文补充实验 v18，2026-11-11
+
+`experiments/paper_v18.py`固定矩阵/配置，`io/paper_inputs.py`只读已发布SHA快照，scripts负责编排与比较。
+OmegaTokenControl可选pool4特征恢复，与FastViT共享DepthFeatureUpsampler；显式seed用fork_rng隔离构造顺序。
+旧选项缺省不变，新的model policy与科学源码进入现有合同，旧run不能跨源码精确resume。
+capacity显式允许pretrained_base，不隐式忽略缺失父权重；同真实loss/optimizer执行三步、验证及本地保存恢复。
+测量的原版Ω可选单协议设备OOM回执，非OOM仍失败；completion验证两份全rank回执，不把容量不足当完整测量。
+wait_launch_ready只用于显式v18入口，准备完成后全节点同步，拒绝stale自己的attempt；不修改旧launcher默认行为。
+新三节点任务独立于八节点活动源码，见[协议](EXPERIMENT_PAPER_V18.md)。
+
 ## main16：独立Scene Token、High-Res Memory与固定SP，2026-11-10
 
 最新范围以[main16协议](EXPERIMENT_MAIN16_V17.md)为准，覆盖下方旧“SP按需”的安排。
