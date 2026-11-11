@@ -15,6 +15,7 @@ from sp_gate_backward import (
     compare_state_tree,
     require_step_reports,
     require_trajectory_reports,
+    require_gate_reports,
 )
 from sp_gate_compare import close
 
@@ -228,3 +229,29 @@ def test_complete_trajectory_rejects_either_step_after_collecting_both(bad_step)
     reports[bad_step][0].update(passed=False, error="injected finite gradient error")
     with pytest.raises(AssertionError, match=f"step{bad_step + 1}: injected"):
         require_trajectory_reports(reports)
+
+
+def test_different_state_trajectory_keeps_rms_but_records_local_linf_outliers():
+    ref = torch.ones(100_000)
+    actual = ref.clone()
+    actual[0] += 0.01
+    model = model_and_grads({"p": ref}, {"p": actual})
+    assert not compare_gradients(model, {"p": ref})["passed"]
+    report = compare_gradients(model, {"p": ref}, same_state=False)
+    assert report["passed"] and report["state_relation"] == "trajectory"
+    assert report["summary"]["linf_tensors_outside"] == 1
+    assert not report["tensors"]["p"]["same_state_budget_passed"]
+    model["p"].grad.mul_(2)
+    assert not compare_gradients(model, {"p": ref}, same_state=False)["passed"]
+
+
+@pytest.mark.parametrize("bad_arm", [0, 1])
+def test_both_arms_and_both_steps_are_mandatory(bad_arm):
+    arms = [[({"passed": True}, {"passed": True}) for _ in range(2)] for _ in range(2)]
+    require_gate_reports(*arms)
+    arms[bad_arm][1][0].update(passed=False, error="injected")
+    with pytest.raises(AssertionError, match="step2: injected"):
+        require_gate_reports(*arms)
+    arms[bad_arm].pop()
+    with pytest.raises(AssertionError, match="incomplete two-step"):
+        require_gate_reports(*arms)

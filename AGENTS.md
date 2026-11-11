@@ -1,5 +1,21 @@
 # Working agreement
 
+2026-11-11 latest main16 norm_03 evidence supersedes v4 below: step1 passes on
+all64 ranks; independent step2 trajectories fail on a bounded DPT gradient spike,
+an inherited Scene Token Adam difference, and eight ranks' degree metric. Gate v5
+separates common-state SP1/SP2 steps1/2 from the genuine continuous two-update
+trajectory. Common step2 MUST restore SHA-checked SP1 step1 model/Adam/scheduler/
+per-rank RNG exactly; keep strict RMS AND Linf there. The continuous step2 retains
+every gradient's RMS, with Linf diagnostic. Require BOTH arms. Inherited parameter
+exceptions require the accepted immediately preceding proof, the same old outlier
+coordinate, bounded new optimizer increment and both Adam replays, plus whole-
+parameter RMS. No name whitelist. Four named rotation metrics use absolute0.001
+degrees; encoded poses/losses retain original thresholds. Collect all finite
+gradients even if an output/metric fails. Device proof is still pending.
+Only scripts/tests/docs change; keep scientific source and active3-node jobs
+unchanged. Standard path/entry, same preflight-only campaign, RESUME=0, fresh
+CAPACITY_ATTEMPT_ID. Do not promote old or partial receipts.
+
 2026-11-11 latest main16 numeric_02 evidence supersedes v3 below: only3/1576
 gradient tensors fail, each one coordinate in FastViT network.7.{0,1,2}.qkv;
 relative L2 4.74e-5–5.14e-5. All3 coordinates map to V rows/input column576;

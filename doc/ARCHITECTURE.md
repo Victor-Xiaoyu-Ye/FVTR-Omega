@@ -1,6 +1,24 @@
 # 架构与修改规范
 
-## SP完整模型梯度门禁，2026-11-11
+## SP同状态与连续轨迹分开验收，2026-11-11
+
+最新v5覆盖下方历史v4。`check_scene_parallel.py`先保存SP1两步参考与完整初始状态，
+再执行SP2实际两步及step1保存/扰动/精确恢复，最后从SHA验证的SP1 step1完整状态重放SP2 step2。
+三次SP2比较依次为common step1（共享）、trajectory step2、common step2；两臂各两步均须通过。
+common step2必须精确核验model、Adam、scheduler、每rank RNG；旧设备动量先释放再加载。
+同状态梯度继续每张量RMS与Linf双预算；不同状态连续轨迹保留每张量RMS硬约束和Linf诊断。
+不从轨迹超差推断SP算子有误，也不能只凭同状态通过就忽略轨迹/参数更新失败。
+
+`sp_gate_adam.py`允许历史解释的条件：前一步输出/梯度/state整体已通过、policy匹配、同一坐标
+此前也超严格点阈值且获逐坐标复算证明、校正weight decay后的本步更新增量差
+<=1e-9+1e-4*abs(reference_increment)，两侧当前Adam更新独立复算吻合，整体参数RMS仍受限。
+新坐标/缺历史/错误历史/新误差放大不得借用解释；buffers/moments/scheduler仍原校验。
+`sp_gate_metrics.py`只给四个明确命名的旋转角指标absolute0.001°、rtol0；编码pose/loss保留原阈值。
+有限前向或指标失败仍收集每个梯度，非有限立即退出。只有JSON发布，巨大临时状态继续排除。
+`sp_gate_policy.py`为CPU启动器共享v5政策与两臂完整性验证，全部64rank满足才封存容量预算。
+生产src/配置/科学指纹保持，测试仅CPU/Gloo，实际NPU/HCCL结果须集群重跑。
+
+## SP完整模型梯度门禁v4（历史），2026-11-11
 
 `scripts/sp_gate_policy.py`集中定义CPU启动器可读取的v4门禁与固定数值预算。
 `sp_gate_backward.py`逐参数检查FP64 CPU分块RMS与Linf：前者1e-8绝对项加1e-3*参考RMS，

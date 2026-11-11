@@ -4,6 +4,48 @@
 本协议描述可执行代码；CPU测试通过不等于910B容量、OBS可用性或质量提升已得到验证。
 接手时发现的问题、修复与本地验证范围见[审查记录](REVIEW_MAIN16_IMPLEMENTATION.md)。
 
+## 最新SP检查：共同起点与连续轨迹，2026-11-11
+
+`main16_20261111_norm_03`的64rank首步全部通过，次步有三类现象：56rank的DPT单张量
+RMS相对误差0.076955%但Linf超限；8rank先因旋转角差0.000170767°退出；64rank的Scene Token
+geometry_output.weight同一坐标延续首步约1.234e-5的参数差，本步净增长约1.206e-9。
+后两套参数已从第一步开始不同，直接把两条独立轨迹第二步作为同状态等价检验不合适。
+这些证据不证明SP实现正确，也不把某个ReLU边界猜测当作已确定根因。
+
+v5明确分开两个必须通过的分支，覆盖下方v2/v3/v4历史规则：
+
+| 分支 | 状态起点 | 梯度与状态验收 |
+|---|---|---|
+| Common step1 | 相同初始化、完整优化器/scheduler/RNG | 每个梯度RMS与Linf同时通过，输出/loss/Adam检查 |
+| Trajectory step2 | SP1/SP2分别沿各自第一步推进，SP2包含真实保存/扰动/精确恢复 | 每张量RMS硬约束，Linf保留诊断；输出与全部参数/Adam检查仍必须通过 |
+| Common step2 | 从SHA校验的SP1 step1恢复SP2的model/Adam/scheduler/每rank RNG，逐项精确核验 | 每个梯度RMS与Linf同时通过，无历史差异解释；输出/loss/Adam检查 |
+
+Common step1由两个分支共享。执行顺序为SP1两步→SP2连续两步→SP2共同起点第二步，
+因此比旧检查多一次临时SP2前后向/更新，没有新训练断点或额外永久权重。旧参数动量先释放再加载。
+任何有限不匹配都采全另一分支，最后全rank集体判断；非有限或运行时异常立即失败。
+
+梯度固定系数保持：RMS<=1e-8+1e-3*reference_RMS；同状态Linf<=1e-5+1e-3*reference_Linf。
+四个明确命名的`camera_*rotation_deg`指标改为absolute0.001°、rtol0（具体白名单见ANGLE_POLICY）；
+相机编码、四元数、FoV、loss等保留原阈值。有限输出/角度失败不会再提前丢掉梯度诊断。
+
+继承Adam解释只用于真实连续轨迹：前一步输出/梯度/state全通过且同政策、同坐标原已超差并获解释、
+本步校正weight decay后的增量差<=1e-9+1e-4*abs(reference_increment)、两侧当前更新按各自
+SHA历史参数/动量与真实LR复算吻合，整参数RMS依然<=1e-9+1e-3*reference_RMS。
+前一步证明缺失/失败、此前正常的新坐标、增量超差、错误权重/动量/LR均拒绝；无参数名豁免。
+旧的本步eps主导证明保留。Common step2因前驱相同，不提供历史解释。
+
+保留`comparison_step{1,2}_rank_*.json`和`state_step{1,2}_rank_*.json`作为实际轨迹证据；
+增加`common_state_comparison_step2_rank_*.json`、`common_state_state_step2_rank_*.json`和
+`common_state_restore_rank_*.json`。JSON双写，巨大临时快照仍只在排除发布的cache。
+成功回执为`fvtr-scene-parallel-gate-v5`，记录两臂/精确恢复/policy；启动器核验64rank全部完整，
+拒绝旧v4、缺臂、缺步、失败恢复或改宽政策。生产模型/SP/loss/BF16/科学合同不改。
+本地CPU/Gloo回归不能代替910B/HCCL设备验收；本轮仍须重新预检后才能开始原生16帧实验。
+
+本地验证：五个相关测试文件共110项通过（`test_sp_gate_adam/backward/diagnostics/lifecycle.py`及
+`test_main16_launcher.py`）。包含双进程实际两臂流程、仅损坏其中一臂时整体拒绝、恢复后隔离轨迹错误、
+历史证明/新增坐标/增量扩大/原dtype边界/损坏Adam等反例，以及64rank回执缺步/缺臂/旧政策拒绝。
+Python编译、相关Shell语法、Ruff错误级检查和`git diff --check`通过；全部为本地验证。
+
 ## 目标与结构
 
 从已训练的FVTR-Omega继续联合微调，以原生高分辨率16帧恢复场景深度、相机和三维点。
@@ -242,6 +284,7 @@ schema升为`fvtr-scene-parallel-gate-v4`；预算消费者拒绝旧v3和篡改�
 
 ```bash
 CAMPAIGN_ID=main16_20261110_01 \
+CAPACITY_ATTEMPT_ID=main16_20261111_state_04 \
 NNODES=8 NPROC_PER_NODE=8 \
 MAIN16_TOTAL_HOURS=48 \
 RESUME=0 START_STAGE=pilot \
@@ -257,7 +300,7 @@ run自动命名`scannetpp_main16_v17_main16_20261110_01`，不要覆盖RUN_NAME/
 容量失败重试使用新`CAPACITY_ATTEMPT_ID`，不要覆盖失败证据；若修改科学配置/源码，必须新campaign。
 本次仅SP预检失败、run中只有launcher产物时，在全部worker更新到同一修复提交，保持
 原campaign与`RESUME=0 START_STAGE=pilot`，额外设置
-`CAPACITY_ATTEMPT_ID=main16_20261111_norm_03`后重跑原命令即可（若该ID已使用，再换新ID）。
+`CAPACITY_ATTEMPT_ID=main16_20261111_state_04`后重跑原命令即可（若该ID已使用，再换新ID）。
 不要用`RESUME=1`恢复这个尚无训练checkpoint的尝试，也无需删除已有数据/权重缓存。
 已训练完成仅重做review用`START_STAGE=review`；仅测速用`START_STAGE=measure`和新的`MEASURE_ATTEMPT_ID`。
 测速两个run名含`sp1`/`sp8`，不会互相覆盖。

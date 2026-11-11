@@ -83,13 +83,16 @@ def _worker(rank, directory, port, corrupt):
     )
     trusted = dict(data={"views": 4}, evaluation={"windows": "unused"})
     compare = entry.compare_gradients
+    compared_steps = []
 
-    def check_gradients(model, expected):
-        if corrupt and rank == 0:
+    def check_gradients(model, expected, *, same_state=True):
+        compared_steps.append(same_state)
+        target = {"step1": 1, "trajectory": 2, "common_state": 3}.get(corrupt)
+        if len(compared_steps) == target and rank == 0:
             # Corrupt only one rank AFTER world reduction. Every peer must still
             # record both finite updates and reject collectively, without a hang.
             model.value.grad.mul_(2)
-        return compare(model, expected)
+        return compare(model, expected, same_state=same_state)
 
     try:
         with (
@@ -116,12 +119,13 @@ def _worker(rank, directory, port, corrupt):
                 if not corrupt:
                     raise
                 result = dict(passed=False, error=str(exc))
+        result["compared_steps"] = compared_steps
         (Path(directory) / f"rank{rank}.json").write_text(json.dumps(result))
     finally:
         runtime.close()
 
 
-@pytest.mark.parametrize("corrupt", [False, True])
+@pytest.mark.parametrize("corrupt", [None, "step1", "trajectory", "common_state"])
 def test_trusted_gate_two_updates_gradient_adam_and_restoration(tmp_path, corrupt):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -144,12 +148,33 @@ def test_trusted_gate_two_updates_gradient_adam_and_restoration(tmp_path, corrup
                 process.join(timeout=3)
     for rank in range(2):
         result = json.loads((tmp_path / f"rank{rank}.json").read_text())
+        assert result["compared_steps"] == [True, False, True]
+        common = json.loads(
+            (
+                tmp_path
+                / "reports"
+                / f"common_state_comparison_step2_rank_{rank:05d}.json"
+            ).read_text()
+        )
+        assert common["state_relation"] == "common_state"
+        restores = json.loads(
+            (
+                tmp_path / "reports" / f"common_state_restore_rank_{rank:05d}.json"
+            ).read_text()
+        )
+        assert all(row["passed"] and row["exact"] for row in restores.values())
         if corrupt:
             assert (
                 not result["passed"]
-                and "SP2 complete two updates:" in result["error"]
-                and "step1:" in result["error"]
+                and "SP2 common-state and trajectory checks:" in result["error"]
+                and ("step1:" if corrupt == "step1" else "step2:") in result["error"]
             )
+            if corrupt == "trajectory":
+                # Restoring SP1 must isolate step2 from the deliberately damaged
+                # trajectory, while the overall two-arm gate still rejects it.
+                assert common["passed"]
+            elif corrupt == "common_state" and rank == 0:
+                assert not common["passed"]
             assert (
                 tmp_path / "reports" / f"state_step1_rank_{rank:05d}.json"
             ).is_file()
@@ -162,6 +187,8 @@ def test_trusted_gate_two_updates_gradient_adam_and_restoration(tmp_path, corrup
             ).exists()  # Disposable, not a training ckpt.
             continue
         assert result["passed"] and result["updates"] == 2
+        assert common["passed"]
+        assert entry_receipt_complete(result)
         assert result["checks"][-1] == "exact_save_restore_then_next_update"
         for step in (1, 2):
             comparison = json.loads(
@@ -179,3 +206,9 @@ def test_trusted_gate_two_updates_gradient_adam_and_restoration(tmp_path, corrup
                 ).read_text()
             )
             assert state["passed"] and state["comparisons"]
+
+
+def entry_receipt_complete(receipt):
+    from sp_gate_policy import complete_comparison_receipt
+
+    return complete_comparison_receipt(receipt)

@@ -10,8 +10,9 @@ import torch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
-from sp_gate_adam import capture_update
+from sp_gate_adam import _inherited, capture_update
 from sp_gate_backward import compare_gradients
+from sp_gate_policy import ATOL, RTOL
 
 spec = importlib.util.spec_from_file_location(
     "adam_gate", SCRIPTS / "check_scene_parallel.py"
@@ -66,7 +67,9 @@ def update(
     return previous, report, used[0], expected
 
 
-def verify(models, optimizers, schedulers, previous, gradients, used, expected):
+def verify(
+    models, optimizers, schedulers, previous, gradients, used, expected, history=None
+):
     return gate.verify_state(
         models[0],
         optimizers[0],
@@ -76,6 +79,7 @@ def verify(models, optimizers, schedulers, previous, gradients, used, expected):
         previous=lambda: previous,
         gradients=gradients,
         defer_failure=True,
+        history=history,
     )
 
 
@@ -179,3 +183,109 @@ def test_previous_states_are_sha_checked_and_the_shared_initial_file_is_loaded_o
     torch.save({"p": torch.zeros(2)}, path)
     with pytest.raises(ValueError, match="Previous diagnostic state bytes changed"):
         gate.previous_models(sources)
+
+
+def test_inherited_epsilon_difference_requires_small_new_increment_and_replay():
+    models, optimizers, schedulers = pair()
+    first = update(models, optimizers, schedulers)
+    history = verify(models, optimizers, schedulers, *first)
+    assert history["passed"]
+    second = update(models, optimizers, schedulers, (-1.4e-4, -1.4e-4))
+    assert not verify(models, optimizers, schedulers, *second)["passed"]
+    report = verify(models, optimizers, schedulers, *second, history=history)
+    assert report["passed"]
+    row = report["comparisons"]["model.p"]
+    assert row["acceptance"] == "bounded_inherited_replay"
+    proof = row["adam_epsilon"]
+    assert proof["max_corrected_rms_gradient_over_epsilon"] > 1000
+    assert proof["inherited_coordinates"] == 1
+    assert proof["history"]["previous_step"] == 1
+    assert proof["history"]["increment"]["passed"]
+    assert proof["actual_replay"]["passed"] and proof["reference_replay"]["passed"]
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "failed_history",
+        "stale_history",
+        "policy",
+        "missing_parameter_history",
+        "growing_increment",
+        "moment",
+        "previous",
+        "lr",
+        "gradient",
+    ],
+)
+def test_inherited_drift_is_not_a_general_state_exemption(damage):
+    models, optimizers, schedulers = pair()
+    history = verify(
+        models, optimizers, schedulers, *update(models, optimizers, schedulers)
+    )
+    second = update(models, optimizers, schedulers, (-1.4e-4, -1.4e-4))
+    previous, gradients, used, expected = second
+    if damage == "failed_history":
+        history["passed"] = False
+    elif damage == "stale_history":
+        history["comparisons"]["model.p"]["adam_epsilon"]["step"] = 0
+    elif damage == "policy":
+        history["adam_policy"] = {}
+    elif damage == "missing_parameter_history":
+        history["comparisons"] = {}
+    elif damage == "growing_increment":
+        with torch.no_grad():
+            models[0]["p"].flatten()[62767].add_(1e-7)
+    elif damage == "moment":
+        optimizers[0].state[models[0]["p"]]["exp_avg"].flatten()[62767] += 1e-6
+    elif damage == "previous":
+        previous["actual"]["p"].flatten()[62767] += 1e-4
+    elif damage == "lr":
+        used["param_groups"][0]["lr"] *= 2
+    else:
+        gradients["tensors"]["p"]["passed"] = False
+    assert not verify(models, optimizers, schedulers, *second, history=history)[
+        "passed"
+    ]
+
+
+def test_prior_explanation_does_not_cover_a_new_outlier_coordinate():
+    # A previously equal coordinate cannot inherit a tensor-level exception.
+    old_reference = torch.zeros(2, dtype=torch.float64)
+    old_actual = torch.tensor([2e-5, 0.0], dtype=torch.float64)
+    reference = torch.full((2,), 0.2, dtype=torch.float64)
+    actual = reference + torch.tensor([2e-5, 2e-5], dtype=torch.float64)
+    mask, report = _inherited(
+        actual,
+        reference,
+        (old_actual, old_reference),
+        torch.arange(2),
+        {"lr": 1e-4, "weight_decay": 0.0},
+        {
+            "passed": True,
+            "acceptance": "bounded_epsilon_replay",
+            "adam_epsilon": {"passed": True, "step": 1},
+        },
+        2,
+    )
+    assert report["increment"]["passed"]
+    assert mask.tolist() == [True, False]
+
+
+def test_history_eligibility_uses_exactly_the_previous_comparison_dtype():
+    old_r = torch.logspace(-6, 2, 100)
+    old_a = old_r + ATOL + RTOL * old_r
+    mask, _ = _inherited(
+        old_a.double() + 0.2,
+        old_r.double() + 0.2,
+        (old_a, old_r),
+        torch.arange(100),
+        {"lr": 1e-4, "weight_decay": 0.0},
+        {
+            "passed": True,
+            "acceptance": "bounded_epsilon_replay",
+            "adam_epsilon": {"passed": True, "step": 1},
+        },
+        2,
+    )
+    assert torch.equal(mask, ~torch.isclose(old_a, old_r, rtol=RTOL, atol=ATOL))

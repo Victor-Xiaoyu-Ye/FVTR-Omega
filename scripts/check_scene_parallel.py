@@ -44,10 +44,19 @@ from sp_gate_adam import capture_update, explain_state_differences
 from sp_gate_backward import (
     compare_gradients,
     compare_state_tree,
-    require_trajectory_reports,
+    require_gate_reports,
 )
 from sp_gate_compare import close, strict_fp32
-from sp_gate_policy import ADAM_POLICY, ATOL, RTOL, GATE_SCHEMA, GRADIENT_POLICY
+from sp_gate_metrics import compare_metrics
+from sp_gate_policy import (
+    ADAM_POLICY,
+    ANGLE_POLICY,
+    COMPARISON_POLICY,
+    ATOL,
+    RTOL,
+    GATE_SCHEMA,
+    GRADIENT_POLICY,
+)
 from sp_gate_trace import ForwardTrace
 
 
@@ -180,6 +189,7 @@ def verify_prediction(
     trace,
     *,
     defer_failure=False,
+    same_state=True,
 ):
     report = dict(
         passed=False,
@@ -188,47 +198,54 @@ def verify_prediction(
         gradients_checked=False,
         gradients_completed=False,
         forward=trace.report(),
+        state_relation="common_state" if same_state else "trajectory",
+        angle_policy=dict(ANGLE_POLICY),
     )
     errors = []
     pairs = [
         (key, value, expected["result"]["prediction"][key][:, parallel.frame_slice(4)])
         for key, value in result["prediction"].items()
     ]
-    pairs += [
-        (key, result[key], expected["result"][key])
-        for key in ("loss", "metrics", "scale")
-    ]
+    pairs += [(key, result[key], expected["result"][key]) for key in ("loss", "scale")]
     try:
-        # Record every output, loss and scale before failing. Do not misreport a
-        # depth failure as proof that gradients have also failed comparison.
+        # Finite output/angle failures must not hide the full backward evidence.
         for key, actual, reference in pairs:
             try:
                 close(actual, reference, key, differences=report["comparisons"])
             except AssertionError as exc:
                 errors.append(str(exc))
-        if errors:
-            report["comparison_errors"] = errors
-            raise AssertionError(
-                f"{len(errors)} output/loss/scale comparisons failed; "
-                f"first boundary={report['forward']['first_outside_tolerance']}; "
-                f"details={report_path}; first failure: {errors[0]}"
+        errors.extend(
+            compare_metrics(
+                result["metrics"], expected["result"]["metrics"], report["comparisons"]
             )
+        )
+        if any(row.get("nonfinite") for row in report["comparisons"].values()):
+            raise FloatingPointError("Nonfinite SP output/loss/metric/scale comparison")
         if trace.errors or report["forward"]["missing_boundaries"]:
-            raise AssertionError(f"Incomplete forward diagnostic: {report['forward']}")
+            errors.append(f"Incomplete forward diagnostic: {report['forward']}")
         report["gradients_check_started"] = True
-        report["gradients"] = compare_gradients(model, gradients)
+        report["gradients"] = compare_gradients(model, gradients, same_state=same_state)
         report["gradients_completed"] = True
+        if report["gradients"]["summary"]["nonfinite"]:
+            raise FloatingPointError("Nonfinite SP gradient comparison")
+        report["gradients_checked"] = report["gradients"]["passed"]
         if not report["gradients"]["passed"]:
             summary = report["gradients"]["summary"]
             first = {
                 name: report["gradients"]["tensors"][name]
                 for name in summary["failed_names"][:3]
             }
-            raise AssertionError(
+            errors.append(
                 f"{summary['tensors_failed']}/{summary['tensors_checked']} gradient "
                 f"tensors failed; details={report_path}; first failures={json.dumps(first)}"
             )
-        report["gradients_checked"] = True
+        if errors:
+            report["comparison_errors"] = errors
+            raise AssertionError(
+                f"{len(errors)} output/loss/scale/gradient comparisons failed; "
+                f"first boundary={report['forward']['first_outside_tolerance']}; "
+                f"details={report_path}; first failure: {errors[0]}"
+            )
         report["passed"] = True
     except Exception as exc:
         report["error"] = str(exc)
@@ -251,6 +268,7 @@ def verify_state(
     update=None,
     previous=None,
     gradients=None,
+    history=None,
 ):
     exact = runtime is not None
     rows = {}
@@ -281,7 +299,7 @@ def verify_state(
             exact=True,
         )
         explain_state_differences(
-            model, optimizer, expected, update, previous, gradients, rows
+            model, optimizer, expected, update, previous, gradients, rows, history
         )
     failed = {name: row for name, row in rows.items() if not row["passed"]}
     report = dict(
@@ -293,6 +311,11 @@ def verify_state(
             name
             for name, row in rows.items()
             if row.get("acceptance") == "bounded_epsilon_replay"
+        ],
+        inherited_explained_parameters=[
+            name
+            for name, row in rows.items()
+            if row.get("acceptance") == "bounded_inherited_replay"
         ],
     )
     if update is not None:
@@ -314,6 +337,125 @@ def verify_state(
     if failed and not defer_failure:
         raise AssertionError(report["error"])
     return report
+
+
+def restore_snapshot(model, optimizer, scheduler, runtime, path, digest):
+    """Load a hashed predecessor and prove exact state, including per-rank RNG."""
+    if sha256(path) != digest:
+        raise ValueError("Diagnostic restore bytes changed")
+    restored = load_trusted_cpu(path)
+    # Release old device moments before loading the reference moments.
+    optimizer.state.clear()
+    model.load_state_dict(restored["model"], strict=True)
+    optimizer.load_state_dict(restored["optimizer"])
+    scheduler.load_state_dict(restored["scheduler"])
+    runtime.restore_rng(restored["rng"][runtime.rank])
+    verify_state(model, optimizer, scheduler, restored, runtime)
+    return dict(
+        passed=True,
+        exact=True,
+        sha256=digest,
+        components=["model", "optimizer", "scheduler", "rng"],
+    )
+
+
+def compare_update(
+    model,
+    optimizer,
+    scheduler,
+    batch,
+    runtime,
+    config,
+    parallel,
+    reference,
+    output,
+    step,
+    previous_sources,
+    *,
+    same_state,
+    history=None,
+    prefix="",
+):
+    path, digest, gradient_path, gradient_sha, trace_path, trace_sha = reference
+    if sha256(trace_path) != trace_sha:
+        raise ValueError("Diagnostic forward reference bytes changed")
+    trace = ForwardTrace(
+        model, reference=load_trusted_cpu(trace_path), parallel=parallel
+    )
+    label = f"SP2 {prefix}step{step}"
+    result = collective(
+        runtime,
+        label,
+        one_step,
+        model,
+        optimizer,
+        scheduler,
+        batch,
+        runtime,
+        config,
+        parallel,
+        trace,
+    )
+    if sha256(path) != digest or sha256(gradient_path) != gradient_sha:
+        raise ValueError("Diagnostic reference bytes changed")
+    expected = load_trusted_cpu(path)
+    gradients = load_trusted_cpu(gradient_path)
+    comparison = collective(
+        runtime,
+        f"{label} outputs/loss/gradients",
+        verify_prediction,
+        result,
+        expected,
+        gradients,
+        model,
+        parallel,
+        output / f"{prefix}comparison_step{step}_rank_{runtime.rank:05d}.json",
+        trace,
+        defer_failure=True,
+        same_state=same_state,
+    )
+    del gradients, result, trace
+    update = collective(
+        runtime, f"{label} commit", commit_update, model, optimizer, scheduler, config
+    )
+    state = collective(
+        runtime,
+        f"{label} Adam/scheduler",
+        verify_state,
+        model,
+        optimizer,
+        scheduler,
+        expected,
+        report_path=output / f"{prefix}state_step{step}_rank_{runtime.rank:05d}.json",
+        defer_failure=True,
+        update=update,
+        previous=lambda: previous_models(previous_sources),
+        gradients=comparison.get("gradients"),
+        history=history,
+    )
+    collective(runtime, f"{label} finite state", require_finite_state, state)
+    summary = comparison.get("gradients", {}).get("summary")
+    if summary is not None:
+        summary = dict(summary, failed_names=summary["failed_names"][:3])
+    if runtime.rank == 0:
+        print(
+            "[SP comparison] "
+            + json.dumps(
+                dict(
+                    step=step,
+                    arm="common_state" if same_state else "trajectory",
+                    gradients=summary,
+                    prediction_passed=comparison["passed"],
+                    state_passed=state["passed"],
+                    epsilon_explained_parameters=state["epsilon_explained_parameters"],
+                    inherited_explained_parameters=state[
+                        "inherited_explained_parameters"
+                    ],
+                )
+            ),
+            flush=True,
+        )
+    return comparison, state
 
 
 def trusted_four(config, trusted, runtime, root, output):
@@ -407,11 +549,20 @@ def trusted_four(config, trusted, runtime, root, output):
     )
     model.set_scene_parallel(parallel)
     initial = root / "initial.pt"
-    initial_sha = save_local(runtime, initial, model.state_dict())
     reference_files = []
     optimizer, _ = build_optimizer(model, config["train"])
     scheduler = torch.optim.lr_scheduler.LambdaLR(
         optimizer, lambda s: 1 / (1 + s * 0.1)
+    )
+    initial_sha = save_local(
+        runtime,
+        initial,
+        dict(
+            model=model.state_dict(),
+            optimizer=optimizer.state_dict(),
+            scheduler=scheduler.state_dict(),
+            rng=runtime.all_objects(runtime.rng_state()),
+        ),
     )
     with model.scene_parallel_disabled():
         batch = move(batch_cpu, runtime.device)
@@ -450,45 +601,33 @@ def trusted_four(config, trusted, runtime, root, output):
                     optimizer=optimizer.state_dict(),
                     scheduler=scheduler.state_dict(),
                     update=update,
+                    rng=runtime.all_objects(runtime.rng_state()),
                 ),
             )
             reference_files.append(
                 (path, digest, gradients_path, gradient_sha, trace_path, trace_sha)
             )
         del batch, result
-    optimizer.state.clear()
-    if sha256(initial) != initial_sha:
-        raise ValueError("Diagnostic initialization bytes changed")
-    initial_state = load_trusted_cpu(initial)
-    model.load_state_dict(initial_state, strict=True)
-    del initial_state, optimizer, scheduler
-    gc.collect()
-    optimizer, _ = build_optimizer(model, config["train"])
-    scheduler = torch.optim.lr_scheduler.LambdaLR(
-        optimizer, lambda s: 1 / (1 + s * 0.1)
+    initial_restore = collective(
+        runtime,
+        "Exact common initial state",
+        restore_snapshot,
+        model,
+        optimizer,
+        scheduler,
+        runtime,
+        initial,
+        initial_sha,
     )
     batch = move(shard_scene_batch(batch_cpu, parallel), runtime.device)
     previous_sources = {
-        name: (initial, initial_sha, False) for name in ("actual", "reference")
+        name: (initial, initial_sha, True) for name in ("actual", "reference")
     }
     step_reports = []
-    for step, (
-        path,
-        digest,
-        gradient_path,
-        gradient_sha,
-        trace_path,
-        trace_sha,
-    ) in enumerate(reference_files, start=1):
-        if sha256(trace_path) != trace_sha:
-            raise ValueError("Diagnostic forward reference bytes changed")
-        trace = ForwardTrace(
-            model, reference=load_trusted_cpu(trace_path), parallel=parallel
-        )
-        result = collective(
-            runtime,
-            f"SP2 step{step}",
-            one_step,
+    history = None
+    for step, reference in enumerate(reference_files, start=1):
+        path, digest = reference[:2]
+        reports = compare_update(
             model,
             optimizer,
             scheduler,
@@ -496,80 +635,15 @@ def trusted_four(config, trusted, runtime, root, output):
             runtime,
             config,
             parallel,
-            trace,
+            reference,
+            output,
+            step,
+            previous_sources,
+            same_state=step == 1,
+            history=history,
         )
-        if sha256(path) != digest or sha256(gradient_path) != gradient_sha:
-            raise ValueError("Diagnostic reference bytes changed")
-        expected = load_trusted_cpu(path)
-        gradients = load_trusted_cpu(gradient_path)
-        comparison = collective(
-            runtime,
-            f"SP2 outputs/loss/gradients step{step}",
-            verify_prediction,
-            result,
-            expected,
-            gradients,
-            model,
-            parallel,
-            output / f"comparison_step{step}_rank_{runtime.rank:05d}.json",
-            trace,
-            defer_failure=True,
-        )
-        del gradients, result, trace
-        update = collective(
-            runtime,
-            f"SP2 commit step{step}",
-            commit_update,
-            model,
-            optimizer,
-            scheduler,
-            config,
-        )
-        state_comparison = collective(
-            runtime,
-            f"SP2 Adam/scheduler step{step}",
-            verify_state,
-            model,
-            optimizer,
-            scheduler,
-            expected,
-            report_path=output / f"state_step{step}_rank_{runtime.rank:05d}.json",
-            defer_failure=True,
-            update=update,
-            previous=lambda: previous_models(previous_sources),
-            gradients=comparison.get("gradients"),
-        )
-        del expected
-        # These are disposable updates, never published training checkpoints.
-        # Collect BOTH finite diagnostic updates in this attempt. A numerical
-        # mismatch never authorizes capacity/training; the final collective checks
-        # the complete trajectory. Runtime/nonfinite errors still stop immediately.
-        summary = comparison.get("gradients", {}).get("summary")
-        if summary is not None:
-            summary = dict(summary, failed_names=summary["failed_names"][:3])
-        if runtime.rank == 0:
-            print(
-                "[SP comparison] "
-                + json.dumps(
-                    dict(
-                        step=step,
-                        gradients=summary,
-                        prediction_passed=comparison["passed"],
-                        state_passed=state_comparison["passed"],
-                        epsilon_explained_parameters=state_comparison[
-                            "epsilon_explained_parameters"
-                        ],
-                    )
-                ),
-                flush=True,
-            )
-        step_reports.append((comparison, state_comparison))
-        collective(
-            runtime,
-            f"SP2 finite state step{step}",
-            require_finite_state,
-            state_comparison,
-        )
+        step_reports.append(reports)
+        history = reports[1] if all(r["passed"] for r in reports) else None
         if step == 1:
             # Save the actual SP2 state, perturb it, and restore it before the next
             # update. A no-op load of untouched state is not a recovery check.
@@ -585,36 +659,63 @@ def trusted_four(config, trusted, runtime, root, output):
                     rng=rng,
                 ),
             )
-            if sha256(resume) != resume_sha:
-                raise ValueError("Diagnostic resume bytes changed")
-            restored = load_trusted_cpu(resume)
             with torch.no_grad():
                 next(model.parameters()).zero_()
             optimizer.state.clear()
             scheduler.last_epoch = -99
             runtime.seed(911)
-            model.load_state_dict(restored["model"], strict=True)
-            optimizer.load_state_dict(restored["optimizer"])
-            scheduler.load_state_dict(restored["scheduler"])
-            runtime.restore_rng(restored["rng"][runtime.rank])
             collective(
                 runtime,
                 "Exact SP2 restored state",
-                verify_state,
+                restore_snapshot,
                 model,
                 optimizer,
                 scheduler,
-                restored,
                 runtime,
+                resume,
+                resume_sha,
             )
-            del restored
             previous_sources = dict(
                 actual=(resume, resume_sha, True), reference=(path, digest, True)
             )
+    # The continuous trajectory is now complete. Replay step2 separately from
+    # SP1's exact predecessor; never confuse inherited drift with SP algebra.
+    path, digest = reference_files[0][:2]
+    common_restore = collective(
+        runtime,
+        "Exact common step2 predecessor",
+        restore_snapshot,
+        model,
+        optimizer,
+        scheduler,
+        runtime,
+        path,
+        digest,
+    )
+    atomic_json(
+        output / f"common_state_restore_rank_{runtime.rank:05d}.json",
+        dict(initial=initial_restore, step2=common_restore),
+    )
+    common_step2 = compare_update(
+        model,
+        optimizer,
+        scheduler,
+        batch,
+        runtime,
+        config,
+        parallel,
+        reference_files[1],
+        output,
+        2,
+        {name: (path, digest, True) for name in ("actual", "reference")},
+        same_state=True,
+        prefix="common_state_",
+    )
     collective(
         runtime,
-        "SP2 complete two updates",
-        require_trajectory_reports,
+        "SP2 common-state and trajectory checks",
+        require_gate_reports,
+        [step_reports[0], common_step2],
         step_reports,
     )
     receipt = dict(
@@ -624,6 +725,17 @@ def trusted_four(config, trusted, runtime, root, output):
         precision="fp32",
         gradient_policy=dict(GRADIENT_POLICY),
         adam_policy=dict(ADAM_POLICY),
+        comparison_policy=dict(COMPARISON_POLICY),
+        angle_policy=dict(ANGLE_POLICY),
+        arms=dict(
+            common_state=dict(
+                passed=True,
+                steps=[1, 2],
+                shared_step1=True,
+                exact_predecessor_restores=[initial_restore, common_restore],
+            ),
+            trajectory=dict(passed=True, steps=[1, 2], exact_save_restore=True),
+        ),
         diagnostic_crop_hw=[h, w],
         full_resolution_capacity=False,
         scene_id=batch_cpu["scene_id"],
@@ -733,6 +845,8 @@ def main():
                 tolerances=dict(rtol=RTOL, atol=ATOL),
                 gradient_policy=dict(GRADIENT_POLICY),
                 adam_policy=dict(ADAM_POLICY),
+                comparison_policy=dict(COMPARISON_POLICY),
+                angle_policy=dict(ANGLE_POLICY),
                 precision_policy=precision,
                 device=rt.device.type,
             ),

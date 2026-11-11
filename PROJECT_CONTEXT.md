@@ -1,5 +1,20 @@
 # Project context
 
+## Main16 common-state gate v5, 2026-11-11
+
+本地norm_03完整64rank证据：step1全部通过。step2中56rank完成梯度比较，仅DPT
+resConfUnit1.conv2.weight超Linf，整体相对L2为0.076955%；另8rank被旋转角差0.000170767°提前阻断。
+64rank的Scene Token同一坐标参数差从1.23394948e-5变为1.23407008e-5，本步仅增长约1.206e-9。
+这两步起点已不同，不能把差异传播直接当作相同输入状态下的SP计算误差。
+
+v5保留实际两步轨迹，另从SP1第一步完整快照精确恢复model/Adam/scheduler/RNG后执行SP2第二步；
+同状态两步继续逐梯度RMS+Linf，实际轨迹第二步逐梯度RMS并保留Linf诊断，两个分支必须都通过。
+历史Adam例外须前一步整体检查通过、相同旧超差坐标、本步新增更新差受限、两侧更新均可复算，
+整个参数RMS仍受限。四项旋转角单独按绝对0.001°比较，不改变相机编码、loss或训练指标。
+有限输出失败也写全梯度。新回执v5与两臂完整性在64rank容量封存时强制检查。
+多一次临时SP2更新，无额外永久checkpoint；不改变生产模型/损失/SP数学/BF16/科学续训指纹。
+标准入口、原campaign及缓存保持；新CAPACITY_ATTEMPT_ID重试，设备验收/16帧容量/质量仍未完成。
+
 ## Main16 three-coordinate gate evidence, 2026-11-11
 
 numeric_02在SP2 step1剩3/1576梯度张量失败：FastViT network.7的三层QKV，每层1769472元素中1个；

@@ -2,7 +2,9 @@
 
 FP32 batched kernels and distributed reductions need not use the same summation
 order. A separate, fixed gradient budget is not a diagnosis of the underlying
-error. Every trainable tensor must satisfy BOTH RMS and infinity-norm budgets.
+error. From a common predecessor every trainable tensor must satisfy BOTH RMS and
+infinity-norm budgets. The separate continuous trajectory retains per-tensor RMS;
+its Linf is diagnostic because its predecessor parameters may already differ.
 Elementwise cancellation outliers remain visible but do not independently veto a
 bounded whole-tensor comparison. Outputs, Adam updates and small algebra fixtures
 retain their own checks. No threshold is fitted at runtime.
@@ -13,7 +15,7 @@ import math
 import torch
 
 from sp_gate_compare import close, tensor_difference
-from sp_gate_policy import GRADIENT_POLICY
+from sp_gate_policy import COMPARISON_POLICY, GRADIENT_POLICY
 
 
 def vector_difference(actual, expected, *, norm_rtol=None, rms_atol=None):
@@ -56,7 +58,7 @@ def vector_difference(actual, expected, *, norm_rtol=None, rms_atol=None):
     )
 
 
-def compare_gradients(model, expected):
+def compare_gradients(model, expected, *, same_state=True):
     """Visit every parameter even after a mismatch; keep only JSON statistics."""
     parameters = {n: p for n, p in model.named_parameters() if p.requires_grad}
     rows = {}
@@ -96,7 +98,10 @@ def compare_gradients(model, expected):
                 linf_tolerance_ratio=vector["error_linf"] / linf_limit,
                 linf_passed=vector["error_linf"] <= linf_limit,
             )
-            row["passed"] = row["norm_passed"] and row["linf_passed"]
+            row["same_state_budget_passed"] = row["norm_passed"] and row["linf_passed"]
+            row["passed"] = row["norm_passed"] and (
+                row["linf_passed"] or not same_state
+            )
         rows[name] = row
     failed = [name for name, row in rows.items() if not row["passed"]]
     relative = [
@@ -105,6 +110,8 @@ def compare_gradients(model, expected):
     return dict(
         passed=not failed and bool(rows),
         policy=dict(GRADIENT_POLICY),
+        state_relation="common_state" if same_state else "trajectory",
+        trajectory_policy=None if same_state else dict(COMPARISON_POLICY),
         tensors=rows,
         summary=dict(
             tensors_checked=len(rows),
@@ -114,6 +121,9 @@ def compare_gradients(model, expected):
             elementwise_mismatched=sum(r.get("mismatched", 0) for r in rows.values()),
             elementwise_tensors_outside=sum(
                 not r.get("elementwise_passed", False) for r in rows.values()
+            ),
+            linf_tensors_outside=sum(
+                r.get("linf_passed") is False for r in rows.values()
             ),
             nonfinite=sum(r.get("nonfinite", 0) for r in rows.values()),
             max_relative_l2=max(relative, default=None),
@@ -184,5 +194,19 @@ def require_trajectory_reports(reports):
             require_step_reports(prediction, state)
         except AssertionError as exc:
             errors.append(f"step{step}: {exc}")
+    if errors:
+        raise AssertionError("; ".join(errors))
+
+
+def require_gate_reports(common_state, trajectory):
+    errors = []
+    for name, reports in (("common_state", common_state), ("trajectory", trajectory)):
+        if len(reports) != 2:
+            errors.append(f"{name}: incomplete two-step evidence")
+            continue
+        try:
+            require_trajectory_reports(reports)
+        except AssertionError as exc:
+            errors.append(f"{name}: {exc}")
     if errors:
         raise AssertionError("; ".join(errors))

@@ -351,9 +351,44 @@ def capacity_reports(seconds=10):
                 tolerances=dict(rtol=1e-4, atol=1e-5),
                 gradient_policy=dict(helper.GRADIENT_POLICY),
                 adam_policy=dict(helper.ADAM_POLICY),
+                comparison_policy=copy.deepcopy(helper.COMPARISON_POLICY),
+                angle_policy=copy.deepcopy(helper.ANGLE_POLICY),
                 checks=[
-                    dict(name=n, passed=True)
-                    for n in ("trusted4_sp1_sp2", "fixture_sp4", "fixture_sp8")
+                    dict(
+                        name="trusted4_sp1_sp2",
+                        passed=True,
+                        updates=2,
+                        gradient_policy=dict(helper.GRADIENT_POLICY),
+                        adam_policy=dict(helper.ADAM_POLICY),
+                        comparison_policy=copy.deepcopy(helper.COMPARISON_POLICY),
+                        angle_policy=copy.deepcopy(helper.ANGLE_POLICY),
+                        arms=dict(
+                            common_state=dict(
+                                passed=True,
+                                steps=[1, 2],
+                                shared_step1=True,
+                                exact_predecessor_restores=[
+                                    dict(
+                                        passed=True,
+                                        exact=True,
+                                        sha256=c * 64,
+                                        components=[
+                                            "model",
+                                            "optimizer",
+                                            "scheduler",
+                                            "rng",
+                                        ],
+                                    )
+                                    for c in ("b", "c")
+                                ],
+                            ),
+                            trajectory=dict(
+                                passed=True, steps=[1, 2], exact_save_restore=True
+                            ),
+                        ),
+                    ),
+                    dict(name="fixture_sp4", passed=True),
+                    dict(name="fixture_sp8", passed=True),
                 ],
             ),
             full_update_timings=[
@@ -405,12 +440,24 @@ def test_budget_is_measured_bounded_and_keeps_reserves_not_old2000():
         lambda r: r[0]["checkpoint_roundtrip"].update(status="failed"),
         lambda r: r[0]["sp_gate"].update(schema="fvtr-scene-parallel-gate-v1"),
         lambda r: r[0]["sp_gate"].update(schema="fvtr-scene-parallel-gate-v3"),
+        lambda r: r[0]["sp_gate"].update(schema="fvtr-scene-parallel-gate-v4"),
         lambda r: r[0]["sp_gate"].pop("gradient_policy"),
         lambda r: r[0]["sp_gate"]["gradient_policy"].update(rtol=0.1),
         lambda r: r[0]["sp_gate"]["gradient_policy"].update(acceptance="rms_only"),
         lambda r: r[0]["sp_gate"]["tolerances"].update(rtol=0.01),
         lambda r: r[0]["sp_gate"].pop("adam_policy"),
         lambda r: r[0]["sp_gate"]["adam_policy"].update(parameter_rtol_l2=0.1),
+        lambda r: r[0]["sp_gate"].pop("comparison_policy"),
+        lambda r: r[0]["sp_gate"].pop("angle_policy"),
+        lambda r: r[0]["sp_gate"]["angle_policy"].update(atol=0.01),
+        lambda r: r[0]["sp_gate"]["checks"][0]["arms"].pop("common_state"),
+        lambda r: r[0]["sp_gate"]["checks"][0]["arms"]["common_state"]["steps"].pop(),
+        lambda r: r[0]["sp_gate"]["checks"][0]["arms"]["common_state"][
+            "exact_predecessor_restores"
+        ][1].update(exact=False),
+        lambda r: r[0]["sp_gate"]["checks"][0]["arms"]["trajectory"].update(
+            passed=False
+        ),
     ],
 )
 def test_budget_fails_closed_on_incomplete_or_mismatched_evidence(mutation):

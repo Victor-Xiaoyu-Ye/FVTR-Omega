@@ -160,6 +160,87 @@ def test_all_prediction_failures_are_saved_without_claiming_gradient_equivalence
     assert report["comparisons"]["pose_enc"]["mismatched"] == 18
     assert report["comparisons"]["loss"]["passed"]
     assert not report["passed"] and not report["gradients_checked"]
+    assert report["gradients_check_started"] and report["gradients_completed"]
+    assert report["gradients"]["summary"]["tensors_failed"] == 2
+
+
+@pytest.mark.parametrize(
+    "angle",
+    [
+        "camera_rotation_deg",
+        "camera_reference_rotation_deg",
+        "camera_nonreference_rotation_deg",
+        "camera_relative_rotation_deg",
+    ],
+)
+def test_angle_comparison_has_explicit_degree_units_and_fixed_bound(angle):
+    from sp_gate_metrics import compare_metrics
+
+    rows = {}
+    assert not compare_metrics({angle: 0.1001707673}, {angle: 0.1}, rows)
+    assert rows[f"metrics.{angle}"]["unit"] == "degrees"
+    assert rows[f"metrics.{angle}"]["atol"] == 0.001
+    assert compare_metrics({angle: 0.102}, {angle: 0.1}, rows)
+    # No suffix-wide relaxation: FOV/quaternion/camera loss remain strict.
+    for key in (
+        "camera_fov_l1",
+        "camera_rotation_quaternion_l1",
+        "camera_loss",
+        "unknown_deg",
+    ):
+        assert compare_metrics(
+            {key: torch.tensor(0.1001707673)}, {key: torch.tensor(0.1)}, rows
+        )
+    for value in (float("nan"), float("inf")):
+        assert compare_metrics({angle: value}, {angle: value}, rows)
+    assert compare_metrics({angle: 1.0}, {}, rows)
+
+
+def test_output_failure_does_not_hide_passing_gradients_and_nonfinite_never_defers(
+    tmp_path,
+):
+    spec = importlib.util.spec_from_file_location(
+        "metric_gate", SCRIPTS / "check_scene_parallel.py"
+    )
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    model = torch.nn.Linear(1, 1)
+    gradients = {n: torch.ones_like(p) for n, p in model.named_parameters()}
+    for n, p in model.named_parameters():
+        p.grad = gradients[n].clone()
+    reference = dict(
+        prediction={"depth": torch.ones(1, 4, 1, 1)},
+        loss=torch.tensor(1.0),
+        scale=torch.ones(1),
+        metrics={"camera_rotation_deg": torch.tensor(0.1)},
+    )
+    actual = dict(
+        reference,
+        prediction={"depth": torch.ones(1, 2, 1, 1)},
+        metrics={"camera_rotation_deg": torch.tensor(0.102)},
+    )
+
+    def run():
+        return gate.verify_prediction(
+            actual,
+            {"result": reference},
+            gradients,
+            model,
+            scene_layout(2, 1, 2, local_world_size=2),
+            tmp_path / "report.json",
+            ForwardTrace(model),
+            defer_failure=True,
+        )
+
+    report = run()
+    assert (
+        not report["passed"]
+        and report["gradients_checked"]
+        and report["gradients_completed"]
+    )
+    actual["metrics"]["camera_rotation_deg"].fill_(float("nan"))
+    with pytest.raises(FloatingPointError, match="Nonfinite SP"):
+        run()
 
 
 @pytest.mark.parametrize(

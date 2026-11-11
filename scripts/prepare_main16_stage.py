@@ -21,7 +21,16 @@ from fvtr.training.campaign import read_gate, exchange_gate, PromotionRejected
 from fvtr.training.completion import read_complete
 from fvtr.training.longrun import source_fingerprint
 from quality_stage import pin_parent, review, reviewed_parent
-from sp_gate_policy import ADAM_POLICY, ATOL, RTOL, GATE_SCHEMA, GRADIENT_POLICY
+from sp_gate_policy import (
+    ADAM_POLICY,
+    ANGLE_POLICY,
+    COMPARISON_POLICY,
+    ATOL,
+    RTOL,
+    GATE_SCHEMA,
+    GRADIENT_POLICY,
+    complete_comparison_receipt,
+)
 
 FOUR_RUN = "scannetpp_quality_v16_joint4_quality_20261106_01"
 EIGHT_RUN = "scannetpp_quality_v16_joint8_quality_20261106_01"
@@ -209,6 +218,7 @@ def select_budget(reports, parent_sha, template, total_hours=48, elapsed_seconds
     for report in reports:
         gate = report.get("sp_gate", {})
         checks = gate.get("checks", [])
+        trusted = next((c for c in checks if c.get("name") == "trusted4_sp1_sp2"), {})
         if (
             gate.get("schema") != GATE_SCHEMA
             or gate.get("passed") is not True
@@ -223,6 +233,10 @@ def select_budget(reports, parent_sha, template, total_hours=48, elapsed_seconds
             or gate.get("tolerances") != {"rtol": RTOL, "atol": ATOL}
             or gate.get("gradient_policy") != GRADIENT_POLICY
             or gate.get("adam_policy") != ADAM_POLICY
+            or gate.get("comparison_policy") != COMPARISON_POLICY
+            or gate.get("angle_policy") != ANGLE_POLICY
+            or not complete_comparison_receipt(trusted)
+            or len(checks) != 3
             or {c.get("name") for c in checks}
             != {"trusted4_sp1_sp2", "fixture_sp4", "fixture_sp8"}
             or not all(c.get("passed") is True for c in checks)
