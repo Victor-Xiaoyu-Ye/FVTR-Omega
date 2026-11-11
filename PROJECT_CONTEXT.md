@@ -1,5 +1,20 @@
 # Project context
 
+## Three-node DINO control completed; report collection fixed, 2026-11-11
+
+本地导出确认paper_20261111_01的DINO native seed3407连续2000步及独立测量完成，
+训练/测量各24rank complete+synced、3node退出0；pool4仅node1/2准备，无训练checkpoint。
+双帧val2592窗口AbsRel0.204→0.076、相对旋转0.314°→0.179°；八帧1296窗口0.181→0.083。
+独立推理合并7200次/协议的P50双帧188.611ms、八帧197.353ms（256×448/SP1），
+不能与原生ScanNet++或尚未完成的压缩臂直接作速度归因。
+见doc/RESULT_PAPER_V18_DINO_NATIVE.md。双帧最后500步深度仍改善2.316%，八帧略回退0.547%。
+
+中断发生在collect回查历史native_joint8双份报告；旧代码混用持久owner与当前平台OUTPUT_URL，
+缺副本和内容冲突报同一句话，非leader还会越过collect先进入下一组。新代码明确每目标状态/SHA：
+缺历史副本只记pending_publication并排除对比，当前阶段必须双份，冲突/访问失败仍拒绝；
+所有节点在独立attempt下等待node0报告双写或失败广播。模型/训练/科学指纹保持。
+下一轮沿原入口从control_dino_pool4_s3407 fresh pilot开始、新PAPER_ATTEMPT_ID；不重跑DINO。
+
 ## Main16 common-state gate v5, 2026-11-11
 
 本地norm_03完整64rank证据：step1全部通过。step2中56rank完成梯度比较，仅DPT

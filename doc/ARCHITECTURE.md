@@ -1,5 +1,17 @@
 # 架构与修改规范
 
+## v18 跨作业汇总与节点接续，2026-11-11
+
+`scripts/paper_collection.py`隔离副本检查及汇总同步，不改变训练/模型科学源码。
+collector显式接收当前phase；它仍须两份相同测量，前置全rank completion检查保持。
+历史phase在新OUTPUT_URL缺副本时仅进入pending/publication_checks，不进任何对比表；
+两个已有副本冲突、权限/传输失败、坏JSON与身份错误仍失败。无当前phase的手动collect保留原严格语义。
+`collection_status.json`保存每目标路径、缺项类型及可用文档SHA，避免原异常混淆缺副本/内容不一致。
+两目的地必须独立。所有节点由CPU保活调用collect，在fresh PAPER_ATTEMPT_ID/phase下准备同步；
+仅node0生成并双写报告，成功/失败marker绑定suite/measurement/phase/attempt/topology。
+其他节点只有读到两份一致成功marker才接续；单份成功不能放行，失败广播立即终止。
+不能把历史pending当作已完成，完整suite状态仍由全部阶段验收决定。
+
 ## SP同状态与连续轨迹分开验收，2026-11-11
 
 最新v5覆盖下方历史v4。`check_scene_parallel.py`先保存SP1两步参考与完整初始状态，

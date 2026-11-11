@@ -1,5 +1,17 @@
 # Working agreement
 
+2026-11-11 v18 collection fix: DINO native seed3407 completed2000 and independent
+measurement; all24 exported ranks synced, all3 launchers exited0. Pool4 has only
+launcher preparation. The collector incorrectly required historical phases in
+the NEW allocation's OUTPUT_URL, and nonleader nodes advanced before node0's
+collection finished. scripts/paper_collection.py records per-root availability/
+SHA; explicit current phase still requires two identical copies. Historical
+missing copies remain pending and OUT of tables; conflicting copies/access
+errors still fail. All nodes synchronize collection success/failure under fresh
+PAPER_ATTEMPT_ID before advancing. No production/scientific source changes.
+Resume at control_dino_pool4_s3407, pilot/RESUME=0 while launcher-only, preserving
+the completed DINO run. Read doc/RESULT_PAPER_V18_DINO_NATIVE.md and v18 protocol.
+
 2026-11-11 latest main16 norm_03 evidence supersedes v4 below: step1 passes on
 all64 ranks; independent step2 trajectories fail on a bounded DPT gradient spike,
 an inherited Scene Token Adam difference, and eight ranks' degree metric. Gate v5

@@ -83,11 +83,12 @@ fi
 export PAPER_LAUNCH_SYNC="${FVTR_MIRROR_OUTPUT}/launcher/launch-sync/${PAPER_ATTEMPT_ID}/measure"
 TASK_MODE=measure RESUME=0 PAPER_BASE_CAPACITY=0 bash "${SCRIPT_DIR}/train_baseline.sh"
 complete --measurement --allow-capacity-limit
-if [[ "${NODE_RANK}" == 0 ]]; then
-  cpu "${PROJECT}/scripts/paper_suite.py" collect --suite "${SUITE_ID}" --seeds "${PAPER_SEEDS}" \
+cpu "${PROJECT}/scripts/paper_suite.py" collect --suite "${SUITE_ID}" --seeds "${PAPER_SEEDS}" \
+    --phase "${PAPER_PHASE}" --node-rank "${NODE_RANK}" --nodes "${NNODES}" \
+    --world "$((NNODES*NPROC_PER_NODE))" --attempt-id "${PAPER_ATTEMPT_ID}" \
+    --sync-local "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/paper-collection" \
     --measurement-id "${MEASURE_ATTEMPT_ID}" \
     --output "${PAPER_RUN_BASE}/paper_suite_v18_${SUITE_ID}/report/${MEASURE_ATTEMPT_ID}" \
     --root "${OWNER_ROOT}/fvtr_omega/runs" --root "${OUTPUT_URL%/}/fvtr_omega" \
     --destination "${OWNER_ROOT}/fvtr_omega/runs/paper_suite_v18_${SUITE_ID}/report/${MEASURE_ATTEMPT_ID}" \
     --destination "${OUTPUT_URL%/}/fvtr_omega/paper_suite_v18_${SUITE_ID}/report/${MEASURE_ATTEMPT_ID}"
-fi

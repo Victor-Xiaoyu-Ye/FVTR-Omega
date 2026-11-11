@@ -10,6 +10,8 @@ import yaml
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "src"))
+from paper_collection import distinct_roots, inspect_measurement, synchronized_collect
+
 from fvtr.experiments.paper_v18 import (
     ARMS,
     PARENTS,
@@ -20,40 +22,49 @@ from fvtr.experiments.paper_v18 import (
 )
 from fvtr.io.artifacts import Publisher, atomic_json
 from fvtr.io.paper_inputs import stage_inputs
-from fvtr.io.storage import Storage, join
+from fvtr.io.storage import Storage
 
 
-def collect(suite, seeds, output, roots, destinations, backend, measurement_id=None):
+def collect(
+    suite,
+    seeds,
+    output,
+    roots,
+    destinations,
+    backend,
+    measurement_id=None,
+    required_phase=None,
+):
     from compare_reconstruction import compare, render_html
 
     storage = Storage(backend)
     output = Path(output)
+    distinct_roots(roots)
+    distinct_roots(destinations)
+    if required_phase is not None and required_phase not in phases(seeds):
+        raise ValueError(f"Unknown required paper phase: {required_phase}")
     documents, limits, pending = {}, {}, []
+    checks = {}
     for phase in phases(seeds):
         run = f"measure_paper_v18_{phase}_{measurement_id or suite}"
-        found = []
-        for root in roots:
-            uri = join(root, run)
-            # A missing run is pending; permission/transport failures remain errors.
-            if storage.object_size(join(uri, "rank_status.json")) is None:
-                continue
-            status = json.loads(storage.read_control(join(uri, "rank_status.json")))
-            if status.get("status") not in ("complete", "capacity_limited"):
-                continue
-            name = (
-                "capacity_limit.json"
-                if status["status"] == "capacity_limited"
-                else "measurement.json"
-            )
-            found.append(json.loads(storage.read_control(join(uri, name))))
-        if not found:
+        doc, evidence = inspect_measurement(storage, roots, run)
+        checks[phase] = evidence
+        atomic_json(output / "collection_status.json", checks)
+        if doc is None:
+            # A previous allocation's OUTPUT_URL need not contain historical
+            # phases. They stay unverified and OUT of comparison tables. Actual
+            # conflicts, access errors, and missing current results still fail.
+            if (
+                evidence["status"] == "conflicting_copies"
+                or phase == required_phase
+                or (required_phase is None and evidence["available_copies"])
+            ):
+                raise ValueError(
+                    "Paper measurement does not have two identical published copies: "
+                    f"{phase}; evidence={json.dumps(evidence, sort_keys=True)}"
+                )
             pending.append(phase)
             continue
-        if len(found) != 2 or found[0] != found[1]:
-            raise ValueError(
-                f"Paper measurement does not have two identical published copies: {phase}"
-            )
-        doc = found[0]
         atomic_json(output / "measurements" / f"{phase}.json", doc)
         (limits if doc["status"] == "capacity_limited" else documents)[phase] = doc
     tables = {}
@@ -82,6 +93,12 @@ def collect(suite, seeds, output, roots, destinations, backend, measurement_id=N
         "completed_measurements": list(documents),
         "capacity_limited": list(limits),
         "pending": pending,
+        "pending_publication": [
+            phase
+            for phase, row in checks.items()
+            if row["status"] == "pending_publication"
+        ],
+        "publication_checks": checks,
         "tables": list(tables),
         "limits": {k: v["errors"] for k, v in limits.items()},
         "interpretation": "Native ScanNet++ and low-resolution DL3DV are separate tables. "
@@ -97,7 +114,9 @@ def collect(suite, seeds, output, roots, destinations, backend, measurement_id=N
         "<style>body{font:17px system-ui;max-width:1100px;margin:40px auto;line-height:1.6}</style>"
         "<h1>论文补充实验 v18</h1><p>原生 ScanNet++ 精度与速度对照；DL3DV 编码器与压缩归因。</p>"
         "<p>所有可比表必须通过窗口、硬件、精度和输出范围一致性检查。深度、RGB/GT、NPZ 和预测/GT 点云保存在各测量 run 的 samples 中；逐窗口结果在 evaluations 中。</p>"
-        f"<ul>{links}</ul><p>待完成：{', '.join(pending) or '无'}</p>"
+        f"<ul>{links}</ul><p>待完成或补齐独立副本：{', '.join(pending) or '无'}</p>"
+        "<p>历史阶段仅一份副本时不进入对比表；逐目标状态见 collection_status.json。"
+        "本次阶段仍须全 rank 双写验收，两个已有副本冲突仍会报错。</p>"
         f"<p>原版 Ω 容量不足（不是零分或推算时延）：{', '.join(limits) or '无记录'}</p>"
         "<p>主实验 Scene Token/High-Res Memory 的因果消融、DA3 与外部官方 benchmark 尚未由本套实验完成。</p>",
         encoding="utf-8",
@@ -120,6 +139,12 @@ def main():
     p.add_argument("--backend", default="auto")
     p.add_argument("--root", action="append", default=[])
     p.add_argument("--destination", action="append", default=[])
+    p.add_argument("--node-rank", type=int)
+    p.add_argument("--nodes", type=int)
+    p.add_argument("--world", type=int)
+    p.add_argument("--attempt-id")
+    p.add_argument("--sync-local")
+    p.add_argument("--timeout", type=float, default=7200)
     a = p.parse_args()
     if a.action == "plan":
         print("\n".join(phases(a.seeds)))
@@ -143,20 +168,41 @@ def main():
     elif a.action == "parent":
         print(" ".join(str(v) for v in PARENTS[a.phase.removeprefix("native_")]))
     else:
-        print(
-            json.dumps(
-                collect(
-                    a.suite,
-                    a.seeds,
-                    a.output,
-                    a.root,
-                    a.destination,
-                    a.backend,
-                    measurement_id=a.measurement_id,
-                )
-            ),
-            flush=True,
-        )
+
+        def action():
+            return collect(
+                a.suite,
+                a.seeds,
+                a.output,
+                a.root,
+                a.destination,
+                a.backend,
+                measurement_id=a.measurement_id,
+                required_phase=a.phase,
+            )
+
+        if a.node_rank is not None:
+            if not all((a.phase, a.attempt_id, a.sync_local, a.nodes, a.world)):
+                p.error("Synchronized collection requires phase/attempt/topology/local")
+            result = synchronized_collect(
+                action,
+                Storage(a.backend),
+                a.destination,
+                a.sync_local,
+                {
+                    "suite": a.suite,
+                    "measurement_id": a.measurement_id or a.suite,
+                    "phase": a.phase,
+                    "attempt": a.attempt_id,
+                },
+                a.node_rank,
+                a.nodes,
+                a.world,
+                a.timeout,
+            )
+        else:
+            result = action()
+        print(json.dumps(result), flush=True)
 
 
 if __name__ == "__main__":

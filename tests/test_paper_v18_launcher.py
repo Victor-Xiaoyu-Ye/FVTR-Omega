@@ -29,6 +29,8 @@ if name == "quality_stage.py":
     path.write_text(json.dumps({"sha256":"a"*64}))
 if name == "check_run_completion.py" and os.environ.get("TEST_FAIL_COMPLETION") == "1":
     raise SystemExit(74)
+if name == "paper_suite.py" and sys.argv[1] == "collect" and os.environ.get("TEST_FAIL_COLLECTION") == "1":
+    raise SystemExit(75)
 """
 )
 
@@ -71,6 +73,7 @@ def launch(tmp_path, **overrides):
         capture_output=True,
         text=True,
         timeout=90,
+        check=False,
     )
     events = [
         json.loads(line) for line in Path(env["TEST_EVENTS"]).read_text().splitlines()
@@ -101,6 +104,13 @@ def test_one_job_automatically_runs_each_control_pilot_resume_measure(tmp_path):
         if e["name"] == "launch_distributed.py":
             assert any(old["name"] == "wait_launch_ready.py" for old in events[:i])
     assert not any(e["name"] == "ensure_experiment.py" for e in events)
+    collections = [
+        e for e in events if e["name"] == "paper_suite.py" and e["args"][0] == "collect"
+    ]
+    assert len(collections) == 5  # Also required on the nonleader fixture node1.
+    for e in collections:
+        assert e["args"][e["args"].index("--node-rank") + 1] == "1"
+        assert "--phase" in e["args"] and "--attempt-id" in e["args"]
 
 
 @pytest.mark.skipif(not BASH, reason="Bash required")
@@ -128,3 +138,18 @@ def test_measure_restart_does_not_retrain_completed_control(tmp_path):
     assert launches[0]["environment"]["MEASURE_SOURCE_ROOT"].endswith("_unit")
     pin = next(e for e in events if e["name"] == "quality_stage.py")
     assert pin["args"][pin["args"].index("--expected-step") + 1] == "2000"
+
+
+@pytest.mark.skipif(not BASH, reason="Bash required")
+@pytest.mark.parametrize("node", ["0", "1", "2"])
+def test_collection_failure_blocks_next_phase_on_every_node(tmp_path, node):
+    result, events = launch(
+        tmp_path,
+        START_PHASE="omega_4v",
+        NODE_RANK=node,
+        TEST_FAIL_COLLECTION="1",
+    )
+    assert result.returncode == 75, result.stdout + result.stderr
+    launches = [e for e in events if e["name"] == "launch_distributed.py"]
+    assert len(launches) == 1
+    assert "omega_4v" in launches[0]["environment"]["RUN_NAME"]

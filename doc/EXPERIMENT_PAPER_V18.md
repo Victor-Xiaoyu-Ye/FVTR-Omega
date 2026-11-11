@@ -3,6 +3,31 @@
 用户新增 **3 节点 / 24 张910B，约3–5天**，独立于八节点main16。
 本轮补可归因的质量与速度证据，不重训已经完成的v16，也不占用八节点主实验。
 
+2026-11-11更新：DINO native seed3407已完成2000步及独立测量，详见
+[结果复盘](RESULT_PAPER_V18_DINO_NATIVE.md)。本次中断在历史native_joint8报告汇总，pool4尚未训练。
+collector不再要求历史结果出现在本次作业的OUTPUT_URL；只有一份的历史结果显式标记待补副本，
+不纳入对比表。当前phase双份验收、已有副本冲突拒绝和原全rank completion检查均保留。
+三个节点必须等node0汇总双写完成或失败广播，不能提前进入下一组。
+
+本次恢复命令（仅三节点更新；保持原checkout和入口）：
+
+```bash
+git -C /cache/yexiaoyu/FVTR-Omega pull --ff-only origin main
+
+SUITE_ID=paper_20261111_01 \
+PAPER_ATTEMPT_ID=paper_20261111_collectfix_01 \
+START_PHASE=control_dino_pool4_s3407 START_STAGE=pilot RESUME=0 \
+NNODES=3 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_paper_v18.sh
+```
+
+pool4目前只有launcher产物，因此可沿原run fresh启动；已有训练checkpoint时不能再照此RESUME=0。
+保持默认MEASURE_ATTEMPT_ID=SUITE_ID。新的PAPER_ATTEMPT_ID用于准备和汇总同步，不重命名已完成run。
+本次会先pool4，再FastViT，再第二seed三臂及Ω4/8；无需重训或重测已完成的DINO native。
+历史缺副本须在论文总表验收前补齐：用原平台输出和owner两份证据重新汇总，不能复制数值冒充独立测量。
+新版`collection_status.json`会区分missing_status/missing_document/incomplete/conflicting_copies，
+保留每目标路径与文档SHA。历史内容确实冲突时仍会停止，不能用待补规则忽略。
+
 启动修复：普通DL3DV三臂不能启用`consolidate_windows`，它在现有trainer中属于recovery/quality
 专用合同；已移除误加选项，不通过添加`recovery_experiment=1`改变模型。逐rank窗口保存和独立测量汇总保留。
 若因此在训练前退出，保持SUITE_ID，从失败的`control_*`阶段以`RESUME=0 START_STAGE=pilot`重启，
