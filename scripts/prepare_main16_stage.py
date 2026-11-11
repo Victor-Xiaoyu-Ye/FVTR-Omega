@@ -21,6 +21,7 @@ from fvtr.training.campaign import read_gate, exchange_gate, PromotionRejected
 from fvtr.training.completion import read_complete
 from fvtr.training.longrun import source_fingerprint
 from quality_stage import pin_parent, review, reviewed_parent
+from sp_gate_policy import ATOL, RTOL, GATE_SCHEMA, GRADIENT_POLICY
 
 FOUR_RUN = "scannetpp_quality_v16_joint4_quality_20261106_01"
 EIGHT_RUN = "scannetpp_quality_v16_joint8_quality_20261106_01"
@@ -209,7 +210,7 @@ def select_budget(reports, parent_sha, template, total_hours=48, elapsed_seconds
         gate = report.get("sp_gate", {})
         checks = gate.get("checks", [])
         if (
-            gate.get("schema") != "fvtr-scene-parallel-gate-v1"
+            gate.get("schema") != GATE_SCHEMA
             or gate.get("passed") is not True
             or gate.get("rank") != report["rank"]
             or gate.get("world_size") != 64
@@ -219,7 +220,8 @@ def select_budget(reports, parent_sha, template, total_hours=48, elapsed_seconds
             or source_identity(gate.get("source_tree"))
             != source_identity(report.get("source_tree"))
             or source_identity(report.get("source_tree")) != current_source
-            or gate.get("tolerances") != {"rtol": 0.0001, "atol": 0.00001}
+            or gate.get("tolerances") != {"rtol": RTOL, "atol": ATOL}
+            or gate.get("gradient_policy") != GRADIENT_POLICY
             or {c.get("name") for c in checks}
             != {"trusted4_sp1_sp2", "fixture_sp4", "fixture_sp8"}
             or not all(c.get("passed") is True for c in checks)

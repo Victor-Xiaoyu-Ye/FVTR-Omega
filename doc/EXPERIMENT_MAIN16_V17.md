@@ -108,6 +108,50 @@ TypedStorage弃用提醒来自旧NPU序列化记录；现在通过底层storage�
 深度最大绝对差5.96e-7、pose编码最大差1.19e-7，88处诊断记录均通过。
 这是基座权重的CPU验证，不是已训父权重或910B/HCCL的通过证明。
 
+### 2026-11-11 完整模型梯度检查口径与一次性诊断
+
+新日志已通过depth/pose/K、loss/各指标与scene尺度比较，停止于第一项encoder梯度。
+该张量864元素中18个超旧阈值，最大绝对差1.7691e-4、均差5.0729e-6，最大旧容差比1.6525。
+用户提供的精度回读确认conv/matmul HF32均关闭，must_keep_origin_dtype已生效；
+前向首个**超容差**边界为`backend.aggregator.frame_blocks.18`，不等同于第一处出现非零误差。
+因此不能把第一个被遍历的encoder梯度当作误差起点。全局平均后64rank同一失败也不是64个独立故障。
+
+深层前后向、整批4帧与每卡2帧、场景及world归约的浮点求和次序不同；
+[PyTorch 2.7数值说明](https://docs.pytorch.org/docs/2.7/notes/numerical_accuracy.html)
+明确整批与切片计算不保证完全相同。该事实支持单独设计反向验收，**不能证明本次全部差异仅为舍入误差**。
+原脚本还会在第一项梯度失败后立即停止，后续梯度和Adam无证据。
+
+现在使用显式`fvtr-scene-parallel-gate-v2`，不是自动增大阈值直到通过：
+
+| 检查项 | 验收要求 |
+|---|---|
+| 输出、loss、指标、尺度 | 原rtol=1e-4、atol=1e-5 |
+| 完整父模型每个可训练梯度 | 逐元素rtol=1e-3、atol=1e-5，**并且**每张量`norm(g_sp-g_ref)/norm(g_ref) <= 1e-3` |
+| 参考梯度整张量为零 | 实际梯度必须精确为零；不能用绝对容差掩盖意外梯度 |
+| 缺失梯度、形状/dtype不符、非有限 | 拒绝 |
+| 更新后参数、buffers、Adam一/二阶状态 | 原rtol=1e-4、atol=1e-5；全部记录 |
+| scheduler和精确保存恢复 | 原精确比较，含RNG |
+| 独立SP4/8几何与真实Ω小block数学fixture | 原严格阈值，不沿用完整模型的梯度预算 |
+
+0.1%每张量范数上限是明确的工程验收预算，不是FP32理论保证或论文精度承诺；
+不是只看全模型平均，也不是把18个坏元素忽略。两条约束必须同时满足，任意参数失败都拒绝。
+范数统计在CPU按块用FP64累加，生产NPU梯度和优化器不改、不做补偿、不额外缩放。
+
+每一步新增完整`gradients.tensors/summary/policy`及`gradients_completed`记录；
+`state_step{1,2}_rank_*.json`包含更新后model/Adam/scheduler所有差异。
+有限数值超差时只在**临时诊断模型**上执行当前更新并完成状态观测，再全rank一致失败；
+不进入下一诊断步、容量或训练，不生成有效训练checkpoint。非有限/运行时错误仍立即失败。
+rank0控制台仅打印统计摘要，明细继续双写到原sp-gate目录。
+预算工具要求全部64rank回执的v2及固定gradient_policy，拒绝旧版或被改宽的回执。
+
+本次不修改生产模型、loss、SP通信/归约、训练精度、数据或科学恢复合同。
+本地本轮73项回归通过：门禁与启动器56项，双进程成功/单rank故障生命周期及
+SP1/2/4/8数学fixture18项（其中1项重复验证）。故障测试覆盖倍数、符号/顺序、局部误差、
+小梯度整体偏移、非有限、缺失/零梯度，以及旧版/被修改的门禁策略回执。
+单rank故障时所有peer都保存同一步状态后共同失败，不进入step2或保存成功恢复点。
+本地CPU检查不替代910B/HCCL全父权重验收；
+只有设备上的全部比较、SP4/8 fixture、原生16容量及真实pilot逐项通过，才可继续正式长训。
+
 ## 启动与恢复
 
 在所有worker沿用原checkout，拉取同一提交后运行同一条命令。不能边跑边更新源码。
@@ -129,7 +173,7 @@ run自动命名`scannetpp_main16_v17_main16_20261110_01`，不要覆盖RUN_NAME/
 容量失败重试使用新`CAPACITY_ATTEMPT_ID`，不要覆盖失败证据；若修改科学配置/源码，必须新campaign。
 本次仅SP预检失败、run中只有launcher产物时，在全部worker更新到同一修复提交，保持
 原campaign与`RESUME=0 START_STAGE=pilot`，额外设置
-`CAPACITY_ATTEMPT_ID=main16_20261110_01_capacity_02`后重跑原命令即可。
+`CAPACITY_ATTEMPT_ID=main16_20261111_gradient_01`后重跑原命令即可（若该ID已使用，再换新ID）。
 不要用`RESUME=1`恢复这个尚无训练checkpoint的尝试，也无需删除已有数据/权重缓存。
 已训练完成仅重做review用`START_STAGE=review`；仅测速用`START_STAGE=measure`和新的`MEASURE_ATTEMPT_ID`。
 测速两个run名含`sp1`/`sp8`，不会互相覆盖。

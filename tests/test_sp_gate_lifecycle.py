@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import torch
 import torch.multiprocessing as mp
+import pytest
 from test_capacity_preflight import TinySPModel
 
 from fvtr.training.runtime import Runtime
@@ -52,7 +53,7 @@ class GateData:
         )
 
 
-def _worker(rank, directory, port):
+def _worker(rank, directory, port, corrupt):
     os.environ.update(
         RANK=str(rank),
         LOCAL_RANK=str(rank),
@@ -81,31 +82,53 @@ def _worker(rank, directory, port):
         ),
     )
     trusted = dict(data={"views": 4}, evaluation={"windows": "unused"})
+    compare = entry.compare_gradients
+
+    def check_gradients(model, expected):
+        if corrupt and rank == 0:
+            # Corrupt only one rank AFTER world reduction. Every peer must still
+            # record state and reject collectively before step2, without a hang.
+            model.value.grad.mul_(2)
+        return compare(model, expected)
+
     try:
         with (
             patch.object(entry, "create_dataset", return_value=GateData()),
             patch.object(entry, "build_model", side_effect=lambda _: GateModel()),
             patch.object(entry, "full_model_metadata", return_value=({}, {})),
             patch.object(entry, "validate_full_model_source"),
+            patch.object(entry, "compare_gradients", side_effect=check_gradients),
             patch.object(
                 entry,
                 "initialize_full_model",
                 return_value={"verified_source": {"sha256": "test-parent"}},
             ),
         ):
-            result = entry.trusted_four(
-                config, trusted, runtime, Path(directory), Path(directory) / "reports"
-            )
+            try:
+                result = entry.trusted_four(
+                    config,
+                    trusted,
+                    runtime,
+                    Path(directory),
+                    Path(directory) / "reports",
+                )
+            except RuntimeError as exc:
+                if not corrupt:
+                    raise
+                result = dict(passed=False, error=str(exc))
         (Path(directory) / f"rank{rank}.json").write_text(json.dumps(result))
     finally:
         runtime.close()
 
 
-def test_trusted_gate_two_updates_gradient_adam_and_restoration(tmp_path):
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_trusted_gate_two_updates_gradient_adam_and_restoration(tmp_path, corrupt):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    context = mp.spawn(_worker, args=(str(tmp_path), port), nprocs=2, join=False)
+    context = mp.spawn(
+        _worker, args=(str(tmp_path), port, corrupt), nprocs=2, join=False
+    )
     deadline = time.monotonic() + 90
     try:
         while not context.join(timeout=1):
@@ -121,6 +144,19 @@ def test_trusted_gate_two_updates_gradient_adam_and_restoration(tmp_path):
                 process.join(timeout=3)
     for rank in range(2):
         result = json.loads((tmp_path / f"rank{rank}.json").read_text())
+        if corrupt:
+            assert (
+                not result["passed"]
+                and "SP2 complete step1: 1/2 ranks failed" in result["error"]
+            )
+            assert (
+                tmp_path / "reports" / f"state_step1_rank_{rank:05d}.json"
+            ).is_file()
+            assert not (
+                tmp_path / "reports" / f"comparison_step2_rank_{rank:05d}.json"
+            ).exists()
+            assert not (tmp_path / "sp2-resume.pt").exists()
+            continue
         assert result["passed"] and result["updates"] == 2
         assert result["checks"][-1] == "exact_save_restore_then_next_update"
         for step in (1, 2):
@@ -130,4 +166,12 @@ def test_trusted_gate_two_updates_gradient_adam_and_restoration(tmp_path):
                 ).read_text()
             )
             assert comparison["passed"] and comparison["gradients_checked"]
+            assert comparison["gradients_completed"]
+            assert comparison["gradients"]["summary"]["tensors_failed"] == 0
             assert comparison["forward"]["boundaries"]["adapter"]["passed"]
+            state = json.loads(
+                (
+                    tmp_path / "reports" / f"state_step{step}_rank_{rank:05d}.json"
+                ).read_text()
+            )
+            assert state["passed"] and state["comparisons"]

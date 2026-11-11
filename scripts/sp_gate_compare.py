@@ -5,7 +5,7 @@ import json
 import numpy as np
 import torch
 
-RTOL, ATOL = 1e-4, 1e-5
+from sp_gate_policy import RTOL, ATOL
 
 
 def strict_fp32(device):
@@ -58,7 +58,7 @@ def strict_fp32(device):
     )
 
 
-def tensor_difference(actual, expected, *, exact=False):
+def tensor_difference(actual, expected, *, exact=False, rtol=RTOL, atol=ATOL):
     """JSON-sized evidence, computed on CPU; never retain device activations."""
     actual, expected = actual.detach().cpu(), expected.detach().cpu()
     row = dict(shape=list(actual.shape), dtype=str(actual.dtype))
@@ -69,7 +69,7 @@ def tensor_difference(actual, expected, *, exact=False):
             expected_shape=list(expected.shape),
             expected_dtype=str(expected.dtype),
         )
-    rtol, atol = (0, 0) if exact else (RTOL, ATOL)
+    rtol, atol = (0, 0) if exact else (rtol, atol)
     close = torch.isclose(actual, expected, rtol=rtol, atol=atol)
     floating = actual.is_floating_point() or actual.is_complex()
     finite = torch.isfinite(actual) & torch.isfinite(expected)

@@ -1,5 +1,15 @@
 # 架构与修改规范
 
+## SP完整模型梯度门禁，2026-11-11
+
+`scripts/sp_gate_policy.py`集中定义CPU启动器可读取的v2门禁版本与固定数值预算。
+`sp_gate_backward.py`逐参数检查元素误差和FP64 CPU分块计算的relative L2，要求两者同时通过，
+零参考梯度保持精确零；缺失、非有限和任意未通过项拒绝晋级。原输出/loss、Adam/参数及SP4/8
+fixture容差不变。`check_scene_parallel.py`有限梯度超差时仍记录同一步更新状态，再集体失败；
+任何失败都不能进入第二步/容量/训练。大状态继续留在排除发布的临时cache，仅JSON双写。
+`prepare_main16_stage.py`核对全部64rank的v2与梯度策略，旧/缺失/被放宽的回执拒绝预算封存。
+只改变独立诊断脚本，不改变生产forward/loss/collective、BF16和科学恢复指纹。
+
 ## 论文补充实验 v18，2026-11-11
 
 `experiments/paper_v18.py`固定矩阵/配置，`io/paper_inputs.py`只读已发布SHA快照，scripts负责编排与比较。

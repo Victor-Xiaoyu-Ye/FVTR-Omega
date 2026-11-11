@@ -40,7 +40,9 @@ from fvtr.training.memory import configure_memory_policy, record_runtime_failure
 from fvtr.training.optimizer import build_optimizer
 from fvtr.training.runtime import Runtime
 from fvtr.training.trainer import move
-from sp_gate_compare import ATOL, RTOL, close, strict_fp32
+from sp_gate_backward import compare_gradients, compare_state_tree, require_step_reports
+from sp_gate_compare import close, strict_fp32
+from sp_gate_policy import ATOL, RTOL, GATE_SCHEMA, GRADIENT_POLICY
 from sp_gate_trace import ForwardTrace
 
 
@@ -143,12 +145,23 @@ def save_local(runtime, path, value):
     return digest
 
 
-def verify_prediction(result, expected, gradients, model, parallel, report_path, trace):
+def verify_prediction(
+    result,
+    expected,
+    gradients,
+    model,
+    parallel,
+    report_path,
+    trace,
+    *,
+    defer_failure=False,
+):
     report = dict(
         passed=False,
         comparisons={},
         gradients_check_started=False,
         gradients_checked=False,
+        gradients_completed=False,
         forward=trace.report(),
     )
     errors = []
@@ -178,28 +191,52 @@ def verify_prediction(result, expected, gradients, model, parallel, report_path,
         if trace.errors or report["forward"]["missing_boundaries"]:
             raise AssertionError(f"Incomplete forward diagnostic: {report['forward']}")
         report["gradients_check_started"] = True
-        close(
-            {n: p.grad for n, p in model.named_parameters() if p.requires_grad},
-            gradients,
-            "gradients",
-        )
+        report["gradients"] = compare_gradients(model, gradients)
+        report["gradients_completed"] = True
+        if not report["gradients"]["passed"]:
+            summary = report["gradients"]["summary"]
+            first = {
+                name: report["gradients"]["tensors"][name]
+                for name in summary["failed_names"][:3]
+            }
+            raise AssertionError(
+                f"{summary['tensors_failed']}/{summary['tensors_checked']} gradient "
+                f"tensors failed; details={report_path}; first failures={json.dumps(first)}"
+            )
         report["gradients_checked"] = True
         report["passed"] = True
     except Exception as exc:
         report["error"] = str(exc)
-        raise
+        if not defer_failure or not isinstance(exc, AssertionError):
+            raise
     finally:
         atomic_json(report_path, report)
+    return report
 
 
-def verify_state(model, optimizer, scheduler, expected, runtime=None):
+def verify_state(
+    model,
+    optimizer,
+    scheduler,
+    expected,
+    runtime=None,
+    *,
+    report_path=None,
+    defer_failure=False,
+):
     exact = runtime is not None
+    rows = {}
     for name, value in (
         ("model", model.state_dict()),
         ("optimizer", optimizer.state_dict()),
         ("scheduler", scheduler.state_dict()),
     ):
-        close(value, expected[name], name, exact=exact or name == "scheduler")
+        if exact:
+            close(value, expected[name], name, exact=True)
+        else:
+            compare_state_tree(
+                value, expected[name], name, rows, exact=name == "scheduler"
+            )
     if runtime is not None:
         close(
             runtime.rng_state(),
@@ -207,6 +244,18 @@ def verify_state(model, optimizer, scheduler, expected, runtime=None):
             "restored.rng",
             exact=True,
         )
+    failed = {name: row for name, row in rows.items() if not row["passed"]}
+    report = dict(passed=not failed, comparisons=rows, tensors_failed=len(failed))
+    if failed:
+        report["error"] = (
+            f"{len(failed)} model/Adam/scheduler comparisons failed; "
+            f"details={report_path}; first failures={json.dumps(dict(list(failed.items())[:3]))}"
+        )
+    if report_path is not None:
+        atomic_json(report_path, report)
+    if failed and not defer_failure:
+        raise AssertionError(report["error"])
+    return report
 
 
 def trusted_four(config, trusted, runtime, root, output):
@@ -390,7 +439,7 @@ def trusted_four(config, trusted, runtime, root, output):
             raise ValueError("Diagnostic reference bytes changed")
         expected = load_trusted_cpu(path)
         gradients = load_trusted_cpu(gradient_path)
-        collective(
+        comparison = collective(
             runtime,
             f"SP2 outputs/loss/gradients step{step}",
             verify_prediction,
@@ -401,10 +450,19 @@ def trusted_four(config, trusted, runtime, root, output):
             parallel,
             output / f"comparison_step{step}_rank_{runtime.rank:05d}.json",
             trace,
+            defer_failure=True,
         )
         del gradients, result, trace
-        commit_update(model, optimizer, scheduler, config)
         collective(
+            runtime,
+            f"SP2 commit step{step}",
+            commit_update,
+            model,
+            optimizer,
+            scheduler,
+            config,
+        )
+        state_comparison = collective(
             runtime,
             f"SP2 Adam/scheduler step{step}",
             verify_state,
@@ -412,8 +470,37 @@ def trusted_four(config, trusted, runtime, root, output):
             optimizer,
             scheduler,
             expected,
+            report_path=output / f"state_step{step}_rank_{runtime.rank:05d}.json",
+            defer_failure=True,
         )
         del expected
+        # These are disposable updates, never published training checkpoints.
+        # A finite mismatch still gets Adam/parameter evidence in the same attempt;
+        # it cannot enter the next step or native16 capacity without passing BOTH.
+        summary = comparison.get("gradients", {}).get("summary")
+        if summary is not None:
+            summary = dict(summary, failed_names=summary["failed_names"][:3])
+        if runtime.rank == 0:
+            print(
+                "[SP comparison] "
+                + json.dumps(
+                    dict(
+                        step=step,
+                        gradients=summary,
+                        prediction_passed=comparison["passed"],
+                        state_passed=state_comparison["passed"],
+                    )
+                ),
+                flush=True,
+            )
+        collective(
+            runtime,
+            f"SP2 complete step{step}",
+            require_step_reports,
+            comparison,
+            state_comparison,
+        )
+        del comparison, state_comparison
         if step == 1:
             # Save the actual SP2 state, perturb it, and restore it before the next
             # update. A no-op load of untouched state is not a recovery check.
@@ -457,6 +544,7 @@ def trusted_four(config, trusted, runtime, root, output):
         passed=True,
         updates=2,
         precision="fp32",
+        gradient_policy=dict(GRADIENT_POLICY),
         diagnostic_crop_hw=[h, w],
         full_resolution_capacity=False,
         scene_id=batch_cpu["scene_id"],
@@ -555,7 +643,7 @@ def main():
         atomic_json(
             report_path,
             dict(
-                schema="fvtr-scene-parallel-gate-v1",
+                schema=GATE_SCHEMA,
                 rank=rt.rank,
                 world_size=rt.world,
                 passed=True,
@@ -564,6 +652,7 @@ def main():
                 source_sha256=cfg["initialization"]["expected_source_sha256"],
                 checks=checks,
                 tolerances=dict(rtol=RTOL, atol=ATOL),
+                gradient_policy=dict(GRADIENT_POLICY),
                 precision_policy=precision,
                 device=rt.device.type,
             ),

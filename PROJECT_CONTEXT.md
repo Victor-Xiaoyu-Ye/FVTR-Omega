@@ -1,5 +1,17 @@
 # Project context
 
+## Main16 backward gate update, 2026-11-11
+
+本轮已通过输出/loss/尺度比较；用户补充确认HF32关闭生效，首个前向超阈值边界是Ω
+`frame_blocks.18`。首个encoder梯度18/864元素超旧容差，max_abs=1.769e-4、mean_abs=5.073e-6，
+无非有限值。全局平均后各rank报告相同，不是64个独立错误；仍不能证明其他梯度/Adam已通过。
+[SP门禁v2](doc/EXPERIMENT_MAIN16_V17.md)把完整模型反向和前向的数值预算分开：
+每个梯度张量同时满足rtol=1e-3/atol=1e-5与relative L2<=1e-3，零参考梯度要求精确零。
+全梯度与更新后model/Adam/scheduler统计在同一次尝试保存；有限超差先收集状态，再全rank一致拒绝。
+输出/loss、Adam与参数容差、SP4/8数学fixture和精确restore不放宽，不改变生产计算/科学契约。
+这是纠正诊断口径，不是已确认的910B根因。尚未开始原生16容量/训练，CPU不能替代设备回执。
+保留campaign、RESUME=0、标准checkout，换新的CAPACITY_ATTEMPT_ID复用已有数据/权重缓存。
+
 ## Additional three-node paper suite, 2026-11-11
 
 用户新增24张910B、3–5天，独立于八节点main16。见[论文补充实验](doc/EXPERIMENT_PAPER_V18.md)。

@@ -340,7 +340,7 @@ def capacity_reports(seconds=10):
             updates=3,
             source_tree=helper.source_fingerprint(include_inventory=True),
             sp_gate=dict(
-                schema="fvtr-scene-parallel-gate-v1",
+                schema=helper.GATE_SCHEMA,
                 passed=True,
                 device="npu",
                 world_size=64,
@@ -349,6 +349,7 @@ def capacity_reports(seconds=10):
                 model_policy=identity["model"],
                 source_sha256="a" * 64,
                 tolerances=dict(rtol=1e-4, atol=1e-5),
+                gradient_policy=dict(helper.GRADIENT_POLICY),
                 checks=[
                     dict(name=n, passed=True)
                     for n in ("trusted4_sp1_sp2", "fixture_sp4", "fixture_sp8")
@@ -401,6 +402,10 @@ def test_budget_is_measured_bounded_and_keeps_reserves_not_old2000():
         lambda r: r[0]["identity"].update(world=24),
         lambda r: r[0]["full_update_timings"][0].update(seconds=float("nan")),
         lambda r: r[0]["checkpoint_roundtrip"].update(status="failed"),
+        lambda r: r[0]["sp_gate"].update(schema="fvtr-scene-parallel-gate-v1"),
+        lambda r: r[0]["sp_gate"].pop("gradient_policy"),
+        lambda r: r[0]["sp_gate"]["gradient_policy"].update(rtol=0.1),
+        lambda r: r[0]["sp_gate"]["tolerances"].update(rtol=0.01),
     ],
 )
 def test_budget_fails_closed_on_incomplete_or_mismatched_evidence(mutation):

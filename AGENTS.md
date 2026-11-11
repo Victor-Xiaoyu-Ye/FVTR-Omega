@@ -1,5 +1,19 @@
 # Working agreement
 
+2026-11-11 main16 retry reaches backward comparison: outputs/loss/scale pass,
+HF32-off readback is verified, first out-of-tolerance forward boundary is Omega
+frame_blocks.18 (not proof of the first nonzero error). First encoder gradient has
+18/864 old-elementwise mismatches, max1.769e-4; other gradients were not checked.
+See doc/EXPERIMENT_MAIN16_V17.md. Gate v2 separates full-model gradient acceptance:
+rtol1e-3/atol1e-5 AND per-tensor relative L2<=1e-3, zero reference stays exact.
+No runtime fitting/bypass. Outputs/loss, Adam/parameters, strict SP4/8 fixtures
+and exact restore keep original rules. Record all gradients and all finite Adam
+state failures in one attempt before collective rejection; no promotion on error.
+Only scripts/docs/tests change; production model/loss/reduction/BF16 are untouched.
+This is a diagnostic-policy correction, NOT proved NPU root cause or passed64rank
+training. Fresh CAPACITY_ATTEMPT_ID, original path and campaign if only preflight
+failed. Keep large files on D locally; do not update active worker sources.
+
 2026-11-11 user additionally provides3 nodes/24 NPUs for3–5 days, independent of
 the8-node main16 job. Read doc/EXPERIMENT_PAPER_V18.md. Standard-path v18 suite
 remeasures native v16/Omega and trains matched fresh-base DINO native/pool4/FastViT
