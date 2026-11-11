@@ -1,5 +1,14 @@
 # Project context
 
+## Spatial residual decoder proposal, 2026-11-11
+
+用户希望下一八节点实验借鉴U-Net式S2/S3深度残差。参考指定入口encoder_skip确实开启；
+我们v17也已有Late S2/S3与v16 detail，不能表述为未实现跳连。
+见doc/PLAN_SPATIAL_DEPTH_RESIDUAL.md：改进重点是空间条件分支作用微弱的问题，
+拟用保持零特征零残差的局部窄通道decoder、DPT context乘法调制、直接预测log-depth残差。
+同父同预算继续训练作控制，先原监督，再独立测试高频残差辅助；不改当前活动模型或声称已实现。
+已完成DINO native控制的有效数据也补入论文，保持它是未压缩参考臂而非FastViT收益的身份。
+
 ## Three-node DINO control completed; report collection fixed, 2026-11-11
 
 本地导出确认paper_20261111_01的DINO native seed3407连续2000步及独立测量完成，
