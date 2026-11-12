@@ -1,5 +1,15 @@
 # Project context
 
+## Main16 preparation recovery, 2026-11-12
+
+最新导出确认state_04的全部64rank SP v5及16帧SP8三次完整容量更新通过；
+正式训练未开始，输入878/951场景处理完、6个failed但旧审计仍继续。
+恢复方案见doc/EXPERIMENT_MAIN16_RECOVERY.md：新campaign明确复用原设备回执、父权重及v4通过chunk，
+新v5数据配方只对完整可验证的几何失败隔离非固定16帧验证场景；IO/hash/形状等仍立即失败。
+保留旧1/2/4/8及选定16帧验证锚点，隔离证据/覆盖计数随快照保存，不宣称全源通过。
+原入口及源码目录保持。用户要求训到收敛，不按24h截断；首轮显式4096步，真实64步pilot必须通过，
+收敛看验证曲线，不能仅以步数或容量通过宣称质量已提升。新集群训练仍待执行。
+
 ## Spatial residual decoder proposal, 2026-11-11
 
 用户希望下一八节点实验借鉴U-Net式S2/S3深度残差。参考指定入口encoder_skip确实开启；

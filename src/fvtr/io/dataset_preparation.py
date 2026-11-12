@@ -279,6 +279,7 @@ def prepare_inputs(
     exchange = f"preparation/{fingerprint(recipe)}/{attempt_id}"
     status_name = f"{exchange}/node{node_rank}.json"
     status_file = local / "preparation_status.json"
+    audit_failure_path = None
 
     def write_status(status, **extra):
         _write_dual(
@@ -288,6 +289,35 @@ def prepare_inputs(
             status_name,
             _seal(dict(identity=identity, status=status, node_rank=node_rank, **extra)),
         )
+
+    def audit_failure(failure):
+        nonlocal audit_failure_path
+        # Publish the first fatal scene immediately, before waiting for other
+        # futures. A node already waiting for publication must see the failure.
+        detail = _seal(dict(identity=identity, node_rank=node_rank, failure=failure))
+        relative = f"{exchange}/audit-failures/node{node_rank}.json"
+        audit_failure_path = relative
+        target = local / "audit_failure.json"
+        atomic_json(target, detail)
+        message = (
+            f"scene={failure.get('scene_id')}; "
+            f"{failure.get('error_type', failure.get('kind', 'audit_error'))}: "
+            f"{failure.get('error')}; diagnostics={target}"
+        )
+        print(
+            json.dumps(
+                dict(
+                    event="dataset_audit_failed",
+                    node_rank=node_rank,
+                    error=message,
+                    diagnostic_roots=[join(r, relative) for r in roots],
+                ),
+                ensure_ascii=False,
+            ),
+            flush=True,
+        )
+        _write_dual(storage, roots, target, relative, detail)
+        write_status("failed", error=message, diagnostic_path=relative)
 
     def poll(name):
         deadline = time.monotonic() + timeout
@@ -342,6 +372,8 @@ def prepare_inputs(
             )
         write_status("auditing")
         index = operations.read_source_index(storage, recipe)
+        if hasattr(operations, "bind_audit_failure"):
+            operations.bind_audit_failure(audit_failure)
         report = operations.audit_shard(
             storage, roots, local, recipe, node_rank, nodes, workers
         )
@@ -388,7 +420,15 @@ def prepare_inputs(
         return result
     except Exception as exc:
         try:
-            write_status("failed", error=str(exc))
+            write_status(
+                "failed",
+                error=str(exc),
+                **(
+                    {"diagnostic_path": audit_failure_path}
+                    if audit_failure_path
+                    else {}
+                ),
+            )
         except Exception as publication_error:
             raise RuntimeError(
                 f"{exc}; failure broadcast also failed: {publication_error}"

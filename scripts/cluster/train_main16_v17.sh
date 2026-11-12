@@ -35,13 +35,33 @@ export RUN_NAME="scannetpp_main16_v17_${CAMPAIGN_ID}"
 export FVTR_RUN_DIR="${MAIN16_RUN_BASE:-/cache/yexiaoyu/fvtr_omega/runs}/${RUN_NAME}"
 export FVTR_CURRENT_OUTPUT="${OUTPUT_URL%/}/fvtr_omega/${RUN_NAME}"
 export FVTR_MIRROR_OUTPUT="${OWNER_ROOT}/fvtr_omega/runs/${RUN_NAME}"
-export FVTR_EXPERIMENT="${MAIN16_INPUT_CACHE:-/cache/yexiaoyu/fvtr_omega/experiments/scannetpp_main16_v17}"
+MAIN16_INPUT_RECOVERY="${MAIN16_INPUT_RECOVERY:-0}"
+[[ "${MAIN16_INPUT_RECOVERY}" == 0 || "${MAIN16_INPUT_RECOVERY}" == 1 ]] || exit 2
+input_name=scannetpp_main16_v17
+if [[ "${MAIN16_INPUT_RECOVERY}" == 1 ]]; then input_name=scannetpp_main16_v17_recovery_v1; fi
+export FVTR_EXPERIMENT="${MAIN16_INPUT_CACHE:-/cache/yexiaoyu/fvtr_omega/experiments/${input_name}}"
 export FVTR_FOUR_INPUT="${FVTR_FOUR_INPUT:-/cache/yexiaoyu/fvtr_omega/experiments/scannetpp_multiframe_v14_visibility_v2}"
 export FVTR_EIGHT_INPUT="${FVTR_EIGHT_INPUT:-/cache/yexiaoyu/fvtr_omega/experiments/scannetpp_quality_v16_8v}"
 export SCANNET_PARENT_CACHE="${SCANNET_PARENT_CACHE:-/cache/yexiaoyu/fvtr_omega/experiments/scannetpp_v11}"
 export INPUT_WAIT_SECONDS="${INPUT_WAIT_SECONDS:-21600}" INPUT_WORKERS="${INPUT_WORKERS:-2}"
-INPUT_ATTEMPT_ID="${CAMPAIGN_ID}_inputs_${INPUT_ATTEMPT_SUFFIX:-01}"
+INPUT_ATTEMPT_ID="${INPUT_ATTEMPT_ID:-${CAMPAIGN_ID}_inputs_${INPUT_ATTEMPT_SUFFIX:-01}}"
 CAPACITY_ATTEMPT_ID="${CAPACITY_ATTEMPT_ID:-${CAMPAIGN_ID}_capacity_${INPUT_ATTEMPT_SUFFIX:-01}}"
+MAIN16_REUSE_CAPACITY_ATTEMPT="${MAIN16_REUSE_CAPACITY_ATTEMPT:-}"
+MAIN16_REUSE_RUN="${MAIN16_REUSE_RUN:-${RUN_NAME}}"
+MAIN16_TARGET_STEPS="${MAIN16_TARGET_STEPS:-}"
+if [[ -n "${MAIN16_TARGET_STEPS}" ]]; then
+  if [[ ! "${MAIN16_TARGET_STEPS}" =~ ^[1-9][0-9]{2,3}$ ]] || \
+      (( MAIN16_TARGET_STEPS < 128 || MAIN16_TARGET_STEPS > 4096 || MAIN16_TARGET_STEPS % 64 != 0 )); then
+    echo 'MAIN16_TARGET_STEPS must be a multiple of64 in128..4096.' >&2; exit 2
+  fi
+fi
+reuse_source_root="${OWNER_ROOT}/fvtr_omega/runs/${MAIN16_REUSE_RUN}"
+if [[ -n "${MAIN16_REUSE_CAPACITY_ATTEMPT}" ]]; then
+  [[ "${MAIN16_REUSE_CAPACITY_ATTEMPT}" =~ ^[a-zA-Z0-9_-]+$ && "${MAIN16_REUSE_RUN}" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
+  [[ "${START_STAGE}" == pilot && "${RESUME}" == 0 && "${TASK_MODE}" == train ]] || {
+    echo 'Capacity reuse applies only to a fresh pilot; it is not a training resume or new capacity measurement.' >&2; exit 2;
+  }
+fi
 MEASURE_ID="${MEASURE_ATTEMPT_ID:-${CAMPAIGN_ID}}"
 for token in "${INPUT_ATTEMPT_ID}" "${CAPACITY_ATTEMPT_ID}" "${MEASURE_ID}" "${REVIEW_ATTEMPT_SUFFIX:-01}"; do
   [[ "${token}" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
@@ -63,18 +83,27 @@ cpu() {
 }
 meta() {
   local action="$1"; shift
+  local target_args=()
+  if [[ -n "${MAIN16_TARGET_STEPS}" ]]; then target_args+=(--target-steps "${MAIN16_TARGET_STEPS}"); fi
   cpu "${PROJECT}/scripts/prepare_main16_stage.py" "${action}" \
     --root "${FVTR_MIRROR_OUTPUT}" --root "${FVTR_CURRENT_OUTPUT}" \
     --node-rank "${NODE_RANK}" --campaign-id "${CAMPAIGN_ID}" \
-    --attempt-id "${CAPACITY_ATTEMPT_ID}" --timeout "${INPUT_WAIT_SECONDS}" "$@"
+    --attempt-id "${CAPACITY_ATTEMPT_ID}" --timeout "${INPUT_WAIT_SECONDS}" "${target_args[@]}" "$@"
 }
 field() {
   "${PYTHON_BIN}" -c 'import json,sys; v=json.load(open(sys.argv[1])); print(v[sys.argv[2]])' "$1" "$2"
 }
 prepare_inputs() {
+  local recovery_args=()
+  if [[ "${MAIN16_INPUT_RECOVERY}" == 1 ]]; then
+    recovery_args+=(--geometry-recovery
+      --reuse-root "${OWNER_ROOT}/fvtr_omega/dependencies/experiments/scannetpp_main16_v17"
+      --reuse-root "${MAIN16_REUSE_INPUT_ROOT:-${OUTPUT_URL%/}/fvtr_omega/inputs/scannetpp_main16_v17}"
+      --reuse-local "${MAIN16_REUSE_INPUT_CACHE:-/cache/yexiaoyu/fvtr_omega/experiments/scannetpp_main16_v17}")
+  fi
   cpu "${PROJECT}/scripts/prepare_multiframe_inputs.py" \
-    --root "${OWNER_ROOT}/fvtr_omega/dependencies/experiments/scannetpp_main16_v17" \
-    --root "${OUTPUT_URL%/}/fvtr_omega/inputs/scannetpp_main16_v17" --local "${FVTR_EXPERIMENT}" \
+    --root "${OWNER_ROOT}/fvtr_omega/dependencies/experiments/${input_name}" \
+    --root "${OUTPUT_URL%/}/fvtr_omega/inputs/${input_name}" --local "${FVTR_EXPERIMENT}" \
     --parent-local "${SCANNET_PARENT_CACHE}" \
     --parent-root "${OWNER_ROOT}/fvtr_omega/dependencies/experiments/scannetpp_v11" \
     --parent-root "${OUTPUT_URL%/}/fvtr_omega/inputs/scannetpp_v11" \
@@ -86,7 +115,7 @@ prepare_inputs() {
     --eight-anchor-root "${OUTPUT_URL%/}/fvtr_omega/inputs/scannetpp_quality_v16_8v" \
     --nodes 8 --node-rank "${NODE_RANK}" --attempt-id "${INPUT_ATTEMPT_ID}" \
     --workers "${INPUT_WORKERS}" --timeout "${INPUT_WAIT_SECONDS}" \
-    --config-template "${MULTIFRAME_CONFIG_TEMPLATE}" --config-output "${CONFIG}"
+    --config-template "${MULTIFRAME_CONFIG_TEMPLATE}" --config-output "${CONFIG}" "${recovery_args[@]}"
 }
 complete() {
   local args=(); [[ "${1:-}" != measurement ]] || args+=(--measurement)
@@ -108,6 +137,7 @@ if [[ "${START_STAGE}" == pilot && "${RESUME}" == 0 ]]; then
 fi
 parent_args=()
 if [[ "${RESUME}" == 1 || "${START_STAGE}" != pilot ]]; then parent_args+=(--require-existing); fi
+if [[ -n "${MAIN16_REUSE_CAPACITY_ATTEMPT}" ]]; then parent_args+=(--reuse-source-root "${reuse_source_root}"); fi
 meta parent --owner-base "${OWNER_ROOT}/fvtr_omega/runs" --output "${node_dir}/parent.json" "${parent_args[@]}"
 export SOURCE_SHA256="$(field "${node_dir}/parent.json" sha256)" MAIN16_PARENT_SHA256
 MAIN16_PARENT_SHA256="${SOURCE_SHA256}"
@@ -115,13 +145,20 @@ export FULL_INIT_SOURCE_ROOT="${OWNER_ROOT}/fvtr_omega/runs/$(field "${node_dir}
 # The durable owner pin is enough for the explicitly authorized4v fallback.
 export FVTR_FULL_MODEL_RECEIPT="${node_dir}/full-model-source.json"
 if [[ "${START_STAGE}" == pilot && "${RESUME}" == 0 ]]; then
-  capacity_started=$(date +%s)
-  export MAIN16_SP_GATE_DIR="${node_dir}/sp-gate-${CAPACITY_ATTEMPT_ID}"
-  SCANNET_MULTIFRAME_PREPARE=1 RESUME=0 TASK_MODE=capacity bash "${SCRIPT_DIR}/train_baseline.sh"
-  meta budget --template "${base_template}" --capacity-directory "${node_dir}" --capacity-since "${capacity_started}" \
-    --sp-gate-directory "${MAIN16_SP_GATE_DIR}" \
-    --started "${started}" --total-hours "${MAIN16_TOTAL_HOURS:-48}" --output "${node_dir}/budget.json"
-  unset MAIN16_SP_GATE_DIR
+  if [[ -n "${MAIN16_REUSE_CAPACITY_ATTEMPT}" ]]; then
+    meta reuse-budget --template "${base_template}" \
+      --reuse-source-root "${reuse_source_root}" --reuse-capacity-attempt "${MAIN16_REUSE_CAPACITY_ATTEMPT}" \
+      --started "${started}" --total-hours "${MAIN16_TOTAL_HOURS:-48}" --output "${node_dir}/budget.json"
+    echo 'Verified prior all64 SP/capacity evidence; no repeated device probe. Real-data pilot remains mandatory.'
+  else
+    capacity_started=$(date +%s)
+    export MAIN16_SP_GATE_DIR="${node_dir}/sp-gate-${CAPACITY_ATTEMPT_ID}"
+    SCANNET_MULTIFRAME_PREPARE=1 RESUME=0 TASK_MODE=capacity bash "${SCRIPT_DIR}/train_baseline.sh"
+    meta budget --template "${base_template}" --capacity-directory "${node_dir}" --capacity-since "${capacity_started}" \
+      --sp-gate-directory "${MAIN16_SP_GATE_DIR}" \
+      --started "${started}" --total-hours "${MAIN16_TOTAL_HOURS:-48}" --output "${node_dir}/budget.json"
+    unset MAIN16_SP_GATE_DIR
+  fi
 else
   [[ "${TASK_MODE}" != capacity ]] || { echo 'Capacity-only requires fresh pilot mode.' >&2; exit 2; }
   meta restore --template "${base_template}" --output "${node_dir}/budget.json"

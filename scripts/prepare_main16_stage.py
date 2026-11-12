@@ -21,6 +21,7 @@ from fvtr.training.campaign import read_gate, exchange_gate, PromotionRejected
 from fvtr.training.completion import read_complete
 from fvtr.training.longrun import source_fingerprint
 from quality_stage import pin_parent, review, reviewed_parent
+from main16_capacity_reuse import read_reuse
 from sp_gate_policy import (
     ADAM_POLICY,
     ANGLE_POLICY,
@@ -175,7 +176,16 @@ def positive(value):
     )
 
 
-def select_budget(reports, parent_sha, template, total_hours=48, elapsed_seconds=0):
+def select_budget(
+    reports,
+    parent_sha,
+    template,
+    total_hours=48,
+    elapsed_seconds=0,
+    *,
+    reuse=None,
+    target_steps=None,
+):
     """Bound total forecast using actual full updates, never an old fixed2000.
 
     Six hours remain for input preparation, six for review/measurement/recovery.
@@ -185,6 +195,12 @@ def select_budget(reports, parent_sha, template, total_hours=48, elapsed_seconds
     """
     if not positive(total_hours) or total_hours > 48 or elapsed_seconds < 0:
         raise ValueError("Budget must be positive and bounded by48 hours")
+    if target_steps is not None and (
+        type(target_steps) is not int
+        or not 128 <= target_steps <= 4096
+        or target_steps % 64
+    ):
+        raise ValueError("Explicit target must be a multiple of64 in128..4096")
     if len(reports) != 64 or sorted(r.get("rank", -1) for r in reports) != list(
         range(64)
     ):
@@ -206,11 +222,23 @@ def select_budget(reports, parent_sha, template, total_hours=48, elapsed_seconds
         or identity.get("model") != model_policy
         or identity.get("initialization_sha256") != parent_sha
         or identity.get("train") != cfg["train"]
-        or science != source_fingerprint(scientific_only=True)
+        or science
+        != (
+            reuse["original_scientific_source"]
+            if reuse
+            else source_fingerprint(scientific_only=True)
+        )
     ):
         raise ValueError("Capacity identity differs from native16/fixedSP/new stage")
     update_seconds, evaluation_seconds, checkpoint_seconds = [], [], []
-    current_source = source_fingerprint()
+    current_source = reuse["original"] if reuse else source_fingerprint()
+    if reuse and (
+        reuse["current"] != source_fingerprint()
+        or reuse["current_scientific_source"]
+        != source_fingerprint(scientific_only=True)
+        or reuse["capacity_evidence_sha256"] != digest(reports)
+    ):
+        raise ValueError("Capacity reuse validation no longer matches this process")
 
     def source_identity(source):
         return {key: (source or {}).get(key) for key in ("sha256", "files", "version")}
@@ -292,12 +320,17 @@ def select_budget(reports, parent_sha, template, total_hours=48, elapsed_seconds
             + (3 + steps // 250) * per_event
         )
 
-    feasible = [n for n in range(128, 4097, 64) if forecast(n) <= total_hours * 3600]
-    if not feasible:
-        raise ValueError(
-            "Measured full updates leave insufficient time for pilot+bounded training+review; no training started"
-        )
-    steps = max(feasible)
+    if target_steps is None:
+        feasible = [
+            n for n in range(128, 4097, 64) if forecast(n) <= total_hours * 3600
+        ]
+        if not feasible:
+            raise ValueError(
+                "Measured full updates leave insufficient time for pilot+bounded training+review; no training started"
+            )
+        steps = max(feasible)
+    else:
+        steps = target_steps
     scene_batch = (
         (64 // sp)
         * cfg["train"]["scenes_per_rank"]
@@ -321,12 +354,17 @@ def select_budget(reports, parent_sha, template, total_hours=48, elapsed_seconds
         ],
         train_policy=dict(cfg["train"], steps=steps),
         learning_rate_policy="Preserve inherited joint-stack LRs without64/24 or32/24 scaling; new context groups explicitly configured. New32-scene effective batch is not a matched old24-scene continuation.",
-        total_hours=total_hours,
+        total_hours=total_hours if target_steps is None else None,
+        budget_basis="explicit_target_updates"
+        if target_steps is not None
+        else "measured_time_budget",
+        time_budget_enforced=target_steps is None,
+        forecast_reference_hours=total_hours,
         max_updates=4096,
         pilot_updates=64,
         parent_sha256=parent_sha,
         template_sha256=digest(cfg),
-        scientific_source=science,
+        scientific_source=source_fingerprint(scientific_only=True),
         source_inventory=source_fingerprint(
             scientific_only=True, include_inventory=True
         ),
@@ -405,11 +443,37 @@ def checked_budget(storage, roots, template, output):
     return budget
 
 
+def validate_requested_budget(previous, candidate, total_hours, target_steps):
+    if target_steps is not None:
+        if (
+            previous.get("budget_basis") != "explicit_target_updates"
+            or previous["steps"] != target_steps
+        ):
+            raise ValueError("Cannot change a sealed explicit training schedule")
+    elif (
+        previous.get("budget_basis", "measured_time_budget") != "measured_time_budget"
+        or previous["total_hours"] != total_hours
+        or previous["steps"] > candidate["steps"]
+    ):
+        raise ValueError(
+            "Capacity cannot fit the immutable time budget; use a new campaign"
+        )
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "action",
-        choices=("parent", "budget", "restore", "template", "source", "gate", "review"),
+        choices=(
+            "parent",
+            "budget",
+            "reuse-budget",
+            "restore",
+            "template",
+            "source",
+            "gate",
+            "review",
+        ),
     )
     p.add_argument("--root", action="append", required=True)
     p.add_argument("--output", required=True)
@@ -418,9 +482,12 @@ def main():
     p.add_argument("--config-output")
     p.add_argument("--capacity-directory")
     p.add_argument("--sp-gate-directory")
+    p.add_argument("--reuse-source-root")
+    p.add_argument("--reuse-capacity-attempt")
     p.add_argument("--capacity-since", type=float, default=0)
     p.add_argument("--started", type=float, default=0)
     p.add_argument("--total-hours", type=float, default=48)
+    p.add_argument("--target-steps", type=int)
     p.add_argument("--step", type=int)
     p.add_argument("--node-rank", type=int, required=True)
     p.add_argument("--attempt-id", required=True)
@@ -445,6 +512,13 @@ def main():
             except FileNotFoundError:
                 if args.require_existing:
                     raise
+                if args.reuse_source_root:
+                    previous = frozen(storage, [args.reuse_source_root], "parent.json")
+                    return dict(
+                        previous,
+                        campaign_id=args.campaign_id,
+                        reused_parent_from=args.reuse_source_root,
+                    )
                 if not args.owner_base:
                     p.error("Parent selection requires owner-base")
                 return dict(
@@ -455,6 +529,104 @@ def main():
         result = coordinate(args, storage, "parent.json", parent)
         if result.get("campaign_id") != args.campaign_id:
             raise ValueError("Parent campaign differs")
+    elif args.action == "reuse-budget":
+        if not args.reuse_source_root or not args.reuse_capacity_attempt:
+            p.error("Reuse requires an explicit source run and capacity attempt")
+        parent = frozen(storage, args.root, "parent.json")
+        namespace = f"reuse/{args.attempt_id}"
+        failure_name = f"{namespace}/failure-node{args.node_rank}.json"
+        try:
+            reports, receipts, proof = read_reuse(
+                storage,
+                args.reuse_source_root,
+                args.reuse_capacity_attempt,
+                parent["sha256"],
+            )
+            # Every node checks its own checkout/runtime before the shared decision.
+            candidate = select_budget(
+                reports,
+                parent["sha256"],
+                args.template,
+                args.total_hours,
+                max(0, time.time() - args.started),
+                reuse=proof,
+                target_steps=args.target_steps,
+            )
+            validation_name = f"{namespace}/node{args.node_rank}.json"
+            if any(
+                optional_json(storage, join(root, META, validation_name)) is not None
+                for root in args.root
+            ):
+                raise ValueError(
+                    "Capacity reuse attempt exists; set a fresh CAPACITY_ATTEMPT_ID"
+                )
+            frozen(
+                storage,
+                args.root,
+                validation_name,
+                dict(node=args.node_rank, proof=proof),
+                Path(args.output).with_suffix(".reuse.json"),
+            )
+            frozen(
+                storage,
+                args.root,
+                f"capacity/{args.attempt_id}/node{args.node_rank}.json",
+                receipts[args.node_rank],
+                Path(args.output).with_suffix(".capacity.json"),
+            )
+        except Exception as exc:
+            frozen(
+                storage,
+                args.root,
+                failure_name,
+                dict(error=str(exc)),
+                Path(args.output).with_suffix(".reuse-failed.json"),
+            )
+            raise
+
+        def reuse_budget():
+            def all_validated():
+                for node in range(8):
+                    for root in args.root:
+                        failed = optional_json(
+                            storage,
+                            join(root, META, f"{namespace}/failure-node{node}.json"),
+                        )
+                        if failed:
+                            raise RuntimeError(
+                                f"Capacity reuse node{node} failed: {failed['error']}"
+                            )
+                for node in range(8):
+                    pair = [
+                        optional_json(
+                            storage, join(root, META, f"{namespace}/node{node}.json")
+                        )
+                        for root in args.root
+                    ]
+                    if any(row is None for row in pair):
+                        return None
+                    if pair[0] != pair[1] or pair[0] != dict(node=node, proof=proof):
+                        raise ValueError(
+                            "Capacity reuse node/source/runtime validation differs"
+                        )
+                return True
+
+            wait_for(all_validated, args.timeout)
+            try:
+                value = checked_budget(storage, args.root, args.template, args.output)
+                validate_requested_budget(
+                    value, candidate, args.total_hours, args.target_steps
+                )
+            except FileNotFoundError:
+                value = dict(
+                    candidate, campaign_id=args.campaign_id, capacity_reuse=proof
+                )
+                frozen(storage, args.root, "budget.json", value, args.output)
+            return value
+
+        result = coordinate(args, storage, f"{namespace}/budget.json", reuse_budget)
+        if result.get("scientific_source") != source_fingerprint(scientific_only=True):
+            raise ValueError("Reused budget differs from this node's scientific source")
     elif args.action == "budget":
         parent = frozen(storage, args.root, "parent.json")
         directories = [
@@ -524,18 +696,15 @@ def main():
                 args.template,
                 args.total_hours,
                 max(0, time.time() - args.started),
+                target_steps=args.target_steps,
             )
             try:
                 previous = checked_budget(
                     storage, args.root, args.template, args.output
                 )
-                if previous["total_hours"] != args.total_hours:
-                    raise ValueError("Cannot change sealed total-time budget")
-                # A retry probes capacity again but cannot alter a sealed schedule.
-                if previous["steps"] > candidate["steps"]:
-                    raise ValueError(
-                        "New probe cannot fit the immutable budget; use a new campaign"
-                    )
+                validate_requested_budget(
+                    previous, candidate, args.total_hours, args.target_steps
+                )
                 return previous
             except FileNotFoundError:
                 return dict(candidate, campaign_id=args.campaign_id)
@@ -543,6 +712,10 @@ def main():
         result = coordinate(args, storage, "budget.json", budget)
     elif args.action in ("restore", "template"):
         result = checked_budget(storage, args.root, args.template, args.output)
+        if args.target_steps is not None and result["steps"] != args.target_steps:
+            raise ValueError(
+                "Requested target differs from the sealed training schedule"
+            )
         if args.action == "template":
             cfg = yaml.safe_load(Path(args.template).read_text(encoding="utf-8"))
             cfg["train"]["steps"] = result["steps"]

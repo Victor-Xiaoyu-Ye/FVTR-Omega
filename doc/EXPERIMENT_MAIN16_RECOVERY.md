@@ -1,0 +1,83 @@
+# V17 八节点恢复：复用设备验收与已审计数据
+
+2026-11-12。保持 `/cache/yexiaoyu/FVTR-Omega` 和
+`scripts/cluster/train_main16_v17.sh` 入口。旧作业停止后再更新各节点代码。
+
+## 已有证据
+
+本地导出 `scannetpp_main16_v17_main16_20261110_01` 截至11月12日10:38：
+64个rank的 `main16_20261111_state_04` SP v5检查及原生16帧SP8容量检查全部通过，
+每rank完成3次完整更新。容量测试包含合成输入及保存恢复，不是正式训练结果。
+峰值allocated32.277GiB，reserved38.385GiB（设备总量的62.971%）。
+输入审计处理878/951场景，其中6个记录failed；节点4/5完成，其余仍在准备。
+旧代码会收集完所有场景后才报告失败，不能靠继续等待自动开始训练。
+
+## 恢复范围
+
+- 新campaign保留旧run及其预算；不覆盖旧输入快照、不删除原数据、不恢复旧优化器。
+- 明确指定旧run和capacity attempt，读取全部8×8原始设备回执。
+  复核SP v5、两步两臂、父权重、模型、训练策略、分辨率、拓扑、源码清单及运行环境。
+  仅允许列出的数据准备/编排文件变化；模型、训练数学或设备门禁变化必须重新验收。
+  旧证据及复用来源写入新run；复用不是声称在新作业重新运行了容量测试。
+- 数据启用独立v5恢复配方，目录为 `scannetpp_main16_v17_recovery_v1`。
+  从旧 `scannetpp_main16_v17` 的本地/OBS缓存读取v4证据，完整核验原身份和几何统计后导入。
+  成功chunk无需再读取原生深度或重新计算重投影；未完成部分继续检查。
+- 优先处理已记录失败的6个场景。只有完整的双向几何失败诊断、原frame/record SHA、
+  原协议和统计均匹配，才将非固定16帧验证锚点场景明确隔离。
+  这是新数据版本的质量过滤，不是修复GT，也不是“原951场景全部通过”。
+  隔离原因、失败边、实际检查范围、完整源记录及诊断随快照保存。
+- 文件缺失、传输、解码、形状、SHA、损坏缓存及未知异常不作为质量排除。
+  fatal错误立即写诊断、广播节点失败并取消本节点未开始的场景任务。
+  固定16帧验证锚点出错仍停止；旧1/2/4/8验证快照保持不变。
+  训练/验证覆盖率门槛保持，最终合格场景数量以新audit为准。
+- 复用设备检查后仍执行真实数据64步pilot，验收通过才自动续训。
+  双写、checkpoint、原始指标、DI_throughput、质量报告及独立SP1/SP8测量保持。
+
+## 启动
+
+每个节点使用同一commit、相同campaign和attempt后缀。先停止旧作业；不要在旧作业运行期间git pull。
+平台分配仍为8节点×8卡；NODE_RANK、MASTER_ADDR等沿用原平台环境。
+
+```bash
+git -C /cache/yexiaoyu/FVTR-Omega pull --ff-only origin main
+
+CAMPAIGN_ID=main16_20261112_01 \
+MAIN16_REUSE_RUN=scannetpp_main16_v17_main16_20261110_01 \
+MAIN16_REUSE_CAPACITY_ATTEMPT=main16_20261111_state_04 \
+MAIN16_INPUT_RECOVERY=1 INPUT_ATTEMPT_SUFFIX=recovery_01 \
+MAIN16_TARGET_STEPS=4096 \
+INPUT_WORKERS=4 INPUT_WAIT_SECONDS=43200 \
+RESUME=0 START_STAGE=pilot \
+NNODES=8 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_main16_v17.sh
+```
+
+4096是明确的首轮更新预算，不是已知收敛步数，也不因24小时到期截断。
+实际每次更新覆盖32逻辑场景、512图像，查看深度、相对位姿、边缘及固定旧锚点的验证曲线判断收敛。
+计划保存best与可恢复断点；若训练后仍明显改善，应新建明确的继续训练阶段，不能偷偷改已封存调度。
+
+若旧本地缓存还在，默认读取 `/cache/yexiaoyu/fvtr_omega/experiments/scannetpp_main16_v17`；
+缓存目录变化可设置 `MAIN16_REUSE_INPUT_CACHE`。旧owner OBS是持久复用来源。
+若需要指定旧平台输入镜像，可设置 `MAIN16_REUSE_INPUT_ROOT` 为其完整
+`.../fvtr_omega/inputs/scannetpp_main16_v17` 路径；不需要重新上传输入压缩包。
+
+任何新fatal错误先看控制台 `dataset_audit_failed` 及本地 `audit_failure.json`，
+对应完整诊断同时写入新输入根的本次preparation/audit-failures目录。
+不能为了让脚本运行而覆盖旧ready、删除失败证据、改宽几何门槛或跳过真实64步pilot。
+
+## 验证边界
+
+已通过本地验证：
+
+- 真实旧导出的全部64rank回执，经新复用检查及显式4096预算计算通过；运行环境比较使用导出值模拟，
+  启动时仍由各节点核对真实Torch版本及allocator环境，不将本次离线读取称为新的设备验收。
+- Bash阶段衔接、来源/源码/拓扑反例、8个Python进程的双写同步及任一节点失败时拒绝放行。
+- 新恢复13项：完整8节点迁移/发布/重新读取、部分chunk补齐、隔离证据与来源篡改拒绝、固定验证场景保护、
+  I/O/SHA/形状错误分类；完整模拟用例使用180秒本地等待预算，未改变生产审计阈值。
+- 原16帧8项回归、旧4/8帧及共享准备21项回归、CLI入口5项、即时失败发布与诊断路径保持。
+- Python编译、Ruff错误检查、Bash语法及git diff检查。
+
+本地验证覆盖缓存复用、错误证据拒绝、明确隔离、固定锚点保护、双写失败传播、
+容量来源/源码/拓扑反例和真实Bash阶段衔接。它不能代替当前集群OBS访问和910B实际训练验收。
+旧设备通过证据是本轮可复用事实；新数据快照是否成功发布、4096步是否完成及质量收益仍待集群结果。
+真实6个failed场景的完整诊断未在本地导出中；新作业优先读取并分类，不能预先声称它们均可隔离或已修复。

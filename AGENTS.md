@@ -1,5 +1,18 @@
 # Working agreement
 
+2026-11-12 main16 recovery: read doc/EXPERIMENT_MAIN16_RECOVERY.md. Export proves
+all64 state_04 SP-v5 and native16/SP8 three-update synthetic capacity passed;
+real training did not start. Preparation processed878/951 with6 failed scenes.
+New campaign explicitly reuses verified old device evidence and v4 geometry
+chunks, never bypasses gates by a Boolean alone. New v5 input recipe quarantines
+only non-fixed16-anchor scenes with complete verified geometry-failure evidence;
+I/O/decode/hash/shape/unknown errors remain fatal and publish immediately.
+Old1/2/4/8 and selected16 anchors stay fixed; exclusions and source evidence are
+published. Do not call this identical full-data continuation or repaired GT.
+User requests convergence rather than a24h cap: explicit first budget4096,
+real64pilot then full run; convergence and gains require actual validation.
+Keep standard checkout/entry; stop old workers before updating their source.
+
 2026-11-11 v18 collection fix: DINO native seed3407 completed2000 and independent
 measurement; all24 exported ranks synced, all3 launchers exited0. Pool4 has only
 launcher preparation. The collector incorrectly required historical phases in

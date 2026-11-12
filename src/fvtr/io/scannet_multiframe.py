@@ -2,6 +2,7 @@
 
 import copy
 import json
+import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -22,6 +23,7 @@ from . import scannet_experiment as parent
 from .artifacts import atomic_json, sha256
 from .dependencies import prepare_dependencies, read_bundle, verify_local
 from .experiment import fingerprint, resolve_ready
+from . import main16_recovery as recovery
 from .scannet_records import write_four_view_record
 from .storage import Storage, join
 from .visibility_geometry import (
@@ -84,6 +86,10 @@ def validate_geometry_chunk(chunk, recipe, record, number, edges):
                 ):
                     raise ValueError("Sixteen-view directed frame identity differs")
             validate_result(direction, recipe["pair_geometry"])
+    if recipe.get("schema") == recovery.SCHEMA:
+        recovery.validate_imported_chunk(chunk, recipe, record, number, edges)
+    elif "recovery_provenance" in chunk:
+        raise ValueError("Legacy geometry receipt contains recovery provenance")
 
 
 def sixteen_counts(rows):
@@ -142,7 +148,8 @@ class WindowBuilder:
     """Dataset callbacks for the shared multi-node transaction protocol."""
 
     def __init__(
-        self, source, storage, roots, evaluation_scenes=12, windows_per_scene=4, views=4
+        self, source, storage, roots, evaluation_scenes=12, windows_per_scene=4, views=4,
+        recovery_roots=None, recovery_local=None,
     ):
         if views not in (4, 8, 16):
             raise ValueError("Only four/eight/sixteen-view snapshots are supported")
@@ -192,6 +199,17 @@ class WindowBuilder:
         )[:evaluation_scenes]
         self.recipe["selected_evaluation_scenes"] = self.selected
         self.recipe["evaluation_pool_sha256"] = fingerprint(sorted(candidates))
+        self.recovery = None
+        self.cancel_audit = threading.Event()
+        if recovery_roots is not None:
+            if views != 16 or set(map(str, roots)) & set(map(str, recovery_roots)):
+                raise ValueError("Native16 recovery requires new roots and sixteen views")
+            self.recipe = recovery.enable_recipe(self.recipe)
+            self.recovery = recovery.RecoverySource(
+                storage, recovery_roots, recovery_local, self.recipe
+            )
+        elif recovery_local is not None:
+            raise ValueError("Recovery local cache requires explicit source roots")
 
     def record(self, name):
         desc = self.descriptors[name]
@@ -230,6 +248,8 @@ class WindowBuilder:
 
         size = self.recipe["geometry_edges_per_chunk"]
         for number, start in enumerate(range(0, len(edges), size)):
+            if self.cancel_audit.is_set():
+                raise RuntimeError("Native16 audit cancelled after a fatal peer scene")
             selected = edges[start : start + size]
             relative, path = geometry_chunk_paths(self.recipe, name, number)
             identity = geometry_chunk_identity(self.recipe, name, number)
@@ -243,9 +263,17 @@ class WindowBuilder:
                 repair=True,
                 immutable=True,
             )
+            origin = "current_cache" if chunk is not None else "computed"
+            if chunk is None and self.recovery is not None:
+                chunk = self.recovery.chunk(name, record, number, selected, self.recipe)
+                if chunk is not None:
+                    origin = "legacy_cache"
+                    shared._write_dual(self.storage, self.roots, local, relative, chunk)
             if chunk is None:
                 geometry = []
                 for first, second in selected:
+                    if self.cancel_audit.is_set():
+                        raise RuntimeError("Native16 audit cancelled after a fatal peer scene")
                     pair = [first, second]
                     loaded = [frame(first), frame(second)]
                     directions = [
@@ -292,16 +320,63 @@ class WindowBuilder:
                     "path": path,
                     "content_sha256": chunk["content_sha256"],
                     "edge_count": len(selected),
+                    **({"reused_legacy_receipt": "recovery_provenance" in chunk}
+                       if self.recovery is not None else {}),
                 }
             )
             print(
                 f"16-view geometry {name}: {start + len(selected)}/{len(edges)} edges; "
-                "both directions verified",
+                f"both directions verified; source={origin}",
                 flush=True,
             )
         return edges, chunks
 
+    def quarantine_scene(self, name, record, details):
+        """Exclude only a proven geometric failure; fixed16 anchors remain strict."""
+        if self.recovery is None or name in self.selected:
+            raise WindowGeometryError(details)
+        source_recipe = (
+            self.recovery.recipe
+            if details.get("recipe_sha256") == fingerprint(self.recovery.recipe)
+            else self.recipe
+        )
+        evidence = recovery.validate_diagnostic(
+            details, source_recipe, record,
+            self.descriptors[name]["record_sha256"], self.windows[name],
+        )
+        identity = {"recipe_sha256": fingerprint(self.recipe), "scene_id": name}
+        relative = f"quarantine-cache/{fingerprint(self.recipe)}/{name}.json"
+        payload = shared._seal({
+            "identity": identity, "reason": recovery.EXCLUSION,
+            "source_diagnostic_sha256": fingerprint(details),
+            "source_record_sha256": self.descriptors[name]["record_sha256"],
+            "geometry_failure": details, "coverage": evidence,
+        })
+        shared._write_dual(self.storage, self.roots, self.local / relative, relative, payload)
+        row = shared._seal({
+            "identity": identity, "scene_id": name, "split": record["split"],
+            "window_count": 0, "anchors": [], "geometry": [],
+            "exclusion": recovery.EXCLUSION, "geometry_chunks": [],
+            "audited_edge_count": 0, "parent_frame_count": len(record["frames"]),
+            "window_frame_count": 0,
+            "source_record_sha256": self.descriptors[name]["record_sha256"],
+            "quarantine": {
+                "receipt_path": relative, "path": f"audit/quarantine/{name}.json",
+                "content_sha256": payload["content_sha256"],
+                "coverage": evidence,
+            },
+        })
+        receipt = f"window-cache/{fingerprint(self.recipe)}/{name}.json"
+        shared._write_dual(self.storage, self.roots, self.local / receipt, receipt, row)
+        print(json.dumps({"event": "sixteen_view_scene_quarantined", "scene_id": name,
+                          "split": record["split"], "reason": recovery.EXCLUSION,
+                          "diagnostic": relative, **evidence}), flush=True)
+        return {"scene_id": name, "receipt_path": receipt, "cache_hit": False,
+                "quarantined": True}
+
     def audit_scene(self, name):
+        if self.cancel_audit.is_set():
+            raise RuntimeError("Native16 audit cancelled after a fatal peer scene")
         recipe_hash = fingerprint(self.recipe)
         identity = {"recipe_sha256": recipe_hash, "scene_id": name}
         relative = f"window-cache/{recipe_hash}/{name}.json"
@@ -316,7 +391,8 @@ class WindowBuilder:
             immutable=True,
         )
         if cached is not None:
-            return {"scene_id": name, "receipt_path": relative, "cache_hit": True}
+            return {"scene_id": name, "receipt_path": relative, "cache_hit": True,
+                    **({"quarantined": True} if cached.get("exclusion") == recovery.EXCLUSION else {})}
         windows = self.windows[name]
         anchors = (
             fixed_anchors(windows, self.recipe["windows_per_scene"])
@@ -325,7 +401,18 @@ class WindowBuilder:
         )
         record = self.record(name)
         if self.views == 16:
-            edges, chunks = self.audit_all_edges(name, record, windows)
+            if self.recovery is not None:
+                details = self.recovery.failed_diagnostic(
+                    name, record, self.descriptors[name]["record_sha256"], windows
+                )
+                if details is not None:
+                    return self.quarantine_scene(name, record, details)
+            try:
+                edges, chunks = self.audit_all_edges(name, record, windows)
+            except WindowGeometryError as exc:
+                if self.recovery is None:
+                    raise
+                return self.quarantine_scene(name, record, exc.details)
             row = shared._seal(
                 {
                     "identity": identity,
@@ -343,7 +430,9 @@ class WindowBuilder:
                 }
             )
             shared._write_dual(self.storage, self.roots, local, relative, row)
-            return {"scene_id": name, "receipt_path": relative, "cache_hit": False}
+            return {"scene_id": name, "receipt_path": relative, "cache_hit": False,
+                    **({"imported": bool(chunks) and all(c.get("reused_legacy_receipt") for c in chunks)}
+                       if self.recovery is not None else {})}
         geometry = []
         # Bound live native arrays to one window per worker. Check all 12 directed edges.
         for window in anchors:
@@ -413,8 +502,11 @@ class WindowBuilder:
     def audit_shard(self, storage, roots, local, recipe, node_rank, nodes, workers):
         self.local = Path(local)
         assigned = recipe["scene_ids"][node_rank::nodes]
+        if self.recovery is not None:
+            assigned = sorted(assigned, key=lambda n: (n not in recovery.PRIORITY_SCENES, n))
         refs, failures = [], []
         started, cache_hits, computed = time.monotonic(), 0, 0
+        imported_scenes, quarantined_scenes = 0, 0
         with ThreadPoolExecutor(max_workers=workers) as pool:
             pending = {pool.submit(self.audit_scene, name): name for name in assigned}
             for future in as_completed(pending):
@@ -422,10 +514,14 @@ class WindowBuilder:
                 try:
                     ref = future.result()
                     reused = ref.pop("cache_hit")
+                    quarantined = ref.pop("quarantined", False)
+                    imported = ref.pop("imported", False)
+                    imported_scenes += int(imported)
+                    quarantined_scenes += int(quarantined)
                     cache_hits += int(reused)
-                    computed += int(not reused)
+                    computed += int(not reused and not imported and not quarantined)
                     refs.append(ref)
-                    action = "cached" if reused else "prepared"
+                    action = "quarantined" if quarantined else "cached" if reused else "imported" if imported else "prepared"
                 except Exception as exc:  # noqa: BLE001 - publish every worker failure to peers.
                     action = "failed"
                     failures.append(
@@ -433,6 +529,7 @@ class WindowBuilder:
                             "scene_id": name,
                             "kind": "fatal_window_error",
                             "error": str(exc),
+                            "error_type": type(exc).__name__,
                             **(
                                 {"diagnostics": exc.details}
                                 if isinstance(exc, WindowGeometryError)
@@ -440,6 +537,18 @@ class WindowBuilder:
                             ),
                         }
                     )
+                    if self.recovery is not None:
+                        self.cancel_audit.set()
+                        for waiting in pending:
+                            waiting.cancel()
+                        if hasattr(self, "on_audit_failure"):
+                            self.on_audit_failure(failures[-1])
+                        print(json.dumps({"event": "sixteen_view_audit_failure",
+                                          "scene_id": name, "error": str(exc),
+                                          "details": str(self.local / "audit_failure.json")}), flush=True)
+                        raise RuntimeError(
+                            f"Native16 scene audit failed immediately: {name}: {exc}"
+                        ) from exc
                 print(
                     f"{self.views}-view preparation node {node_rank}: {len(refs) + len(failures)}/{len(assigned)}; {name} [{action}]",
                     flush=True,
@@ -448,6 +557,8 @@ class WindowBuilder:
             "cache_hits": cache_hits,
             "computed_scenes": computed,
             "elapsed_seconds": time.monotonic() - started,
+            **({"imported_scenes": imported_scenes, "quarantined_scenes": quarantined_scenes}
+               if self.recovery is not None else {}),
         }
         print(
             json.dumps(
@@ -502,6 +613,24 @@ class WindowBuilder:
             if row is None:
                 raise ValueError(f"Four-view receipt missing: {name}")
             rows.append(row)
+            if row.get("exclusion") == recovery.EXCLUSION:
+                if self.recipe.get("schema") != recovery.SCHEMA:
+                    raise ValueError("Legacy snapshot cannot contain quarantine exclusions")
+                descriptor = row["quarantine"]
+                payload = shared._read_mirrors(
+                    self.storage, self.roots, descriptor["receipt_path"],
+                    {"recipe_sha256": fingerprint(recipe), "scene_id": name},
+                    local / descriptor["receipt_path"], repair=True,
+                    require_dual=True, immutable=True,
+                )
+                if payload is None or payload["content_sha256"] != descriptor["content_sha256"]:
+                    raise ValueError("Native16 quarantine evidence missing/different")
+                atomic_json(local / descriptor["path"], payload)
+                record_path = f"audit/quarantine-records/{name}.json"
+                target = local / record_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((self.source / "manifests" / self.descriptors[name]["record_path"]).read_bytes())
+                geometry_files.extend([descriptor["path"], record_path])
             if self.views == 16:
                 for number, descriptor in enumerate(row["geometry_chunks"]):
                     relative, path = geometry_chunk_paths(recipe, name, number)
@@ -668,6 +797,11 @@ def validate_payload(local, recipe):
     expected_schema = (
         f"fvtr-scannetpp-multiframe-recipe-v{ {4: 2, 8: 3, 16: 4}[views_count] }"
     )
+    if recipe.get("schema") == recovery.SCHEMA:
+        if views_count != 16:
+            raise ValueError("Native16 recovery cannot change view policy")
+        recovery.legacy_recipe(recipe)
+        expected_schema = recovery.SCHEMA
     files = window_files(views_count)
     if (
         recipe.get("schema") != expected_schema
@@ -700,7 +834,9 @@ def validate_payload(local, recipe):
         shared._checked(row, {"recipe_sha256": fingerprint(recipe), "scene_id": name})
         if (name in descriptors) != (row["window_count"] > 0):
             raise ValueError("Four-view exclusions differ")
-        if row["exclusion"] != (
+        if row["exclusion"] == recovery.EXCLUSION and recipe.get("schema") == recovery.SCHEMA:
+            recovery.validate_quarantine(local, recipe, row)
+        elif row["exclusion"] != (
             None if row["window_count"] else exclusion_reason(views_count)
         ):
             raise ValueError("Four-view exclusion reason differs")
@@ -814,6 +950,8 @@ def prepare_inputs(roots, local, source, **kwargs):
         evaluation_scenes=kwargs.pop("evaluation_scenes", 12),
         windows_per_scene=kwargs.pop("windows_per_scene", 4),
         views=kwargs.pop("views", 4),
+        recovery_roots=kwargs.pop("recovery_roots", None),
+        recovery_local=kwargs.pop("recovery_local", None),
     )
     print(
         json.dumps(
@@ -843,6 +981,7 @@ def prepare_inputs(roots, local, source, **kwargs):
         audit_shard=builder.audit_shard,
         merge_shards=builder.merge_shards,
         write_payload=builder.write_payload,
+        bind_audit_failure=lambda callback: setattr(builder, "on_audit_failure", callback),
     )
     return shared.prepare_inputs(
         roots, local, operations, recipe, storage=storage, **kwargs

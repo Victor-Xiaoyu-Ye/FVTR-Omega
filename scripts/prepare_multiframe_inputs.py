@@ -89,10 +89,33 @@ def main():
     parser.add_argument("--anchor-root", action="append")
     parser.add_argument("--eight-anchor-local")
     parser.add_argument("--eight-anchor-root", action="append")
+    parser.add_argument(
+        "--geometry-recovery",
+        action="store_true",
+        help="Use an explicit v5 snapshot with verified v4 receipt reuse and recorded geometry exclusions",
+    )
+    parser.add_argument("--reuse-root", action="append")
+    parser.add_argument("--reuse-local")
     args = parser.parse_args()
-    source = stage_parent(args.parent_local, args.parent_root, args.backend)
     template = yaml.safe_load(Path(args.config_template).read_text(encoding="utf-8"))
     validate_anchors(template)
+    if args.geometry_recovery:
+        if template["data"]["views"] != 16 or not args.reuse_root:
+            parser.error(
+                "Geometry recovery requires native16 and explicit --reuse-root"
+            )
+        if {r.rstrip("/") for r in args.root} & {
+            r.rstrip("/") for r in args.reuse_root
+        }:
+            parser.error("Recovery must not overwrite its prior input roots")
+        if (
+            args.reuse_local
+            and Path(args.reuse_local).resolve() == Path(args.local).resolve()
+        ):
+            parser.error("Recovery must not overwrite its prior local cache")
+    elif args.reuse_root or args.reuse_local:
+        parser.error("--reuse-root/--reuse-local require --geometry-recovery")
+    source = stage_parent(args.parent_local, args.parent_root, args.backend)
     if any(
         x.get("data_override", {}).get("window_policy") == POLICY
         for x in template["evaluation"]["additional"]
@@ -167,6 +190,11 @@ def main():
             ).resolve()
         ):
             parser.error("Fixed anchor paths differ from prepared snapshot")
+    recovery = (
+        dict(recovery_roots=args.reuse_root, recovery_local=args.reuse_local)
+        if args.geometry_recovery
+        else {}
+    )
     ready = prepare_inputs(
         args.root,
         args.local,
@@ -178,6 +206,7 @@ def main():
         timeout=args.timeout,
         backend=args.backend,
         views=template["data"]["views"],
+        **recovery,
     )
     write_config(args.config_template, args.config_output, args.local)
     print(

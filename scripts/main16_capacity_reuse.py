@@ -1,0 +1,160 @@
+"""Reuse device evidence only across enumerated preparation-only changes."""
+
+import hashlib
+import importlib.metadata
+import json
+import os
+import re
+
+from fvtr.io.storage import join
+from fvtr.training.longrun import source_fingerprint
+
+
+# These files do not implement the model, training math, capacity probe or SP gate.
+# An unlisted difference requires a new device probe, rather than a wildcard bypass.
+PREPARATION_ONLY = {
+    "scripts/cluster/train_main16_v17.sh",
+    "scripts/prepare_main16_stage.py",
+    "scripts/main16_capacity_reuse.py",
+    "scripts/prepare_multiframe_inputs.py",
+    "src/fvtr/io/scannet_multiframe.py",
+    "src/fvtr/io/dataset_preparation.py",
+    "src/fvtr/io/main16_recovery.py",
+    "scripts/cluster/paper_v18_phase.sh",
+    "scripts/paper_suite.py",
+    "scripts/paper_collection.py",
+}
+REMOVED_UNUSED_AUDIT = {
+    "configs/wai_dl3dv_audit.json",
+    "scripts/audit_wai_dataset.py",
+    "scripts/cluster/audit_wai_dl3dv.sh",
+    "scripts/summarize_wai_audit.py",
+    "src/fvtr/data/wai_audit.py",
+    "src/fvtr/io/wai_audit.py",
+    "src/fvtr/io/wai_audit_reports.py",
+    "src/fvtr/io/wai_audit_storage.py",
+}
+ALLOCATOR_KEYS = (
+    "PYTORCH_NPU_ALLOC_CONF",
+    "PYTORCH_CUDA_ALLOC_CONF",
+    "PYTORCH_ALLOC_CONF",
+)
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def identity(value):
+    return {k: value.get(k) for k in ("sha256", "files", "version")}
+
+
+def inventory(source):
+    rows, result, hasher = source.get("inventory", []), {}, hashlib.sha256()
+    if source.get("version") != 1 or len(rows) != source.get("files"):
+        raise ValueError("Capacity source inventory is incomplete")
+    for row in rows:
+        name, sha = row.get("path", ""), row.get("sha256", "")
+        if (
+            not name
+            or name.startswith("/")
+            or "\\" in name
+            or ".." in name.split("/")
+            or name in result
+            or not re.fullmatch(r"[a-f0-9]{64}", sha)
+            or type(row.get("normalized_bytes")) is not int
+            or row["normalized_bytes"] < 0
+        ):
+            raise ValueError("Malformed capacity source inventory")
+        encoded = name.encode()
+        hasher.update(len(encoded).to_bytes(8, "big") + encoded)
+        hasher.update(bytes.fromhex(sha))
+        result[name] = sha
+    if hasher.hexdigest() != source.get("sha256"):
+        raise ValueError("Capacity source inventory SHA256 differs")
+    return result
+
+
+def verify_sources(old_source, current_source):
+    before, after = inventory(old_source), inventory(current_source)
+    changes = []
+    for path in sorted(before.keys() | after.keys()):
+        if before.get(path) == after.get(path):
+            continue
+        allowed = path in PREPARATION_ONLY or (
+            path in REMOVED_UNUSED_AUDIT and path in before and path not in after
+        )
+        if not allowed:
+            raise ValueError(
+                f"Capacity reuse requires a new probe for source change: {path}"
+            )
+        changes.append(
+            dict(path=path, previous=before.get(path), current=after.get(path))
+        )
+    return dict(
+        schema="fvtr-main16-capacity-source-reuse-v1",
+        original=identity(old_source),
+        current=identity(current_source),
+        allowed_changes=changes,
+    )
+
+
+def runtime_environment():
+    return dict(
+        torch_version=importlib.metadata.version("torch"),
+        allocator_environment={key: os.environ.get(key) for key in ALLOCATOR_KEYS},
+    )
+
+
+def read_reuse(storage, root, attempt, parent_sha, current_runtime=None):
+    """Read the sealed 64-rank receipt set and prove unchanged consumed code."""
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", attempt):
+        raise ValueError("Invalid reused capacity attempt")
+    base = join(root, "launcher/main16")
+    budget = json.loads(storage.read_control(join(base, "budget.json")))
+    parent = json.loads(storage.read_control(join(base, "parent.json")))
+    if parent.get("sha256") != parent_sha or budget.get("parent_sha256") != parent_sha:
+        raise ValueError("Reused capacity parent checkpoint differs")
+    reports, node_receipts = [], []
+    for node in range(8):
+        row = json.loads(
+            storage.read_control(join(base, f"capacity/{attempt}/node{node}.json"))
+        )
+        if row.get("node") != node or sorted(
+            r.get("rank", -1) for r in row.get("reports", [])
+        ) != list(range(node * 8, node * 8 + 8)):
+            raise ValueError(f"Reused capacity node {node} is incomplete")
+        node_receipts.append(row)
+        reports.extend(row["reports"])
+    if digest(reports) != budget.get("capacity_evidence_sha256"):
+        raise ValueError(
+            "Reused capacity receipt set differs from sealed budget SHA256"
+        )
+    old_source = reports[0]["source_tree"]
+    current = source_fingerprint(include_inventory=True)
+    proof = verify_sources(old_source, current)
+    current_runtime = current_runtime or runtime_environment()
+    for report in reports:
+        if identity(report["source_tree"]) != identity(old_source):
+            raise ValueError("Reused capacity ranks have different source trees")
+        # Validate inventories too; a matching header cannot conceal different entries.
+        if inventory(report["source_tree"]) != inventory(old_source):
+            raise ValueError("Reused capacity source inventories disagree")
+        runtime = report.get("memory_runtime", {})
+        if not str(runtime.get("device", "")).startswith("npu:") or any(
+            runtime.get(k) != v for k, v in current_runtime.items()
+        ):
+            raise ValueError(
+                "Reused capacity runtime/allocator differs; run a new probe"
+            )
+    proof.update(
+        source_root=root,
+        source_attempt=attempt,
+        original_budget_sha256=digest(budget),
+        capacity_evidence_sha256=digest(reports),
+        original_scientific_source=reports[0]["identity"]["scientific_source"],
+        current_scientific_source=source_fingerprint(scientific_only=True),
+        runtime=current_runtime,
+        evidence_limit="Prior NPU capacity/SP evidence reused; not a new device run or measured OBS throughput",
+    )
+    return reports, node_receipts, proof

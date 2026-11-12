@@ -34,6 +34,8 @@ if name == "prepare_main16_stage.py":
         raise SystemExit(37)
     out = Path(sys.argv[sys.argv.index("--output") + 1]); out.parent.mkdir(parents=True, exist_ok=True)
     value = dict(steps=512, sha256="a" * 64, run="scannetpp_quality_v16_joint4_quality_20261106_01")
+    if "--target-steps" in sys.argv:
+        value["steps"] = int(sys.argv[sys.argv.index("--target-steps") + 1])
     if action == "source":
         value["roots"] = [os.environ["FVTR_MIRROR_OUTPUT"], "obs://old-allocation/fvtr_omega/" + os.environ["RUN_NAME"]]
     out.write_text(json.dumps(value))
@@ -176,6 +178,53 @@ def test_prepare_is_independent_of_parent_budget_and_capacity(tmp_path):
 
 
 @pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
+def test_reused_capacity_and_recovery_keep_real_pilot_and_old_entry(tmp_path):
+    events = launch(
+        tmp_path,
+        MAIN16_REUSE_CAPACITY_ATTEMPT="accepted04",
+        MAIN16_REUSE_RUN="scannetpp_main16_v17_original",
+        MAIN16_INPUT_RECOVERY="1",
+        MAIN16_TARGET_STEPS="4096",
+        INPUT_ATTEMPT_ID="fresh_inputs02",
+    )
+    assert not tasks(events, "check_training_capacity.py")
+    assert not tasks(events, "check_scene_parallel.py")
+    assert not action(events, "budget")
+    reused = action(events, "reuse-budget")[0]
+    assert "accepted04" in reused["args"]
+    assert "--target-steps" in reused["args"] and "4096" in reused["args"]
+    assert any(a.endswith("scannetpp_main16_v17_original") for a in reused["args"])
+    assert "--reuse-source-root" in action(events, "parent")[0]["args"]
+    data = next(e for e in events if e["name"] == "prepare_multiframe_inputs.py")
+    assert data["args"].count("--reuse-root") == 2
+    assert "--geometry-recovery" in data["args"] and "--reuse-local" in data["args"]
+    assert "fresh_inputs02" in data["args"]
+    assert any(a.endswith("scannetpp_main16_v17_recovery_v1") for a in data["args"])
+    train = tasks(events, "train.py")
+    assert [e["env"]["STOP_AFTER"] for e in train] == ["64", "0"]
+    assert [e["env"]["RESUME"] for e in train] == ["0", "1"]
+    assert (
+        action(events, "gate")[-1]["args"][
+            action(events, "gate")[-1]["args"].index("--step") + 1
+        ]
+        == "4096"
+    )
+    assert events.index(reused) < events.index(data) < events.index(train[0])
+
+
+@pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
+def test_failed_capacity_reuse_never_prepares_or_trains(tmp_path):
+    events = launch(
+        tmp_path,
+        success=False,
+        MAIN16_REUSE_CAPACITY_ATTEMPT="accepted04",
+        TEST_FAIL_ACTION="reuse-budget",
+    )
+    assert not any(e["name"] == "prepare_multiframe_inputs.py" for e in events)
+    assert not tasks(events, "train.py")
+
+
+@pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
 def test_train_retry_requires_old_gate_restores_budget_and_uses_new_output(tmp_path):
     events = launch(tmp_path, START_STAGE="train", RESUME="1")
     assert not tasks(events, "check_training_capacity.py") and not action(
@@ -212,6 +261,14 @@ def test_review_measure_recovery_does_not_retrain(tmp_path, stage):
         dict(START_STAGE="train", RESUME="0"),
         dict(AUTO_MEASURE="0"),
         dict(HOLD_NPU_MEMORY="0"),
+        dict(MAIN16_INPUT_RECOVERY="yes"),
+        dict(MAIN16_TARGET_STEPS="64"),
+        dict(MAIN16_TARGET_STEPS="2000"),
+        dict(MAIN16_TARGET_STEPS="8192"),
+        dict(
+            MAIN16_REUSE_CAPACITY_ATTEMPT="accepted04", START_STAGE="train", RESUME="1"
+        ),
+        dict(MAIN16_REUSE_CAPACITY_ATTEMPT="accepted04", TASK_MODE="capacity"),
     ],
 )
 def test_wrong_topology_or_bypasses_fail_before_work(tmp_path, overrides):
@@ -322,6 +379,8 @@ def test_complete_accepted_joint8_requires_every_original_worker_and_review(tmp_
 
 def capacity_reports(seconds=10):
     cfg = yaml.safe_load(TEMPLATE.read_text())
+    source_tree = helper.source_fingerprint(include_inventory=True)
+    source_identity = {key: source_tree[key] for key in ("sha256", "files", "version")}
     identity = dict(
         world=64,
         views=16,
@@ -338,14 +397,14 @@ def capacity_reports(seconds=10):
             status="passed",
             identity=copy.deepcopy(identity),
             updates=3,
-            source_tree=helper.source_fingerprint(include_inventory=True),
+            source_tree=copy.deepcopy(source_tree),
             sp_gate=dict(
                 schema=helper.GATE_SCHEMA,
                 passed=True,
                 device="npu",
                 world_size=64,
                 rank=rank,
-                source_tree=helper.source_fingerprint(),
+                source_tree=copy.deepcopy(source_identity),
                 model_policy=identity["model"],
                 source_sha256="a" * 64,
                 tolerances=dict(rtol=1e-4, atol=1e-5),
