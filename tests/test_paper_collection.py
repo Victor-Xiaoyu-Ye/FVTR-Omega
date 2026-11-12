@@ -154,6 +154,117 @@ def test_alias_destinations_do_not_count_twice(tmp_path, modules):
         collection.distinct_roots([str(tmp_path), str(tmp_path) + "/"])
 
 
+def test_followup_compares_two_new_arms_with_verified_historical_dino(
+    tmp_path, modules, monkeypatch
+):
+    import paper_history
+    from test_paper_history import setup_history
+
+    _, suite = modules
+    owner, source, doc, pin, _ = setup_history(tmp_path)
+    monkeypatch.setattr(paper_history, "DINO_PIN", pin)
+    roots = [str(owner), str(tmp_path / "new-platform")]
+    destinations = [str(tmp_path / f"report-copy{i}") for i in range(2)]
+    for arm in ("dino_pool4", "fastvit_s4"):
+        for root in roots:
+            write_measurement(root, f"control_{arm}_s3407", doc)
+    report = suite.collect(
+        "test",
+        1,
+        tmp_path / "report",
+        roots,
+        destinations,
+        "local",
+        required_phase="control_fastvit_s4_s3407",
+        plan="controls_followup",
+    )
+    assert report["tables"] == ["attribution_s3407"]
+    assert report["reused_measurements"] == [PHASE]
+    assert report["publication_checks"][PHASE]["status"] == "verified_reuse"
+    assert report["seeds"] == [3407]
+    assert not any("3408" in phase for phase in report["pending"])
+    assert report["pending"] == [
+        "native_joint8",
+        "native_joint4",
+        "omega_1v",
+        "omega_2v",
+        "omega_4v",
+        "omega_8v",
+    ]
+    saved = json.loads((tmp_path / "report/measurements" / f"{PHASE}.json").read_text())
+    assert saved == json.loads((source / "measurement.json").read_bytes())
+    assert not (Path(roots[1]) / f"measure_paper_v18_{PHASE}_test").exists()
+    comparison = json.loads(
+        (tmp_path / "report/attribution_s3407/comparison.json").read_text()
+    )
+    assert set(comparison["summaries"]) == {
+        PHASE,
+        "control_dino_pool4_s3407",
+        "control_fastvit_s4_s3407",
+    }
+
+
+def test_followup_preserves_protocol_rejection_against_historical_dino(
+    tmp_path, modules, monkeypatch
+):
+    import copy
+
+    import paper_history
+    from test_paper_history import setup_history
+
+    _, suite = modules
+    owner, _, doc, pin, _ = setup_history(tmp_path)
+    monkeypatch.setattr(paper_history, "DINO_PIN", pin)
+    roots = [str(owner), str(tmp_path / "new-platform")]
+    candidate = copy.deepcopy(doc)
+    candidate["quality"]["2v"]["protocol"]["min_valid_fraction"] = 0.25
+    for arm, value in (("dino_pool4", doc), ("fastvit_s4", candidate)):
+        for root in roots:
+            write_measurement(root, f"control_{arm}_s3407", value)
+    with pytest.raises(ValueError, match="quality protocol"):
+        suite.collect(
+            "test",
+            1,
+            tmp_path / "report",
+            roots,
+            [str(tmp_path / "report-copy0"), str(tmp_path / "report-copy1")],
+            "local",
+            required_phase="control_fastvit_s4_s3407",
+            plan="controls_followup",
+        )
+
+
+def test_pool4_alone_produces_compression_table_without_claiming_fastvit_complete(
+    tmp_path, modules, monkeypatch
+):
+    import paper_history
+    from test_paper_history import setup_history
+
+    _, suite = modules
+    owner, _, doc, pin, _ = setup_history(tmp_path)
+    monkeypatch.setattr(paper_history, "DINO_PIN", pin)
+    roots = [str(owner), str(tmp_path / "new-platform")]
+    for root in roots:
+        write_measurement(root, "control_dino_pool4_s3407", doc)
+    report = suite.collect(
+        "test",
+        1,
+        tmp_path / "report",
+        roots,
+        [str(tmp_path / "report-copy0"), str(tmp_path / "report-copy1")],
+        "local",
+        required_phase="control_dino_pool4_s3407",
+        plan="controls_followup",
+    )
+    assert report["tables"] == ["attribution_s3407"]
+    assert report["status"] == "partial"
+    assert "control_fastvit_s4_s3407" in report["pending"]
+    comparison = json.loads(
+        (tmp_path / "report/attribution_s3407/comparison.json").read_text()
+    )
+    assert set(comparison["summaries"]) == {PHASE, "control_dino_pool4_s3407"}
+
+
 def synchronized_nodes(tmp_path, modules, monkeypatch, action, storage=None):
     collection, _ = modules
     barrier = threading.Barrier(3)

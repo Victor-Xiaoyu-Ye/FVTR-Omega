@@ -1,5 +1,16 @@
 # Project context
 
+## Single-seed paper followup, 2026-11-12
+
+用户取消seed对照；三节点先pool4、再FastViT，各沿原三臂协议训练2000步，已完成DINO不重训、不重测。
+随后顺序测量native joint8/joint4及Ω1/2/4/8，先补当前可比的质量/时延/显存；DL3DV与ScanNet++分表。
+标准入口仍为`/cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_paper_v18.sh`，
+`PAPER_PLAN=controls_followup PAPER_SEEDS=1`、原SUITE_ID、新launch和measurement attempts，见v18协议。
+训练前验证并双写DINO历史小JSON证据包，保留原测量时间、硬件、SHA和24rank完成证据；
+未知旧平台OBS路径不被当作已验证，复用证据不冒充本次重测。完整三臂表仍须通过协议兼容检查。
+两新训练臂各容量3步→真实64pilot→自动2000→独立测量；不复制checkpoint/PLY，不改八节点活动模型。
+单seed不宣称统计稳定性；最重要的最终16帧同条件对比等有效checkpoint及完成证据出来后补齐。
+
 ## Main16 preparation CPU reuse, 2026-11-12
 
 恢复作业尚未训练，ps显示准备子进程持续近99分钟、约95%单核CPU。未观察远端调用栈；

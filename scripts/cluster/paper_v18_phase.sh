@@ -11,6 +11,7 @@ export MEASURE_SCENE_PARALLEL_SIZE=1 FVTR_SCENE_PARALLEL_SIZE=1
 export INFERENCE_CACHE="${PAPER_RUN_BASE}/.paper-inference-cache"
 export MEASURE_TIMING_ONLY=0 MEASURE_COMPONENTS=0 MEASURE_WARMUP=20 MEASURE_ITERATIONS=100
 export MEASURE_WINDOWS=3 MEASURE_OUTPUT_TASKS=depth_camera_points
+export MEASURE_CPU_THREADS=4
 export MEASURE_NATIVE_CAPACITY_LIMIT=0 PAPER_BASE_CAPACITY=0
 run_identity() {
   export RUN_NAME="$1" FVTR_RUN_DIR="${PAPER_RUN_BASE}/$1"
@@ -34,6 +35,23 @@ complete() {
     --timeout 7200 "$@"
 }
 render() { "${PYTHON_BIN}" "${PROJECT}/scripts/paper_suite.py" render --phase "${PAPER_PHASE}" --output "${CONFIG}"; }
+report() {
+  cpu "${PROJECT}/scripts/paper_suite.py" "$1" --suite "${SUITE_ID}" --seeds "${PAPER_SEEDS}" \
+    --plan "${PAPER_PLAN:-full}" \
+    --phase "${PAPER_PHASE}" --node-rank "${NODE_RANK}" --nodes "${NNODES}" \
+    --world "$((NNODES*NPROC_PER_NODE))" --attempt-id "${PAPER_ATTEMPT_ID}" \
+    --sync-local "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/paper-collection" \
+    --measurement-id "${MEASURE_ATTEMPT_ID}" \
+    --output "${PAPER_RUN_BASE}/paper_suite_v18_${SUITE_ID}/report/${MEASURE_ATTEMPT_ID}" \
+    --root "${OWNER_ROOT}/fvtr_omega/runs" --root "${OUTPUT_URL%/}/fvtr_omega" \
+    --destination "${OWNER_ROOT}/fvtr_omega/runs/paper_suite_v18_${SUITE_ID}/report/${MEASURE_ATTEMPT_ID}" \
+    --destination "${OUTPUT_URL%/}/fvtr_omega/paper_suite_v18_${SUITE_ID}/report/${MEASURE_ATTEMPT_ID}"
+}
+if [[ "${PAPER_PHASE}" == reuse_dino ]]; then
+  run_identity "paper_suite_v18_${SUITE_ID}"
+  report history
+  exit 0
+fi
 if [[ "${PAPER_PHASE}" == control_* ]]; then
   train_run="paper_v18_${PAPER_PHASE}_${SUITE_ID}"
   run_identity "${train_run}"
@@ -83,12 +101,4 @@ fi
 export PAPER_LAUNCH_SYNC="${FVTR_MIRROR_OUTPUT}/launcher/launch-sync/${PAPER_ATTEMPT_ID}/measure"
 TASK_MODE=measure RESUME=0 PAPER_BASE_CAPACITY=0 bash "${SCRIPT_DIR}/train_baseline.sh"
 complete --measurement --allow-capacity-limit
-cpu "${PROJECT}/scripts/paper_suite.py" collect --suite "${SUITE_ID}" --seeds "${PAPER_SEEDS}" \
-    --phase "${PAPER_PHASE}" --node-rank "${NODE_RANK}" --nodes "${NNODES}" \
-    --world "$((NNODES*NPROC_PER_NODE))" --attempt-id "${PAPER_ATTEMPT_ID}" \
-    --sync-local "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/paper-collection" \
-    --measurement-id "${MEASURE_ATTEMPT_ID}" \
-    --output "${PAPER_RUN_BASE}/paper_suite_v18_${SUITE_ID}/report/${MEASURE_ATTEMPT_ID}" \
-    --root "${OWNER_ROOT}/fvtr_omega/runs" --root "${OUTPUT_URL%/}/fvtr_omega" \
-    --destination "${OWNER_ROOT}/fvtr_omega/runs/paper_suite_v18_${SUITE_ID}/report/${MEASURE_ATTEMPT_ID}" \
-    --destination "${OUTPUT_URL%/}/fvtr_omega/paper_suite_v18_${SUITE_ID}/report/${MEASURE_ATTEMPT_ID}"
+report collect

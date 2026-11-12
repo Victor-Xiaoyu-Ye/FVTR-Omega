@@ -1,13 +1,13 @@
-# 三节点论文补充实验 v18 — 2026-11-11
+# 三节点论文补充实验 v18 — 更新于2026-11-12
 
 用户新增 **3 节点 / 24 张910B，约3–5天**，独立于八节点main16。
 本轮补可归因的质量与速度证据，不重训已经完成的v16，也不占用八节点主实验。
 
-2026-11-11更新：DINO native seed3407已完成2000步及独立测量，详见
-[结果复盘](RESULT_PAPER_V18_DINO_NATIVE.md)。本次中断在历史native_joint8报告汇总，pool4尚未训练。
-collector不再要求历史结果出现在本次作业的OUTPUT_URL；只有一份的历史结果显式标记待补副本，
-不纳入对比表。当前phase双份验收、已有副本冲突拒绝和原全rank completion检查均保留。
-三个节点必须等node0汇总双写完成或失败广播，不能提前进入下一组。
+用户最新决定：**只用seed3407，不做seed对照，不重训或重测已完成的DINO native**。
+DINO native已完成2000步及独立测量，详见[结果复盘](RESULT_PAPER_V18_DINO_NATIVE.md)。
+当前导出的pool4只有launcher产物，没有训练checkpoint；本轮先补pool4和FastViT，再补现阶段可做的同条件原生测量。
+`PAPER_PLAN=controls_followup`明确排序，避免从旧序列中段接续时漏掉前面的joint4/joint8和Ω单、双帧。
+入口默认`PAPER_SEEDS=1`，本补齐计划拒绝第二seed。旧两seed计划已被本决定取代。
 
 本次恢复命令（仅三节点更新；保持原checkout和入口）：
 
@@ -15,35 +15,45 @@ collector不再要求历史结果出现在本次作业的OUTPUT_URL；只有一�
 git -C /cache/yexiaoyu/FVTR-Omega pull --ff-only origin main
 
 SUITE_ID=paper_20261111_01 \
-PAPER_ATTEMPT_ID=paper_20261111_collectfix_01 \
+PAPER_PLAN=controls_followup PAPER_SEEDS=1 \
+PAPER_ATTEMPT_ID=paper_20261112_controls_01 \
+MEASURE_ATTEMPT_ID=paper_20261112_controls_01 \
 START_PHASE=control_dino_pool4_s3407 START_STAGE=pilot RESUME=0 \
 NNODES=3 NPROC_PER_NODE=8 \
 bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_paper_v18.sh
 ```
 
 pool4目前只有launcher产物，因此可沿原run fresh启动；已有训练checkpoint时不能再照此RESUME=0。
-保持默认MEASURE_ATTEMPT_ID=SUITE_ID。新的PAPER_ATTEMPT_ID用于准备和汇总同步，不重命名已完成run。
-本次会先pool4，再FastViT，再第二seed三臂及Ω4/8；无需重训或重测已完成的DINO native。
-历史缺副本须在论文总表验收前补齐：用原平台输出和owner两份证据重新汇总，不能复制数值冒充独立测量。
-新版`collection_status.json`会区分missing_status/missing_document/incomplete/conflicting_copies，
-保留每目标路径与文档SHA。历史内容确实冲突时仍会停止，不能用待补规则忽略。
+`SUITE_ID`保持原训练身份；新的`PAPER_ATTEMPT_ID`用于准备/汇总同步，新的`MEASURE_ATTEMPT_ID`
+用于本轮独立测量目录，避免覆盖已有测量。后续重启同步attempt必须换新，不能重复使用旧ready。
+
+GPU训练前先复用DINO证据：从owner目录读取原始measurement及24个rank的完成/发布回执、3个launcher退出记录，
+核对final2000身份及已审阅的measurement原始SHA：
+`c9e2418682a9a99dd8598c69867a67ef7db0ebcdf349b9526f2bd6168722fbce`。
+小JSON证据包双写到总报告的`history/control_dino_native_s3407/`；不下载checkpoint/PLY，不创建新的DINO测量完成回执。
+原平台OBS URI在导出中不可知，因此这里明确是**原测量证据复用**，保留原时间、硬件和来源，
+本次双写的是复用证据包，不能描述为本次作业重新计时或重新验证了旧平台副本。
+三臂汇总仍逐项检查窗口、硬件、软件、精度和输出协议；不一致则拒绝生成比较。
+本队列固定3节点×8卡及每进程4个测速CPU线程，与历史DINO口径一致；pool4完成后即生成两臂表，FastViT完成后扩为三臂。
+当前阶段全rank双写验收及冲突拒绝保持，三个节点等汇总成功/失败广播后才进入下一组。
 
 启动修复：普通DL3DV三臂不能启用`consolidate_windows`，它在现有trainer中属于recovery/quality
 专用合同；已移除误加选项，不通过添加`recovery_experiment=1`改变模型。逐rank窗口保存和独立测量汇总保留。
 若因此在训练前退出，保持SUITE_ID，从失败的`control_*`阶段以`RESUME=0 START_STAGE=pilot`重启，
-更换PAPER_ATTEMPT_ID。默认首个控制阶段为`control_dino_native_s3407`；不重跑已完成的原生测量。
+更换PAPER_ATTEMPT_ID。本补齐计划首个控制阶段为`control_dino_pool4_s3407`。
 
 | 顺序 | 实验 | 固定条件 | 要回答的问题 |
 |---|---|---|---|
-| 1 | joint8 final2000、joint4 final1800 重测 | 原生ScanNet++，固定1/2/4/8帧窗口，SP1 | 补齐八帧推理速度，与四帧阶段同口径比较 |
-| 2 | 原版Ω，原生1/2帧 | 相同窗口、硬件、精度和几何输出 | 质量—速度主表 |
-| 3 | DINO native / DINO pool4 / FastViTHD S4，seed3407 | 已验收DL3DV全量目录，256×448，双帧，各2000更新 | 区分压缩与encoder迁移代价 |
-| 4 | 同三臂，seed3408 | 每个seed内同样本流、预算、后端初始化和LR | 检查结果方向是否稳定 |
-| 5 | 原版Ω，原生4/8帧 | 不缩图/降帧 | 高帧数质量、时延、显存，或明确设备OOM证据 |
+| 0 | 复用DINO native final2000证据 | 原seed3407、原始测量SHA及完成回执 | 保留未压缩参考，不重新运行模型 |
+| 1 | DINO pool4，seed3407 | DL3DV，256×448，双帧，2000更新 | 与原DINO对照压缩及恢复的影响 |
+| 2 | FastViTHD S4，seed3407 | 与pool4同数据、预算、后端token及恢复模块 | 同token预算下encoder迁移的影响 |
+| 3 | joint8 final2000 → joint4 final1800，仅测量 | 原生ScanNet++，固定1/2/4/8帧窗口，SP1 | 当前模型的同口径质量、时延和显存 |
+| 4 | 原版Ω，依次1 → 2 → 4 → 8帧，仅测量 | 相同窗口、分辨率、硬件、精度和输出 | 当前质量—速度对照；容量不足保留真实OOM证据 |
 
 一个作业自动顺序执行，每阶段使用全部分配。3–5天是资源窗口，不是保证完工时长；
-实际耗时受在线IO、验证和权重发布影响。默认两个完整seed组，可显式`PAPER_SEEDS=1`先完成首组。
+实际耗时受在线IO、验证和权重发布影响。本轮新增两个训练臂，其余阶段只测量已有权重。
 DL3DV随机2000步并不等于遍历每个场景；ScanNet++和DL3DV必须分表。
+16帧最重要的同条件最终比较等main16训练完成、checkpoint及完成证据验收后再接入，不在本队列中等待或使用未完成权重。
 
 ## 三臂协议
 
@@ -63,30 +73,22 @@ pool4→FastViT估计同后端token预算的实用encoder迁移，仍包含adapt
 DINO池化并不减少其encoder计算。patch压缩16倍不等于速度或总token减少16倍：
 每帧仍17prefix，低分辨率总token465→45，原生8512→532patch、总token8529→549。
 
-固定2帧、每卡1场景、accum1，24卡即24场景/48图像每更新。每臂2000更新=名义96,000训练图像，六臂576,000。
+固定2帧、每卡1场景、accum1，24卡即24场景/48图像每更新。每臂2000更新=名义96,000训练图像；
+本轮两臂共192,000，连同已完成DINO的三臂总预算为288,000。
 warmup100，step0/64及每500步验证，每500步保存。encoder LR1e-6、aggregator2e-6、camera/depth5e-6，
 新adapter/upsampler1e-5；相同组的LR一致。以final2000作为主对比，best留档，不能跨模型挑不同步数。
-两seed同时改变采样与新参数初始化，固定验证窗口不变；两个seed不足以证明高置信度显著性。
+三臂使用同一seed3407和固定验证窗口。本轮不评估seed方差，不据单seed结果宣称统计稳定性。
 
 ## 启动
 
-只在新三节点分配中更新正常checkout。八节点活动作业保留其已启动源码；本次新增模型选项
-改变科学源码指纹，不能拿新代码精确恢复旧训练run。
-
-```bash
-cd /cache/yexiaoyu/FVTR-Omega
-git pull --ff-only origin main
-
-SUITE_ID=paper_20261111_01 \
-NNODES=3 NPROC_PER_NODE=8 \
-bash scripts/cluster/train_paper_v18.sh
-```
+只在新三节点分配中更新正常checkout，使用本文顶部完整命令。八节点活动作业保留其已启动源码；
+本次补齐只调整编排和证据复用，不修改模型/优化器/科学配置。旧run精确resume仍须符合原科学契约。
 
 每节点同一命令，沿用平台VC_TASK_INDEX/VC_WORKER_HOSTS/OUTPUT_URL。入口路径和拉代码流程不变。
 输入按`fvtr.experiments.paper_v18.INPUTS`固定的bundle/manifest/window SHA读取，**不重审计、重建窗口或导出旧阶段**。
 已有字节校验后复用，RGB/深度仍在线读。依赖沿用`fvtr_omega/dependencies/v1`，没有新在线预训练模型下载。
 输入缓存`/cache/yexiaoyu/fvtr_omega/paper-inputs/v18`；权重缓存位于runs下`.paper-inference-cache`。
-六个run及本地checkpoint会用数百GiB；60GiB剩余空间保护保留，不删除其他实验腾空间。
+两个新训练run及本地checkpoint仍需预留空间；60GiB剩余空间保护保留，不删除其他实验腾空间。
 
 joint4 SHA：`d3dfac9fad9283f043ec8b5126a742413b4573d95a153aeb9268219c5bf885df`，final1800。
 joint8 SHA：`77969e4fab7922b814086590f5a79b7438291908e9e885c950c9aec513c71cc9`，final2000。
@@ -103,6 +105,9 @@ joint8 SHA：`77969e4fab7922b814086590f5a79b7438291908e9e885c950c9aec513c71cc9`�
 
 ```bash
 SUITE_ID=paper_20261111_01 \
+PAPER_PLAN=controls_followup PAPER_SEEDS=1 \
+PAPER_ATTEMPT_ID=paper_20261112_controls_retry01 \
+MEASURE_ATTEMPT_ID=paper_20261112_controls_01 \
 START_PHASE=control_dino_pool4_s3407 START_STAGE=train RESUME=1 \
 NNODES=3 NPROC_PER_NODE=8 \
 bash scripts/cluster/train_paper_v18.sh
@@ -114,6 +119,8 @@ bash scripts/cluster/train_paper_v18.sh
 
 ```bash
 SUITE_ID=paper_20261111_01 MEASURE_ATTEMPT_ID=paper_measure_retry01 \
+PAPER_PLAN=controls_followup PAPER_SEEDS=1 \
+PAPER_ATTEMPT_ID=paper_measure_retry01 \
 START_PHASE=control_dino_pool4_s3407 END_PHASE=control_dino_pool4_s3407 \
 START_STAGE=measure RESUME=0 \
 NNODES=3 NPROC_PER_NODE=8 \
@@ -143,7 +150,7 @@ bash scripts/cluster/train_paper_v18.sh
 
 ## 后续缺口与验收边界
 
-主实验Scene Token/High-Res Memory还需要成功设备门禁、实际训练和同父权重同预算消融。
+主实验Scene Token/High-Res Memory的SP及容量检查已有通过证据，但实际16帧训练、质量收益及同父权重同预算消融仍待完成。
 目前两个新分支绑定，Ω19个dense global仍保留；不能称最终稀疏注意力加速，也不能把条件化收益当作通信减少。
 DA3、外部官方pose AUC/重建F-score、上游训练场景重叠审计和含输入传输的端到端测速尚未由本suite完成。
 本轮期待得到可解释的精度—速度证据，具体增益由实测决定，不承诺SOTA。

@@ -13,7 +13,8 @@ export OWNER_ROOT="${OWNER_ROOT:-obs://yw-ads-training-gy1/data/external/persona
 export FVTR_DEPS="${FVTR_DEPS:-/cache/yexiaoyu/fvtr_omega/dependencies/v1}"
 export PAPER_INPUT_CACHE="${PAPER_INPUT_CACHE:-/cache/yexiaoyu/fvtr_omega/paper-inputs/v18}"
 export PAPER_RUN_BASE="${PAPER_RUN_BASE:-/cache/yexiaoyu/fvtr_omega/runs}"
-export PAPER_SEEDS="${PAPER_SEEDS:-2}"
+export PAPER_SEEDS="${PAPER_SEEDS:-1}"
+export PAPER_PLAN="${PAPER_PLAN:-full}"
 export MEASURE_ATTEMPT_ID="${MEASURE_ATTEMPT_ID:-${SUITE_ID}}"
 [[ "${MEASURE_ATTEMPT_ID}" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
 [[ "${PAPER_SEEDS}" == 1 || "${PAPER_SEEDS}" == 2 ]] || exit 2
@@ -22,7 +23,7 @@ export MASTER_ADDR="${MASTER_ADDR:-${hosts%%,*}}"
 : "${MASTER_ADDR:?A common master host is required}"
 export PAPER_ATTEMPT_ID="${PAPER_ATTEMPT_ID:-${SUITE_ID}_${MASTER_ADDR}}"
 [[ "${PAPER_ATTEMPT_ID}" =~ ^[a-zA-Z0-9_.-]+$ ]] || exit 2
-plan=$("${PYTHON_BIN}" "${PROJECT}/scripts/paper_suite.py" plan --seeds "${PAPER_SEEDS}")
+plan=$("${PYTHON_BIN}" "${PROJECT}/scripts/paper_suite.py" plan --seeds "${PAPER_SEEDS}" --plan "${PAPER_PLAN}")
 mapfile -t phases <<< "${plan//$'\r'/}"
 START_PHASE="${START_PHASE:-${phases[0]}}"
 END_PHASE="${END_PHASE:-${phases[-1]}}"
@@ -36,6 +37,13 @@ done
 START_STAGE="${START_STAGE:-pilot}"
 [[ "${START_STAGE}" == pilot || "${START_STAGE}" == train || "${START_STAGE}" == measure ]] || exit 2
 RESUME="${RESUME:-0}"
+if [[ "${PAPER_PLAN}" == controls_followup ]]; then
+  [[ "${NNODES}" == 3 && "${NPROC_PER_NODE}" == 8 ]] || {
+    echo 'Matched DINO evidence requires NNODES=3 NPROC_PER_NODE=8' >&2; exit 2;
+  }
+  echo 'Reusing pinned completed DINO native evidence before the remaining experiments'
+  PAPER_PHASE=reuse_dino bash "${SCRIPT_DIR}/paper_v18_phase.sh"
+fi
 found=0
 for phase in "${phases[@]}"; do
   if [[ "${found}" == 0 ]]; then

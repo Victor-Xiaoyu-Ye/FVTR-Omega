@@ -13,9 +13,10 @@ PAPER_STUB = (
     STUB
     + """
 if name == "paper_suite.py":
-    from fvtr.experiments.paper_v18 import phases, PARENTS
+    from fvtr.experiments.paper_v18 import PARENTS
+    from paper_plan import launch_phases
     if sys.argv[1] == "plan":
-        print("\\n".join(phases(int(sys.argv[sys.argv.index("--seeds")+1]))))
+        print("\\n".join(launch_phases(int(sys.argv[sys.argv.index("--seeds")+1]), sys.argv[sys.argv.index("--plan")+1])))
     if sys.argv[1] == "parent":
         phase=sys.argv[sys.argv.index("--phase")+1]
         print(" ".join(str(v) for v in PARENTS[phase.removeprefix("native_")]))
@@ -31,6 +32,8 @@ if name == "check_run_completion.py" and os.environ.get("TEST_FAIL_COMPLETION") 
     raise SystemExit(74)
 if name == "paper_suite.py" and sys.argv[1] == "collect" and os.environ.get("TEST_FAIL_COLLECTION") == "1":
     raise SystemExit(75)
+if name == "paper_suite.py" and sys.argv[1] == "history" and os.environ.get("TEST_FAIL_HISTORY") == "1":
+    raise SystemExit(76)
 """
 )
 
@@ -41,6 +44,7 @@ def launch(tmp_path, **overrides):
     cluster = tmp_path / "scripts/cluster"
     for name in ("train_paper_v18.sh", "paper_v18_phase.sh"):
         shutil.copyfile(ROOT / "scripts/cluster" / name, cluster / name)
+    shutil.copyfile(ROOT / "scripts/paper_plan.py", tmp_path / "scripts/paper_plan.py")
     for name in (
         "paper_suite.py",
         "quality_stage.py",
@@ -58,14 +62,15 @@ def launch(tmp_path, **overrides):
         target,
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    env = fixture.environment(
-        tmp_path,
-        SUITE_ID="unit",
-        PAPER_SEEDS="1",
-        PAPER_RUN_BASE=(tmp_path / "runs").as_posix(),
-        PAPER_INPUT_CACHE=(tmp_path / "inputs").as_posix(),
-        **overrides,
-    )
+    options = {
+        "SUITE_ID": "unit",
+        "PAPER_PLAN": "full",
+        "PAPER_SEEDS": "1",
+        "PAPER_RUN_BASE": (tmp_path / "runs").as_posix(),
+        "PAPER_INPUT_CACHE": (tmp_path / "inputs").as_posix(),
+    }
+    options.update(overrides)
+    env = fixture.environment(tmp_path, **options)
     result = subprocess.run(
         [BASH, str(cluster / "train_paper_v18.sh")],
         cwd=tmp_path / "src",
@@ -79,6 +84,90 @@ def launch(tmp_path, **overrides):
         json.loads(line) for line in Path(env["TEST_EVENTS"]).read_text().splitlines()
     ]
     return result, events
+
+
+@pytest.mark.skipif(not BASH, reason="Bash required")
+@pytest.mark.parametrize("node", ["0", "1", "2"])
+def test_followup_runs_only_two_single_seed_controls_then_all_native_measurements(
+    tmp_path, node
+):
+    result, events = launch(
+        tmp_path,
+        PAPER_PLAN="controls_followup",
+        PAPER_SEEDS="",
+        NODE_RANK=node,
+        MEASURE_ATTEMPT_ID="followup01",
+        PAPER_ATTEMPT_ID="launch01",
+        MEASURE_CPU_THREADS="12",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    launches = [e for e in events if e["name"] == "launch_distributed.py"]
+    assert len(launches) == 14
+    assert [e["environment"]["TASK_MODE"] for e in launches] == [
+        "train",
+        "train",
+        "train",
+        "measure",
+    ] * 2 + ["measure"] * 6
+    names = [e["environment"]["RUN_NAME"] for e in launches]
+    assert not any(
+        "dino_native" in name or "3408" in name or "main16" in name for name in names
+    )
+    expected = [
+        "control_dino_pool4_s3407",
+        "control_fastvit_s4_s3407",
+        "native_joint8",
+        "native_joint4",
+        "omega_1v",
+        "omega_2v",
+        "omega_4v",
+        "omega_8v",
+    ]
+    measured = [
+        e["environment"]["RUN_NAME"]
+        for e in launches
+        if e["environment"]["TASK_MODE"] == "measure"
+    ]
+    assert measured == [f"measure_paper_v18_{phase}_followup01" for phase in expected]
+    for event in launches:
+        if event["environment"]["TASK_MODE"] == "measure":
+            assert event["args"][event["args"].index("--cpu-threads") + 1] == "4"
+    history_index = next(
+        i
+        for i, e in enumerate(events)
+        if e["name"] == "paper_suite.py" and e["args"][0] == "history"
+    )
+    assert history_index < events.index(launches[0])
+    history_call = events[history_index]
+    assert history_call["args"][history_call["args"].index("--node-rank") + 1] == node
+    assert "--attempt-id" in history_call["args"]
+    actual_train = [
+        e for e in launches if any(s.endswith("scripts/train.py") for s in e["args"])
+    ]
+    assert [e["environment"]["RESUME"] for e in actual_train] == ["0", "1"] * 2
+    assert all(e["environment"]["RUN_NAME"].endswith("_unit") for e in actual_train)
+    collections = [
+        e for e in events if e["name"] == "paper_suite.py" and e["args"][0] == "collect"
+    ]
+    assert len(collections) == 8
+
+
+@pytest.mark.skipif(not BASH, reason="Bash required")
+@pytest.mark.parametrize(
+    "overrides,code",
+    [
+        ({"PAPER_SEEDS": "2"}, 1),
+        ({"TEST_FAIL_HISTORY": "1"}, 76),
+        ({"START_PHASE": "control_dino_native_s3407"}, 2),
+        ({"NNODES": "2"}, 2),
+    ],
+)
+def test_followup_invalid_or_unverified_history_never_starts_models(
+    tmp_path, overrides, code
+):
+    result, events = launch(tmp_path, PAPER_PLAN="controls_followup", **overrides)
+    assert result.returncode == code, result.stdout + result.stderr
+    assert not any(e["name"] == "launch_distributed.py" for e in events)
 
 
 @pytest.mark.skipif(not BASH, reason="Bash required")

@@ -1,5 +1,16 @@
 # 架构与修改规范
 
+## v18 单seed补齐与历史测量复用（2026-11-12）
+
+`scripts/paper_plan.py`只管理执行顺序，不改历史科学配置；入口默认单seed，
+`controls_followup`固定pool4→FastViT→native joint8/joint4→Ω1/2/4/8，禁止第二seed及重新执行DINO。
+`scripts/paper_history.py`从owner读取已审阅DINO测量，核对固定原始SHA、checkpoint及完成回执，
+将小JSON证据包写入报告的history子目录；不复制大权重/PLY，不创建假的当前测量run完成状态。
+复用保留原时间和硬件；未知旧平台OBS副本不能描述为本次已复核，双写的是本次复用证据。
+历史证据检查在GPU工作前执行；各节点沿原准备/汇总同步协议等待，不提前进入训练。
+比较器仍核对窗口、设备/软件、精度和输出范围。已有测量使用新measurement ID隔离，训练SUITE_ID不变。
+实际16帧权重尚未验收时不能自动填入最终比较；当前修改不改变活动八节点模型和恢复契约。
+
 ## Main16 准备阶段缓存（2026-11-12）
 
 恢复入口的`scannet_anchor_reuse`只消费已审阅的历史4/8完整bundle pins，

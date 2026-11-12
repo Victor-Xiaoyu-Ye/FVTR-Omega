@@ -1,5 +1,18 @@
 # Working agreement
 
+2026-11-12 user supersedes earlier v18 two-seed plan: single seed3407 only;
+do NOT rerun completed DINO native. Same checkout/entry train_paper_v18.sh,
+PAPER_PLAN=controls_followup/PAPER_SEEDS=1: pool4 -> FastViT -> native joint8
+and joint4 measurements -> Omega1/2/4/8 measurements. Keep SUITE_ID=paper_20261111_01,
+fresh launch/measurement IDs paper_20261112_controls_01; see v18 protocol.
+Before GPU work, validate the pinned DINO measurement and original completion
+evidence; dual-publish a small historical evidence bundle under report/history.
+This is reused old timing, not a new measurement or proof of old platform access.
+No checkpoints/PLY copying or fabricated current-run completion. Keep comparison
+compatibility checks. Each new arm runs capacity3 -> pilot64 -> final2000 -> measure.
+Final16 comparison waits for accepted trained weights; no seed-variance claim.
+Do not change the active eight-node scientific source or launch workflow.
+
 2026-11-12 preparation CPU fix: latest ps is CPU-bound ~one core for99min, not
 proof of a particular remote stack. Native16 recovery stages exact reviewed4/8
 anchor bundle pins instead of re-enumerating windows. Exact16 plans now shard
