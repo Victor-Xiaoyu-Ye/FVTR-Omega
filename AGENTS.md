@@ -1,5 +1,13 @@
 # Working agreement
 
+2026-11-12 runtime reuse correction: old receipts use torch.__version__, not
+distribution metadata. User metadata2.7.1 differs from old runtime2.7.1+cpu;
+three allocator env values match(null). Collect actual runtime version without
+stripping build suffix; reject real changes and report recorded/current fields.
+Use original runtime_memory_policy for fixture evidence, not the new helper.
+Retry same campaign/pilot/RESUME=0 with fresh CAPACITY_ATTEMPT_ID runtime_02;
+keep old source attempt state_04 and all data caches. See recovery protocol.
+
 2026-11-12 main16 recovery: read doc/EXPERIMENT_MAIN16_RECOVERY.md. Export proves
 all64 state_04 SP-v5 and native16/SP8 three-update synthetic capacity passed;
 real training did not start. Preparation processed878/951 with6 failed scenes.

@@ -2,6 +2,9 @@
 
 ## 原生16帧输入恢复，2026-11-12
 
+运行时复用须与原采集器同口径：`str(torch.__version__)`，不能混用distribution metadata。
+严格比较完整build及三个allocator环境变量；缺字段不等价于未设置，异常输出逐字段新旧值并双写。
+
 main16恢复是新数据版本与新campaign，见EXPERIMENT_MAIN16_RECOVERY.md。
 `io/main16_recovery.py`验证旧v4几何证据及negative诊断；v5配方保持原窗口策略、阈值和固定验证锚点，
 仅允许有完整失败统计的非固定16帧验证场景显式隔离。IO/解码/hash/形状异常不得质量排除。

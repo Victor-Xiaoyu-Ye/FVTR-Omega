@@ -2,6 +2,7 @@
 
 import copy
 import hashlib
+import importlib.metadata
 import json
 import os
 from pathlib import Path
@@ -9,13 +10,16 @@ from concurrent.futures import ThreadPoolExecutor
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
+import torch
 
 import test_main16_launcher as stage
 import main16_capacity_reuse as reuse
 from fvtr.io.artifacts import atomic_json
 from fvtr.io.storage import Storage
+from fvtr.training.memory import runtime_memory_policy
 
 
 def with_changed_file(source, path, payload=b"previous preparation implementation"):
@@ -42,7 +46,14 @@ def write_fixture(root, mutation=None):
     reports = stage.capacity_reports()
     current = stage.helper.source_fingerprint(include_inventory=True)
     old = with_changed_file(current, "src/fvtr/io/scannet_multiframe.py")
-    runtime = reuse.runtime_environment()
+    # Build historical evidence with the ORIGINAL collector, not the new reader.
+    # Otherwise both sides can share the same version-source bug unnoticed.
+    collected = runtime_memory_policy(
+        SimpleNamespace(rank=0, local_rank=0, device=torch.device("cpu")), {}
+    )
+    runtime = {
+        key: collected[key] for key in ("torch_version", "allocator_environment")
+    }
     for report in reports:
         report["source_tree"] = copy.deepcopy(old)
         report["sp_gate"]["source_tree"] = reuse.identity(old)
@@ -61,6 +72,72 @@ def write_fixture(root, mutation=None):
             dict(node=node, reports=reports[node * 8 : node * 8 + 8]),
         )
     return reports
+
+
+def test_package_metadata_difference_does_not_replace_runtime_version(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(torch, "__version__", "2.7.1+cpu")
+    original_version = importlib.metadata.version
+    monkeypatch.setattr(
+        importlib.metadata,
+        "version",
+        lambda name: "2.7.1" if name == "torch" else original_version(name),
+    )
+    for key in reuse.ALLOCATOR_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    root = tmp_path / "prior"
+    write_fixture(root)
+    reports, _, proof = reuse.read_reuse(
+        Storage("local"), str(root), "accepted04", "a" * 64
+    )
+    assert importlib.metadata.version("torch") == "2.7.1"
+    assert proof["runtime"]["torch_version"] == "2.7.1+cpu"
+    assert reports[0]["memory_runtime"]["torch_version"] == "2.7.1+cpu"
+
+
+@pytest.mark.parametrize("field", ["torch_version", *reuse.ALLOCATOR_KEYS])
+def test_actual_build_or_allocator_change_is_rejected_with_exact_values(field):
+    recorded = dict(
+        torch_version="2.7.1+cpu",
+        allocator_environment={key: None for key in reuse.ALLOCATOR_KEYS},
+    )
+    current = copy.deepcopy(recorded)
+    if field == "torch_version":
+        current[field] = "2.7.1+another_build"
+        path = field
+        expected = dict(recorded="2.7.1+cpu", current=current[field])
+    else:
+        current["allocator_environment"][field] = "expandable_segments:True"
+        path = f"allocator_environment.{field}"
+        expected = dict(recorded=None, current="expandable_segments:True")
+    report = dict(rank=5, memory_runtime=dict(recorded, device="npu:5"))
+    with pytest.raises(reuse.CapacityRuntimeMismatch) as error:
+        reuse.validate_runtime(report, current)
+    assert error.value.details["recorded_rank"] == 5
+    assert error.value.details["differences"] == {path: expected}
+    assert error.value.details["recorded"] == recorded
+    assert error.value.details["current"] == current
+    assert field in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "missing", ["torch_version", "allocator_environment", "PYTORCH_NPU_ALLOC_CONF"]
+)
+def test_missing_runtime_evidence_cannot_be_interpreted_as_unset(missing):
+    recorded = dict(
+        torch_version="2.7.1+cpu",
+        allocator_environment={key: None for key in reuse.ALLOCATOR_KEYS},
+    )
+    current = copy.deepcopy(recorded)
+    if missing in reuse.ALLOCATOR_KEYS:
+        del current["allocator_environment"][missing]
+    else:
+        del current[missing]
+    with pytest.raises(reuse.CapacityRuntimeMismatch):
+        reuse.validate_runtime(
+            dict(rank=0, memory_runtime=dict(recorded, device="npu:0")), current
+        )
 
 
 def test_preparation_only_reuse_keeps_every_rank_gate_and_recomputes_budget(tmp_path):
@@ -244,3 +321,20 @@ def test_eight_process_reuse_requires_every_nodes_checkout_and_runtime(
     else:
         assert all(r.returncode != 0 for r in results)
         assert not (Path(roots[0]) / "launcher/main16/budget.json").exists()
+        failures = [
+            json.loads(
+                (
+                    Path(root)
+                    / f"launcher/main16/reuse/fresh_reuse/failure-node{bad_node}.json"
+                ).read_text()
+            )
+            for root in roots
+        ]
+        assert failures[0] == failures[1]
+        assert failures[0]["runtime_mismatch"]["differences"] == {
+            "allocator_environment.PYTORCH_NPU_ALLOC_CONF": dict(
+                recorded=os.environ.get("PYTORCH_NPU_ALLOC_CONF"),
+                current="deliberately_different_for_test",
+            )
+        }
+        assert "capacity_reuse_runtime_mismatch" in results[bad_node].stdout

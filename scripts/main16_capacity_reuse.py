@@ -1,7 +1,6 @@
 """Reuse device evidence only across enumerated preparation-only changes."""
 
 import hashlib
-import importlib.metadata
 import json
 import os
 import re
@@ -100,10 +99,66 @@ def verify_sources(old_source, current_source):
 
 
 def runtime_environment():
+    import torch
+
+    # Match runtime_memory_policy, which wrote the original capacity receipt.
+    # Distribution metadata may omit the runtime's local build suffix.
     return dict(
-        torch_version=importlib.metadata.version("torch"),
+        torch_version=str(torch.__version__),
         allocator_environment={key: os.environ.get(key) for key in ALLOCATOR_KEYS},
     )
+
+
+class CapacityRuntimeMismatch(ValueError):
+    def __init__(self, recorded, current, rank, differences):
+        self.details = dict(
+            schema="fvtr-capacity-runtime-mismatch-v1",
+            recorded_rank=rank,
+            recorded=recorded,
+            current=current,
+            differences=differences,
+        )
+        super().__init__(
+            "Reused capacity runtime/allocator differs: "
+            + json.dumps(self.details, sort_keys=True)
+        )
+
+
+def validate_runtime(report, current):
+    runtime = report.get("memory_runtime", {})
+    recorded = {
+        key: runtime.get(key) for key in ("torch_version", "allocator_environment")
+    }
+    differences = {}
+    device = runtime.get("device")
+    if not str(device).startswith("npu:"):
+        differences["recorded_device"] = dict(expected="npu:<index>", actual=device)
+    before, after = recorded["torch_version"], current.get("torch_version")
+    if not isinstance(before, str) or not before or before != after:
+        differences["torch_version"] = dict(recorded=before, current=after)
+    old_env, new_env = (
+        recorded["allocator_environment"],
+        current.get("allocator_environment"),
+    )
+    if (
+        not isinstance(old_env, dict)
+        or not isinstance(new_env, dict)
+        or (set(old_env) != set(ALLOCATOR_KEYS) or set(new_env) != set(ALLOCATOR_KEYS))
+    ):
+        differences["allocator_environment"] = dict(recorded=old_env, current=new_env)
+    else:
+        for key in ALLOCATOR_KEYS:
+            if old_env[key] != new_env[key] or any(
+                value is not None and not isinstance(value, str)
+                for value in (old_env[key], new_env[key])
+            ):
+                differences[f"allocator_environment.{key}"] = dict(
+                    recorded=old_env[key], current=new_env[key]
+                )
+    if differences:
+        raise CapacityRuntimeMismatch(
+            recorded, current, report.get("rank"), differences
+        )
 
 
 def read_reuse(storage, root, attempt, parent_sha, current_runtime=None):
@@ -133,20 +188,15 @@ def read_reuse(storage, root, attempt, parent_sha, current_runtime=None):
     old_source = reports[0]["source_tree"]
     current = source_fingerprint(include_inventory=True)
     proof = verify_sources(old_source, current)
-    current_runtime = current_runtime or runtime_environment()
+    if current_runtime is None:
+        current_runtime = runtime_environment()
     for report in reports:
         if identity(report["source_tree"]) != identity(old_source):
             raise ValueError("Reused capacity ranks have different source trees")
         # Validate inventories too; a matching header cannot conceal different entries.
         if inventory(report["source_tree"]) != inventory(old_source):
             raise ValueError("Reused capacity source inventories disagree")
-        runtime = report.get("memory_runtime", {})
-        if not str(runtime.get("device", "")).startswith("npu:") or any(
-            runtime.get(k) != v for k, v in current_runtime.items()
-        ):
-            raise ValueError(
-                "Reused capacity runtime/allocator differs; run a new probe"
-            )
+        validate_runtime(report, current_runtime)
     proof.update(
         source_root=root,
         source_attempt=attempt,

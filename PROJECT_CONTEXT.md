@@ -1,5 +1,13 @@
 # Project context
 
+## Main16 runtime comparison correction, 2026-11-12
+
+恢复启动未进入训练：旧容量回执torch.__version__=2.7.1+cpu，新复用读取package metadata=2.7.1。
+用户打印的3个allocator变量均null，与旧证据一致；其runtime_version打印了模块，尚不是实际版本值。
+统一用torch.__version__并精确保留build，真实配置差异继续拒绝；stdout和双份failure载荷带字段级新旧值。
+回归fixture改用原runtime_memory_policy生成，覆盖包元数据与runtime不同、真实差异及8进程同步。
+沿原campaign/pilot/RESUME=0重试，只换CAPACITY_ATTEMPT_ID=main16_20261112_runtime_02，缓存不变。
+
 ## Main16 preparation recovery, 2026-11-12
 
 最新导出确认state_04的全部64rank SP v5及16帧SP8三次完整容量更新通过；

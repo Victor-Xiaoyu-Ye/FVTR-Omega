@@ -21,7 +21,7 @@ from fvtr.training.campaign import read_gate, exchange_gate, PromotionRejected
 from fvtr.training.completion import read_complete
 from fvtr.training.longrun import source_fingerprint
 from quality_stage import pin_parent, review, reviewed_parent
-from main16_capacity_reuse import read_reuse
+from main16_capacity_reuse import CapacityRuntimeMismatch, read_reuse
 from sp_gate_policy import (
     ADAM_POLICY,
     ANGLE_POLICY,
@@ -575,11 +575,24 @@ def main():
                 Path(args.output).with_suffix(".capacity.json"),
             )
         except Exception as exc:
+            failure = dict(error=str(exc))
+            if isinstance(exc, CapacityRuntimeMismatch):
+                failure["runtime_mismatch"] = exc.details
+                print(
+                    json.dumps(
+                        dict(
+                            event="capacity_reuse_runtime_mismatch",
+                            node_rank=args.node_rank,
+                            **exc.details,
+                        )
+                    ),
+                    flush=True,
+                )
             frozen(
                 storage,
                 args.root,
                 failure_name,
-                dict(error=str(exc)),
+                failure,
                 Path(args.output).with_suffix(".reuse-failed.json"),
             )
             raise

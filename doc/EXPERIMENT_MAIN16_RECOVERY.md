@@ -3,6 +3,21 @@
 2026-11-12。保持 `/cache/yexiaoyu/FVTR-Omega` 和
 `scripts/cluster/train_main16_v17.sh` 入口。旧作业停止后再更新各节点代码。
 
+## 运行时版本采集修正（同日）
+
+恢复启动在runtime/allocator比较阶段中断，尚未准备新输入或开始训练。
+用户提供的当前环境包元数据为`2.7.1`、三个allocator变量均未设置；旧容量回执为`2.7.1+cpu`、
+同样三个变量未设置。旧回执使用`torch.__version__`，原复用脚本却使用包元数据版本，混用口径会拒绝。
+修复统一读取`str(torch.__version__)`，保留完整build后缀，真实版本/allocator差异仍拒绝。
+用户当次打印的是`torch.version`模块，不能用它声称已核实当前运行时版本；启动器会采集正确字段。
+失败现在在stdout的`capacity_reuse_runtime_mismatch`及双份failure回执中保存逐字段新旧值与rank。
+测试用旧采集器构造回执，显式模拟元数据/运行时版本不同，避免两侧共享同一个新helper而漏测。
+本次容量复用与main16启动流程共70项本地测试通过，包括8进程一致通过/任一节点环境不符时全部拒绝，
+以及失败诊断的双份保存。没有进行新的NPU容量或真实训练验收。
+
+本次重试保留campaign、父权重、输入attempt和缓存，仅更换`CAPACITY_ATTEMPT_ID`，见下方命令。
+`MAIN16_REUSE_CAPACITY_ATTEMPT`仍指向真正通过的旧`state_04`，不是本次重试编号；无需删除失败记录。
+
 ## 已有证据
 
 本地导出 `scannetpp_main16_v17_main16_20261110_01` 截至11月12日10:38：
@@ -42,6 +57,7 @@
 git -C /cache/yexiaoyu/FVTR-Omega pull --ff-only origin main
 
 CAMPAIGN_ID=main16_20261112_01 \
+CAPACITY_ATTEMPT_ID=main16_20261112_runtime_02 \
 MAIN16_REUSE_RUN=scannetpp_main16_v17_main16_20261110_01 \
 MAIN16_REUSE_CAPACITY_ATTEMPT=main16_20261111_state_04 \
 MAIN16_INPUT_RECOVERY=1 INPUT_ATTEMPT_SUFFIX=recovery_01 \
