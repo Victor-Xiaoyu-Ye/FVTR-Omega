@@ -1,5 +1,17 @@
 # 架构与修改规范
 
+## Main16 准备阶段缓存（2026-11-12）
+
+恢复入口的`scannet_anchor_reuse`只消费已审阅的历史4/8完整bundle pins，
+父源和全部载荷SHA必须吻合，双副本仍由共享发布事务完成；不重新构造历史锚点。
+`scannet_window_cache`只缓存现有窗口算法的完整有序输出，按节点和spawn进程分担计算，
+身份绑定父bundle/manifest/record/policy/算法源码SHA，跨节点数重启可复用。
+每场景完成即双写，节点完成与失败独立发布，池异常只清理自己创建的子进程。
+`scannet_prepared_validation`对派生manifest和record精确比对已验证父快照及窗口计划，
+绕过重复相机/beam计算；几何、隔离、覆盖率和固定锚点检查保持。
+语义memo只在每次完整文件SHA复核后使用，不能用mtime/ready替代校验。
+模型/data reader/窗口算法不修改；这些io模块属于capacity复用的显式准备范围。
+
 ## 原生16帧输入恢复，2026-11-12
 
 运行时复用须与原采集器同口径：`str(torch.__version__)`，不能混用distribution metadata。

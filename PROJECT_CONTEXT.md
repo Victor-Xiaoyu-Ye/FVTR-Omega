@@ -1,5 +1,16 @@
 # Project context
 
+## Main16 preparation CPU reuse, 2026-11-12
+
+恢复作业尚未训练，ps显示准备子进程持续近99分钟、约95%单核CPU。未观察远端调用栈；
+静态核查确认原4/8锚点及16窗口存在串行全场景重算、同一快照多次语义校验。
+恢复入口改为固定bundle复用4/8锚点；16帧原算法按节点和spawn进程分片，完整窗口列表
+双写缓存，绑定父源、记录、policy和算法SHA。派生记录精确比对已验证父记录+窗口计划；
+同进程语义结果复用前仍全量SHA。新增进度/失败广播，旧几何chunks及模型/训练契约保持。
+用户要求只能重启，标准路径与入口不变；main16_20261112_01改用prep_03/recovery_03 attempts，
+旧state_04设备验收复用，真实64pilot后续4096。详见EXPERIMENT_MAIN16_RECOVERY。
+集群耗时及正式训练验收仍待重启结果；不得用本地缓存测试宣称质量或速度收益。
+
 ## Main16 runtime comparison correction, 2026-11-12
 
 恢复启动未进入训练：旧容量回执torch.__version__=2.7.1+cpu，新复用读取package metadata=2.7.1。

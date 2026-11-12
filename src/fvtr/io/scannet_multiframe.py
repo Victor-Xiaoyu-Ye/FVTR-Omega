@@ -19,11 +19,11 @@ from fvtr.data.scannet_windows import (
 from fvtr.data.scannetpp import ScanNetPPOnline, load_frame, load_geometry_frame
 
 from . import dataset_preparation as shared
+from . import main16_recovery as recovery
 from . import scannet_experiment as parent
 from .artifacts import atomic_json, sha256
 from .dependencies import prepare_dependencies, read_bundle, verify_local
 from .experiment import fingerprint, resolve_ready
-from . import main16_recovery as recovery
 from .scannet_records import write_four_view_record
 from .storage import Storage, join
 from .visibility_geometry import (
@@ -148,8 +148,16 @@ class WindowBuilder:
     """Dataset callbacks for the shared multi-node transaction protocol."""
 
     def __init__(
-        self, source, storage, roots, evaluation_scenes=12, windows_per_scene=4, views=4,
-        recovery_roots=None, recovery_local=None,
+        self,
+        source,
+        storage,
+        roots,
+        evaluation_scenes=12,
+        windows_per_scene=4,
+        views=4,
+        recovery_roots=None,
+        recovery_local=None,
+        prepared_windows=None,
     ):
         if views not in (4, 8, 16):
             raise ValueError("Only four/eight/sixteen-view snapshots are supported")
@@ -185,10 +193,24 @@ class WindowBuilder:
                 geometry_scope="all_training_and_validation_window_edges",
                 geometry_edges_per_chunk=GEOMETRY_EDGES_PER_CHUNK,
             )
-        self.windows = {
-            name: windows_for_policy(self.record(name), self.policy)
-            for name in self.descriptors
-        }
+        if prepared_windows is None:
+            self.windows = {}
+            started = time.monotonic()
+            print(
+                f"Window construction started: views={views}, scenes={len(self.descriptors)}",
+                flush=True,
+            )
+            for number, name in enumerate(self.descriptors, 1):
+                self.windows[name] = windows_for_policy(self.record(name), self.policy)
+                if number == 1 or number % 25 == 0 or number == len(self.descriptors):
+                    print(
+                        f"Window construction: views={views}, {number}/{len(self.descriptors)}; latest={name}; elapsed_seconds={time.monotonic() - started:.1f}",
+                        flush=True,
+                    )
+        else:
+            if views != 16 or set(prepared_windows) != set(self.descriptors):
+                raise ValueError("Prepared native16 window coverage differs")
+            self.windows = prepared_windows
         candidates = [
             name
             for name, desc in self.descriptors.items()
@@ -203,7 +225,9 @@ class WindowBuilder:
         self.cancel_audit = threading.Event()
         if recovery_roots is not None:
             if views != 16 or set(map(str, roots)) & set(map(str, recovery_roots)):
-                raise ValueError("Native16 recovery requires new roots and sixteen views")
+                raise ValueError(
+                    "Native16 recovery requires new roots and sixteen views"
+                )
             self.recipe = recovery.enable_recipe(self.recipe)
             self.recovery = recovery.RecoverySource(
                 storage, recovery_roots, recovery_local, self.recipe
@@ -790,10 +814,19 @@ def validate_sixteen_geometry(local, recipe, record, row):
         validate_geometry_chunk(chunk, recipe, record, number, selected)
 
 
-def validate_payload(local, recipe):
+def validate_payload(local, recipe, *, source=None, prepared_windows=None):
     local = Path(local)
     policy = recipe.get("window_policy")
     views_count = POLICY_VIEWS.get(policy, 4)
+    prepared = None
+    if prepared_windows is not None:
+        if source is None or views_count != 16:
+            raise ValueError(
+                "Prepared record validation requires native16 and pinned parent"
+            )
+        from .scannet_prepared_validation import PreparedRecords
+
+        prepared = PreparedRecords(source, recipe, prepared_windows)
     expected_schema = (
         f"fvtr-scannetpp-multiframe-recipe-v{ {4: 2, 8: 3, 16: 4}[views_count] }"
     )
@@ -821,6 +854,8 @@ def validate_payload(local, recipe):
     if read_json(local / "source/recipe.json") != recipe:
         raise ValueError("Four-view recipe differs")
     manifest = read_json(local / MANIFEST)
+    if prepared:
+        prepared.validate_manifest(manifest)
     audit = read_json(local / "audit/multiframe.json")
     if manifest.get("parent_manifest_sha256") != recipe[
         "parent_manifest_sha256"
@@ -834,7 +869,10 @@ def validate_payload(local, recipe):
         shared._checked(row, {"recipe_sha256": fingerprint(recipe), "scene_id": name})
         if (name in descriptors) != (row["window_count"] > 0):
             raise ValueError("Four-view exclusions differ")
-        if row["exclusion"] == recovery.EXCLUSION and recipe.get("schema") == recovery.SCHEMA:
+        if (
+            row["exclusion"] == recovery.EXCLUSION
+            and recipe.get("schema") == recovery.SCHEMA
+        ):
             recovery.validate_quarantine(local, recipe, row)
         elif row["exclusion"] != (
             None if row["window_count"] else exclusion_reason(views_count)
@@ -875,8 +913,17 @@ def validate_payload(local, recipe):
     }
     for split in ("train", "val"):
         dataset = ScanNetPPOnline(split=split, views=views_count, **options)
-        for desc in dataset.scenes:
-            record = dataset._scene_record(desc)
+        started = time.monotonic()
+        print(
+            f"Input semantic scenes: views={views_count}, split={split}, scenes={len(dataset.scenes)}, prepared_windows={prepared is not None}",
+            flush=True,
+        )
+        for number, desc in enumerate(dataset.scenes, 1):
+            record = (
+                prepared.record(local, desc)
+                if prepared
+                else dataset._scene_record(desc)
+            )
             row = rows[desc["id"]]
             if (
                 row["window_count"] != len(record["training_windows"])
@@ -892,6 +939,11 @@ def validate_payload(local, recipe):
                 raise ValueError("Four-view fixed anchors differ")
             if views_count == 16:
                 validate_sixteen_geometry(local, recipe, record, row)
+                if number == 1 or number % 25 == 0 or number == len(dataset.scenes):
+                    print(
+                        f"Input semantic scenes verified: split={split}, {number}/{len(dataset.scenes)}; latest={desc['id']}; elapsed_seconds={time.monotonic() - started:.1f}",
+                        flush=True,
+                    )
                 continue
             if len(row["geometry"]) != len(anchors):
                 raise ValueError("Four-view fixed anchors differ")
@@ -913,6 +965,11 @@ def validate_payload(local, recipe):
                                 "Four-view directed frame identity differs"
                             )
                     validate_result(d, recipe["pair_geometry"])
+            if number == 1 or number % 25 == 0 or number == len(dataset.scenes):
+                print(
+                    f"Input semantic scenes verified: split={split}, {number}/{len(dataset.scenes)}; latest={desc['id']}; elapsed_seconds={time.monotonic() - started:.1f}",
+                    flush=True,
+                )
     selected = recipe["selected_evaluation_scenes"]
     if len(selected) != recipe["evaluation_scenes"] or len(set(selected)) != len(
         selected
@@ -943,6 +1000,23 @@ def validate_payload(local, recipe):
 def prepare_inputs(roots, local, source, **kwargs):
     backend = kwargs.get("backend", "auto")
     storage = kwargs.pop("storage", None) or Storage(backend, serialize_mox=True)
+    prepared_windows = None
+    if kwargs.get("recovery_roots") is not None and kwargs.get("views") == 16:
+        from .scannet_window_cache import prepare_window_cache
+
+        prepared_windows = prepare_window_cache(
+            source,
+            storage,
+            roots,
+            local,
+            views=16,
+            nodes=kwargs.get("nodes", 1),
+            node_rank=kwargs.get("node_rank", 0),
+            attempt_id=kwargs.get("attempt_id", ""),
+            workers=kwargs.get("workers", 4),
+            timeout=kwargs.get("timeout", 21600),
+            interval=kwargs.get("interval", 10),
+        )
     builder = WindowBuilder(
         source,
         storage,
@@ -952,6 +1026,7 @@ def prepare_inputs(roots, local, source, **kwargs):
         views=kwargs.pop("views", 4),
         recovery_roots=kwargs.pop("recovery_roots", None),
         recovery_local=kwargs.pop("recovery_local", None),
+        prepared_windows=prepared_windows,
     )
     print(
         json.dumps(
@@ -965,14 +1040,24 @@ def prepare_inputs(roots, local, source, **kwargs):
         flush=True,
     )
     recipe = builder.recipe
+    check_payload = validate_payload
+    if prepared_windows is not None:
+        from .scannet_prepared_validation import VerifiedSemanticCache
+
+        check_payload = VerifiedSemanticCache(
+            lambda l, r: validate_payload(
+                l, r, source=source, prepared_windows=prepared_windows
+            ),
+            builder.files,
+        )
     operations = SimpleNamespace(
         files=builder.files,
-        validate_payload=validate_payload,
+        validate_payload=check_payload,
         publish_snapshot=lambda s, r, l, p: shared.publish_snapshot(
-            s, r, l, p, builder.files, validate_payload, reuse_existing=True
+            s, r, l, p, builder.files, check_payload, reuse_existing=True
         ),
         stage_snapshot=lambda s, r, l, p, ready, b: shared.stage_snapshot(
-            s, r, l, p, ready, b, builder.files, validate_payload
+            s, r, l, p, ready, b, builder.files, check_payload
         ),
         read_source_index=lambda s, p: {
             "scenes": p["scene_ids"],
@@ -981,7 +1066,9 @@ def prepare_inputs(roots, local, source, **kwargs):
         audit_shard=builder.audit_shard,
         merge_shards=builder.merge_shards,
         write_payload=builder.write_payload,
-        bind_audit_failure=lambda callback: setattr(builder, "on_audit_failure", callback),
+        bind_audit_failure=lambda callback: setattr(
+            builder, "on_audit_failure", callback
+        ),
     )
     return shared.prepare_inputs(
         roots, local, operations, recipe, storage=storage, **kwargs

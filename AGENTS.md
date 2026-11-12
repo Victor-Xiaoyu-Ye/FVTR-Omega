@@ -1,5 +1,17 @@
 # Working agreement
 
+2026-11-12 preparation CPU fix: latest ps is CPU-bound ~one core for99min, not
+proof of a particular remote stack. Native16 recovery stages exact reviewed4/8
+anchor bundle pins instead of re-enumerating windows. Exact16 plans now shard
+by node and spawn CPU workers, dual-cache full ordered lists with parent/record/
+policy/algorithm SHA. Prepared-record equality removes redundant camera/window
+replay; semantic memo always rechecks all payload SHA. Keep geometry/provenance/
+exclusion checks and old algorithms; scientific source and device gates unchanged.
+User requires restart, never hotpatch runningworkers. Same checkout/launcher,
+samecampaign, freshcapacity prep_03 andinput recovery_03; reuse old state_04.
+See doc/EXPERIMENT_MAIN16_RECOVERY.md for the full command. No NPU acceptance or
+cluster timing claim from local tests. Training reader checks remain unchanged.
+
 2026-11-12 runtime reuse correction: old receipts use torch.__version__, not
 distribution metadata. User metadata2.7.1 differs from old runtime2.7.1+cpu;
 three allocator env values match(null). Collect actual runtime version without

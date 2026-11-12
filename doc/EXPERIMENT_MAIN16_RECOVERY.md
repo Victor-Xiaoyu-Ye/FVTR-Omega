@@ -3,6 +3,36 @@
 2026-11-12。保持 `/cache/yexiaoyu/FVTR-Omega` 和
 `scripts/cluster/train_main16_v17.sh` 入口。旧作业停止后再更新各节点代码。
 
+## 准备阶段 CPU 重复计算修正（11月12日）
+
+用户最新进程信息显示准备子进程运行约99分钟、CPU时间约93分钟，占用接近一个CPU核，
+不是只剩保活进程。没有取得远端调用栈，不能据此断言具体卡在哪一行；代码核查发现：
+4/8帧锚点会重建所有候选窗口，快照回读之后会再次执行逐记录语义校验，
+16帧的全部场景窗口又在每个节点串行构造，原workers只作用于后续几何审计。
+
+本次仅修改准备与编排，重启作业生效；不在正在运行的worker中热替换代码。
+
+- 恢复入口直接读取已审阅、固定完整bundle SHA的4帧/8帧快照；保留全部载荷SHA及双副本验证，
+  不再枚举窗口或重新读取原始像素。父manifest/bundle及协议必须匹配，缺固定ready时显式失败。
+- 16帧完整窗口列表由各节点只计算自身`scenes[node_rank::nodes]`，节点内4个spawn CPU进程。
+  调用原`windows_for_policy`，不改beam、顺序、固定验证锚点或几何阈值。
+  每场景完成即双写`window-plan-cache/<plan_sha>/<scene_id>.json`；身份绑定父bundle、
+  父manifest、record SHA、policy及规范化算法源码SHA。下次同身份可直接复用，节点数不进入缓存身份。
+- 各节点交换自己负责的完整scene SHA集合，读取全量计划后才构造与原流程相同的recipe。
+  完成回执与失败回执分开，失败读最新副本；超时只终止本模块创建的CPU子进程。
+- 派生记录逐字节校验后，与已验证父记录+精确窗口列表比较；manifest顶层、描述符、排序也核对。
+  几何chunk/隔离证据/固定锚点/覆盖率继续验证。发布与回读可以复用同进程语义结果，
+  但每次仍重新核验全部本地payload SHA；不能仅凭ready或旧回执跳过文件完整性。
+- 新日志显示锚点复用、各节点窗口计算/缓存数量、交换等待节点以及语义校验进度。
+  旧v4几何chunks继续导入，仅处理尚未完成部分；旧模型、loss、训练reader和SP代码保持。
+
+此优化针对准备阶段。训练reader自身检查没有改变，不能称为所有CPU计算都已移除。
+本地正确性测试不提供集群启动分钟数保证，首次新窗口缓存仍需计算和OBS读写。
+已通过的旧64rank SP/容量检查可以按原协议复用；真实64步pilot仍执行。
+
+下方命令保留campaign和缓存，使用新的capacity/input attempt避免本次失败状态复用。
+当前日志尚未开始训练，所以仍为`RESUME=0 START_STAGE=pilot`。
+
 ## 运行时版本采集修正（同日）
 
 恢复启动在runtime/allocator比较阶段中断，尚未准备新输入或开始训练。
@@ -15,7 +45,8 @@
 本次容量复用与main16启动流程共70项本地测试通过，包括8进程一致通过/任一节点环境不符时全部拒绝，
 以及失败诊断的双份保存。没有进行新的NPU容量或真实训练验收。
 
-本次重试保留campaign、父权重、输入attempt和缓存，仅更换`CAPACITY_ATTEMPT_ID`，见下方命令。
+当时的runtime修正仅更换capacity attempt；现在准备CPU修正还更换input attempt，见下方最新命令。
+campaign、父权重和缓存保持。
 `MAIN16_REUSE_CAPACITY_ATTEMPT`仍指向真正通过的旧`state_04`，不是本次重试编号；无需删除失败记录。
 
 ## 已有证据
@@ -57,10 +88,10 @@
 git -C /cache/yexiaoyu/FVTR-Omega pull --ff-only origin main
 
 CAMPAIGN_ID=main16_20261112_01 \
-CAPACITY_ATTEMPT_ID=main16_20261112_runtime_02 \
+CAPACITY_ATTEMPT_ID=main16_20261112_prep_03 \
 MAIN16_REUSE_RUN=scannetpp_main16_v17_main16_20261110_01 \
 MAIN16_REUSE_CAPACITY_ATTEMPT=main16_20261111_state_04 \
-MAIN16_INPUT_RECOVERY=1 INPUT_ATTEMPT_SUFFIX=recovery_01 \
+MAIN16_INPUT_RECOVERY=1 INPUT_ATTEMPT_SUFFIX=recovery_03 \
 MAIN16_TARGET_STEPS=4096 \
 INPUT_WORKERS=4 INPUT_WAIT_SECONDS=43200 \
 RESUME=0 START_STAGE=pilot \
@@ -82,6 +113,14 @@ bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_main16_v17.sh
 不能为了让脚本运行而覆盖旧ready、删除失败证据、改宽几何门槛或跳过真实64步pilot。
 
 ## 验证边界
+
+11月12日准备CPU修正：149项相关本地测试最终通过（启动/容量70、恢复及原16帧21、
+锚点/准备校验/CLI/共享准备47、窗口缓存11）。包含真实spawn、超时子进程清理、
+任一节点后续校验失败时全员拒绝、跨节点数缓存复用及原配方/窗口一致性。
+完整恢复fixture同时通过旧reader验证和禁止调用旧窗口构造的快速验证；旧输入根SHA保持。
+真实旧导出64份报告/8份回执再次离线read_reuse通过，运行时仍用导出值模拟。
+Python编译、新模块Ruff、相关旧文件错误检查、Bash语法与diff检查通过。
+本次源码未改动模型、科学data、parallel、训练或配置；不是新的910B/OBS验收。
 
 已通过本地验证：
 

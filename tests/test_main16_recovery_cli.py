@@ -3,11 +3,9 @@
 import sys
 from pathlib import Path
 
+import prepare_multiframe_inputs as cli
 import pytest
 import yaml
-
-import prepare_multiframe_inputs as cli
-
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "configs/scannetpp_main16_v17.yaml"
 
@@ -62,7 +60,7 @@ def test_invalid_recovery_fails_before_parent_io(tmp_path, monkeypatch, case):
     assert error.value.code == 2
 
 
-def test_only_native16_receives_recovery_old_anchor_preparation_unchanged(
+def test_native16_recovery_reuses_reviewed_anchors_without_rebuilding(
     tmp_path, monkeypatch
 ):
     four, eight = tmp_path / "four", tmp_path / "eight"
@@ -103,10 +101,18 @@ def test_only_native16_receives_recovery_old_anchor_preparation_unchanged(
         return {"verified": True}
 
     monkeypatch.setattr(cli, "prepare_inputs", prepare)
+    anchor_calls = []
+
+    def reuse_anchor(*args, **kwargs):
+        anchor_calls.append(kwargs["views"])
+        return prepare(*args, **kwargs)
+
+    monkeypatch.setattr(cli, "stage_anchors", reuse_anchor)
     written = []
     monkeypatch.setattr(cli, "write_config", lambda *args: written.append(args))
     cli.main()
     assert [c[3]["views"] for c in calls] == [4, 8, 16]
+    assert anchor_calls == [4, 8]
     assert all(c[2] == source and c[3]["node_rank"] == 3 for c in calls)
     assert all("recovery_roots" not in c[3] for c in calls[:2])
     assert calls[2][3]["recovery_roots"] == [

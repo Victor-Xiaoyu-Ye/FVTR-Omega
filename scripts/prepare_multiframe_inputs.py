@@ -11,6 +11,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from fvtr.data.scannet_windows import EIGHT_POLICY, POLICY, POLICY_VIEWS, SIXTEEN_POLICY
 from fvtr.io.artifacts import sha256
+from fvtr.io.scannet_anchor_reuse import stage_anchors
 from fvtr.io.scannet_multiframe import MANIFEST, prepare_inputs, stage_parent
 
 
@@ -116,6 +117,7 @@ def main():
     elif args.reuse_root or args.reuse_local:
         parser.error("--reuse-root/--reuse-local require --geometry-recovery")
     source = stage_parent(args.parent_local, args.parent_root, args.backend)
+    prepare_anchor = stage_anchors if args.geometry_recovery else prepare_inputs
     if any(
         x.get("data_override", {}).get("window_policy") == POLICY
         for x in template["evaluation"]["additional"]
@@ -129,7 +131,7 @@ def main():
             != Path(os.environ["FVTR_FOUR_INPUT"]).resolve()
         ):
             parser.error("Anchor cache differs from FVTR_FOUR_INPUT")
-        prepare_inputs(
+        prepare_anchor(
             args.anchor_root,
             args.anchor_local,
             source,
@@ -159,7 +161,7 @@ def main():
             != Path(os.environ["FVTR_EIGHT_INPUT"]).resolve()
         ):
             parser.error("Eight-view anchor cache differs from FVTR_EIGHT_INPUT")
-        prepare_inputs(
+        prepare_anchor(
             args.eight_anchor_root,
             args.eight_anchor_local,
             source,

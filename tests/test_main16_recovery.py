@@ -127,6 +127,18 @@ def test_full_migration_reuses_geometry_and_keeps_fixed16_and_all_pending_scenes
     assert recipe["schema"] == recovery.SCHEMA
     assert recovery.legacy_recipe(recipe) == old.recipe
     multi.validate_payload(local, recipe)
+    with patch.object(
+        multi.ScanNetPPOnline, "_scene_record", side_effect=AssertionError("no semantic window replay")
+    ), patch.object(
+        multi, "windows_for_policy", side_effect=AssertionError("no builder window replay")
+    ):
+        fast = multi.WindowBuilder(
+            source.local, source.storage, [str(tmp_path / "new-a"), str(tmp_path / "new-b")],
+            evaluation_scenes=1, views=16, recovery_roots=roots, recovery_local=old.local,
+            prepared_windows=old.windows,
+        )
+        assert fast.recipe == recipe
+        multi.validate_payload(local, recipe, source=source.local, prepared_windows=old.windows)
     audit = multi.read_json(local / "audit/multiframe.json")
     assert len(audit["scenes"]) == 6
     assert audit["coverage"]["train"]["fraction"] == 0.8
@@ -148,6 +160,8 @@ def test_full_migration_reuses_geometry_and_keeps_fixed16_and_all_pending_scenes
             ] == multi.fingerprint(old.recipe)
     with patch.object(
         multi, "load_geometry_frame", side_effect=AssertionError("sealed retry")
+    ), patch.object(
+        multi, "windows_for_policy", side_effect=AssertionError("reuse cached plan")
     ):
         recover(source, tmp_path, old, roots, attempt="retry")
 
