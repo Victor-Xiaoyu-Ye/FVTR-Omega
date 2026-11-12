@@ -39,6 +39,8 @@ if name == "prepare_main16_stage.py":
     if action == "source":
         value["roots"] = [os.environ["FVTR_MIRROR_OUTPUT"], "obs://old-allocation/fvtr_omega/" + os.environ["RUN_NAME"]]
     out.write_text(json.dumps(value))
+if name == "check_main16_launch.py" and os.getenv("TEST_FAIL_SYNC") == "1":
+    raise SystemExit(38)
 if name == "launch_distributed.py" and any(a.endswith("check_training_capacity.py") for a in sys.argv) and os.getenv("TEST_FAIL_CAPACITY") == "1":
     raise SystemExit(36)
 """
@@ -61,6 +63,7 @@ def launch(tmp_path, *, success=True, entry="train_main16_v17.sh", **overrides):
         "launch_distributed.py",
         "prepare_inference_checkpoint.py",
         "prepare_scene_parallel_gate.py",
+        "check_main16_launch.py",
     ):
         (tmp_path / "scripts" / name).write_text(fixture.STUB + EXTRA)
     defaults = dict(
@@ -174,7 +177,30 @@ def test_failed_real_pilot_gate_cannot_resume_or_claim_done(tmp_path):
 @pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
 def test_prepare_is_independent_of_parent_budget_and_capacity(tmp_path):
     events = launch(tmp_path, TASK_MODE="prepare")
-    assert [e["name"] for e in events] == ["prepare_multiframe_inputs.py"]
+    assert [e["name"] for e in events] == [
+        "check_main16_launch.py",
+        "prepare_multiframe_inputs.py",
+    ]
+
+
+@pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
+def test_source_disagreement_stops_before_expensive_preparation(tmp_path):
+    events = launch(tmp_path, success=False, TEST_FAIL_SYNC="1")
+    assert [e["name"] for e in events] == ["check_main16_launch.py"]
+
+
+@pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")
+def test_all_phases_wait_for_node_local_readiness(tmp_path):
+    events = launch(tmp_path, MAIN16_REUSE_CAPACITY_ATTEMPT="accepted04")
+    sync = [e for e in events if e["name"] == "check_main16_launch.py"]
+    assert len(sync) == 5  # source, pilot, longrun, measure SP1/SP8
+    roots = [e["args"][e["args"].index("--root") + 1] for e in sync]
+    assert len(set(roots)) == 5
+    for task, barrier in zip(
+        tasks(events, "train.py") + tasks(events, "measure_reconstruction.py"), sync[1:]
+    ):
+        assert events.index(barrier) < events.index(task)
+        assert "--config" in barrier["args"]
 
 
 @pytest.mark.skipif(not fixture.BASH, reason="Bash unavailable")

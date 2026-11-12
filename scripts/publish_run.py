@@ -11,15 +11,16 @@ p.add_argument("--source", required=True)
 p.add_argument("--root", action="append", required=True)
 p.add_argument("--watch", action="store_true")
 p.add_argument("--interval", type=int, default=60)
+p.add_argument("--timeout-seconds", type=float, default=300)
 a = p.parse_args()
 publisher = Publisher(a.source, a.root)
+if not a.watch:
+    # Launcher finalization must not leave released devices idle indefinitely.
+    publisher.close(timeout_seconds=a.timeout_seconds)
+    raise SystemExit(0)
 while True:
     try:
         publisher.publish()
     except Exception as exc:
-        if not a.watch:
-            raise
         print("[launcher sync retry]", exc, flush=True)
-    if not a.watch:
-        break
     time.sleep(a.interval)

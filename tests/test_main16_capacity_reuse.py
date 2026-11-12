@@ -42,6 +42,34 @@ def with_changed_file(source, path, payload=b"previous preparation implementatio
     return source
 
 
+def test_reader_reuse_accepts_only_reviewed_exact_transition():
+    current = stage.helper.source_fingerprint(include_inventory=True)
+    previous = copy.deepcopy(current)
+    rows = []
+    for row in previous["inventory"]:
+        transition = reuse.REVIEWED_READER_TRANSITIONS.get(row["path"])
+        if transition:
+            assert row["sha256"] == transition[1]
+            if transition[0] is None:
+                continue
+            row["sha256"] = transition[0]
+        rows.append(row)
+    previous["inventory"], previous["files"] = rows, len(rows)
+    hasher = hashlib.sha256()
+    for row in rows:
+        name = row["path"].encode()
+        hasher.update(len(name).to_bytes(8, "big") + name)
+        hasher.update(bytes.fromhex(row["sha256"]))
+    previous["sha256"] = hasher.hexdigest()
+    proof = reuse.verify_sources(previous, current)
+    assert {row["scope"] for row in proof["allowed_changes"]} == {
+        "reviewed_pinned_window_reader"
+    }
+    for path in (*reuse.REVIEWED_READER_TRANSITIONS, "src/fvtr/data/scannet_windows.py"):
+        with pytest.raises(ValueError, match="requires a new probe"):
+            reuse.verify_sources(previous, with_changed_file(current, path))
+
+
 def write_fixture(root, mutation=None):
     reports = stage.capacity_reports()
     current = stage.helper.source_fingerprint(include_inventory=True)

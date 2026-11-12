@@ -200,7 +200,7 @@ def validate_imported_chunk(chunk, recipe, record, number, edges):
     validate_geometry_chunk(source, old, record, number, edges)
 
 
-def validate_quarantine(local, recipe, row):
+def validate_quarantine(local, recipe, row, *, windows=None):
     name = row["scene_id"]
     if name in recipe["selected_evaluation_scenes"]:
         raise ValueError("Fixed16 evaluation scenes cannot be quarantined")
@@ -241,7 +241,9 @@ def validate_quarantine(local, recipe, row):
         source_recipe,
         record,
         row["source_record_sha256"],
-        windows_for_policy(record, recipe["window_policy"]),
+        windows
+        if windows is not None
+        else windows_for_policy(record, recipe["window_policy"]),
     )
     if payload["content_sha256"] != descriptor["content_sha256"] or any(
         (

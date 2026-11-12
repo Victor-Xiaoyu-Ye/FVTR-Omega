@@ -1,3 +1,25 @@
+## 2026-11-12: main16 startup reconstruction
+
+The latest `fvtr_omega.rar` contains eight nodes stalled in input preparation,
+not a failed optimizer run. Key source hashes match the pre-db16551 preparation
+implementation. Last recorded keepalive workers were active on all 64 NPUs;
+npu-smi showed 79–89% AICore usage, so the archive does not prove utilization
+caused the platform termination. It does prove approximately 124 minutes of
+CPU preparation with no training metrics.
+
+Startup-v2 keeps the original checkout and launcher. Fixed 4/8-view anchors are
+staged by their pins; complete native16 publications bypass planning/auditing;
+partial native16 work uses exact, sharded cached plans and geometry receipts.
+The reader validates hashed materialized windows rather than enumerating them
+again per worker. Producer canonical selection and graph/geometry policies stay
+unchanged. Fresh source/config agreement, bounded CPU work and publication under
+all-card keepalive prevent silent indefinite waiting. The new reader fingerprint
+requires a fresh campaign, initialized from the same parent; prior accepted
+64-rank SP/capacity evidence is reused with exact reviewed reader SHA deltas.
+Actual data pilot64 still precedes automatic continuation to 4096 updates and
+final quality/independent SP1/SP8 measurements. 4096 is a budget, not a claim of
+convergence. No new architecture or reconstruction result is claimed here.
+
 # Project context
 
 ## Single-seed paper followup, 2026-11-12

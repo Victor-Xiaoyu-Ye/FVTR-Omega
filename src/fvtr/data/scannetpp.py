@@ -30,7 +30,8 @@ from .mvs_synth import (
     decode_depth,
 )
 from .sampling import InsufficientGeometryError, geometry_sampling_policy
-from .scannet_windows import POLICY_VIEWS, windows_for_policy
+from .scannet_windows import POLICY_VIEWS
+from .materialized_windows import validate_materialized_windows
 
 SCHEMA = "fvtr-scannetpp-v1"
 SUPERVISION = "ScanNet++ v2 rendered mesh GT z-depth; anonymous regions invalid; metric source; normalized scene evaluation"
@@ -164,7 +165,8 @@ def _load_frame(
     hashes = {key: hashlib.sha256(blob).hexdigest() for key, blob in blobs.items()}
     expected = (
         {key: expected_sha256[key] for key in blobs}
-        if geometry_only and expected_sha256 is not None else expected_sha256
+        if geometry_only and expected_sha256 is not None
+        else expected_sha256
     )
     if expected is not None and hashes != expected:
         raise ValueError(f"ScanNet++ payload SHA256 differs: {identity}")
@@ -384,8 +386,11 @@ class ScanNetPPOnline(SceneWindowDataset):
         if not seen or scene.get("pair_count", len(seen)) != len(seen):
             raise ValueError(f"Invalid ScanNet++ audited training pair count: {name}")
         if self.window_policy:
-            windows = scene.get("training_windows")
-            if not windows or windows != windows_for_policy(scene, self.window_policy):
+            # The immutable manifest pins this exact record (and ordered window
+            # list). Canonical search belongs to input preparation, not every
+            # rank/worker/record-cache miss during training and evaluation.
+            windows = validate_materialized_windows(scene, self.window_policy)
+            if not windows:
                 raise ValueError(f"Invalid ScanNet++ four-view cliques: {name}")
 
     def _scene_record(self, scene):
@@ -474,7 +479,7 @@ class ScanNetPPOnline(SceneWindowDataset):
             if len(chosen) % size or not 0 <= rank < size:
                 raise ValueError("Invalid reader frame partition")
             count = len(chosen) // size
-            chosen = chosen[rank * count:(rank + 1) * count]
+            chosen = chosen[rank * count : (rank + 1) * count]
         loaded = [self._load_frame(scene, frame) for frame in chosen]
         source_indices = [scene["source_indices"][frame] for frame in chosen]
         if any(frame["valid"].mean() < self.min_valid_fraction for frame in loaded):
@@ -516,7 +521,9 @@ class ScanNetPPOnline(SceneWindowDataset):
         if partition is not None:
             result.update(
                 global_frame_ids=global_chosen,
-                global_frame_indices=torch.tensor([scene["source_indices"][f] for f in global_chosen]),
+                global_frame_indices=torch.tensor(
+                    [scene["source_indices"][f] for f in global_chosen]
+                ),
                 reader_frame_partition=torch.tensor(partition),
             )
         return result

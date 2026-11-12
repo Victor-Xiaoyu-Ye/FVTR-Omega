@@ -873,7 +873,10 @@ def validate_payload(local, recipe, *, source=None, prepared_windows=None):
             row["exclusion"] == recovery.EXCLUSION
             and recipe.get("schema") == recovery.SCHEMA
         ):
-            recovery.validate_quarantine(local, recipe, row)
+            recovery.validate_quarantine(
+                local, recipe, row,
+                windows=prepared_windows[name] if prepared_windows is not None else None,
+            )
         elif row["exclusion"] != (
             None if row["window_count"] else exclusion_reason(views_count)
         ):
@@ -924,6 +927,8 @@ def validate_payload(local, recipe, *, source=None, prepared_windows=None):
                 if prepared
                 else dataset._scene_record(desc)
             )
+            if not prepared and record["training_windows"] != windows_for_policy(record, policy):
+                raise ValueError("Prepared canonical window list differs")
             row = rows[desc["id"]]
             if (
                 row["window_count"] != len(record["training_windows"])

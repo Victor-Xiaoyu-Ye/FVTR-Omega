@@ -447,18 +447,38 @@ def test_cli_prepares_both_old_anchors_and_full_sixteen_with_same_node_shard(
         patch.object(
             module, "prepare_inputs", return_value={"sealed": True}
         ) as prepare,
+        patch.object(module, "stage_anchors", return_value={"sealed": True}) as anchors,
+        patch.object(module, "stage_sealed_inputs", return_value=None) as sealed,
         patch.object(module, "write_config") as materialize,
     ):
         module.main()
-    assert [call.kwargs["views"] for call in prepare.call_args_list] == [4, 8, 16]
+    assert [call.kwargs["views"] for call in anchors.call_args_list] == [4, 8]
+    assert [call.kwargs["views"] for call in prepare.call_args_list] == [16]
     assert all(
         call.kwargs["nodes"] == 8 and call.kwargs["node_rank"] == 7
-        for call in prepare.call_args_list
+        for call in [
+            *anchors.call_args_list,
+            *prepare.call_args_list,
+            *sealed.call_args_list,
+        ]
     )
-    assert prepare.call_args_list[0].args[0] == ["four-a", "four-b"]
-    assert prepare.call_args_list[1].args[0] == ["eight-a", "eight-b"]
-    assert prepare.call_args_list[2].args[0] == ["sixteen-a", "sixteen-b"]
-    assert parent.call_count == materialize.call_count == 1
+    assert anchors.call_args_list[0].args[0] == ["four-a", "four-b"]
+    assert anchors.call_args_list[1].args[0] == ["eight-a", "eight-b"]
+    assert prepare.call_args_list[0].args[0] == ["sixteen-a", "sixteen-b"]
+    assert parent.call_count == materialize.call_count == sealed.call_count == 1
+    with (
+        patch.object(module, "stage_parent", return_value=tmp_path / "parent"),
+        patch.object(module, "stage_anchors"),
+        patch.object(module, "stage_sealed_inputs", return_value={"sealed": True}),
+        patch.object(
+            module,
+            "prepare_inputs",
+            side_effect=AssertionError("ready must bypass builder"),
+        ),
+        patch.object(module, "write_config") as materialize,
+    ):
+        module.main()
+    materialize.assert_called_once()
 
 
 def test_geometry_loader_reuses_rgb_audit_but_checks_depth_mask_hash(source):

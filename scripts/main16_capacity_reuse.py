@@ -13,6 +13,10 @@ from fvtr.training.longrun import source_fingerprint
 # An unlisted difference requires a new device probe, rather than a wildcard bypass.
 PREPARATION_ONLY = {
     "scripts/cluster/train_main16_v17.sh",
+    "scripts/cluster/train_baseline.sh",
+    "scripts/check_main16_launch.py",
+    "scripts/run_cpu_job.py",
+    "scripts/publish_run.py",
     "scripts/prepare_main16_stage.py",
     "scripts/main16_capacity_reuse.py",
     "scripts/prepare_multiframe_inputs.py",
@@ -22,9 +26,26 @@ PREPARATION_ONLY = {
     "src/fvtr/io/scannet_anchor_reuse.py",
     "src/fvtr/io/scannet_window_cache.py",
     "src/fvtr/io/scannet_prepared_validation.py",
+    "src/fvtr/io/scannet_sealed_inputs.py",
     "scripts/cluster/paper_v18_phase.sh",
+    "scripts/cluster/train_paper_v18.sh",
+    "scripts/paper_plan.py",
+    "scripts/paper_history.py",
     "scripts/paper_suite.py",
     "scripts/paper_collection.py",
+}
+# This reviewed reader change consumes the same SHA-pinned, ordered window list
+# instead of rerunning its CPU beam search. It does not run inside capacity/SP
+# probes. Permit these exact bytes only, never arbitrary future reader changes.
+REVIEWED_READER_TRANSITIONS = {
+    "src/fvtr/data/scannetpp.py": (
+        "b2a25de6978d9f1ed155e8b4ac5354bf827d3b163b617b14163b0a4ff5889f01",
+        "720a8b7ba4ea14c2ffd66004d83edbc1ba75c0cc9b0210fef010a435eb6f6605",
+    ),
+    "src/fvtr/data/materialized_windows.py": (
+        None,
+        "0083a7da67046ba904d603cc94c475dd5d3381899563adb3a9f2e97f57827cc3",
+    ),
 }
 REMOVED_UNUSED_AUDIT = {
     "configs/wai_dl3dv_audit.json",
@@ -83,15 +104,28 @@ def verify_sources(old_source, current_source):
     for path in sorted(before.keys() | after.keys()):
         if before.get(path) == after.get(path):
             continue
-        allowed = path in PREPARATION_ONLY or (
-            path in REMOVED_UNUSED_AUDIT and path in before and path not in after
+        allowed = (
+            path in PREPARATION_ONLY
+            or (path in REMOVED_UNUSED_AUDIT and path in before and path not in after)
+            or (
+                path in REVIEWED_READER_TRANSITIONS
+                and (before.get(path), after.get(path))
+                == REVIEWED_READER_TRANSITIONS[path]
+            )
         )
         if not allowed:
             raise ValueError(
                 f"Capacity reuse requires a new probe for source change: {path}"
             )
         changes.append(
-            dict(path=path, previous=before.get(path), current=after.get(path))
+            dict(
+                path=path,
+                previous=before.get(path),
+                current=after.get(path),
+                scope="reviewed_pinned_window_reader"
+                if path in REVIEWED_READER_TRANSITIONS
+                else "preparation_only",
+            )
         )
     return dict(
         schema="fvtr-main16-capacity-source-reuse-v1",

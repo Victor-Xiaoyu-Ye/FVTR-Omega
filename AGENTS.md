@@ -482,3 +482,15 @@ must finish all-rank dual publication before the next model starts.
 - Update PROJECT_CONTEXT.md for changes to architecture, contracts and workflow.
 - Test changed behavior and run Python compile, shell syntax and git diff checks.
 - Local CPU checks do not prove NPU, HCCL or MoXing validation.
+- 2026-11-12 main16 startup-v2: preparation owns canonical window enumeration;
+  hash-pinned records are consumed by the reader with structural graph checks,
+  never a new beam search on each worker/cache miss. Complete native16 ready
+  snapshots use sealed-input reuse before constructing window plans. Incomplete
+  snapshots retain exact sharded plans and geometry receipts. No sampling,
+  model, loss, optimizer or SP math changed. This reader source change requires
+  a fresh campaign; do not exact-resume an old scientific-source contract.
+  Capacity reuse permits only the two reviewed exact reader SHA transitions,
+  plus enumerated CPU I/O/launcher paths. Do not widen the data whitelist.
+  The unchanged entry is scripts/cluster/train_main16_v17.sh. CPU stages have
+  explicit deadlines, final publication stays under keepalive, and source/config
+  node agreement occurs before preparation/torchrun. See doc/EXPERIMENT_MAIN16_RECOVERY.md.

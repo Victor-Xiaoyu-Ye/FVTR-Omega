@@ -20,6 +20,14 @@ export NODE_RANK
   echo 'Full-card CPU keepalive and final independent measurement are mandatory.' >&2; exit 2;
 }
 export HOLD_NPU_MEMORY=1
+export PYTHONUNBUFFERED=1 PYTHONFAULTHANDLER=1
+# Bounds apply to CPU startup only, never to the real training budget.
+export FVTR_CPU_STAGE_TIMEOUT_SECONDS="${FVTR_CPU_STAGE_TIMEOUT_SECONDS:-5400}"
+export MAIN16_SYNC_TIMEOUT_SECONDS="${MAIN16_SYNC_TIMEOUT_SECONDS:-900}"
+export FVTR_PUBLICATION_TIMEOUT_SECONDS="${FVTR_PUBLICATION_TIMEOUT_SECONDS:-300}"
+for bound in "${FVTR_CPU_STAGE_TIMEOUT_SECONDS}" "${MAIN16_SYNC_TIMEOUT_SECONDS}" "${FVTR_PUBLICATION_TIMEOUT_SECONDS}"; do
+  [[ "${bound}" =~ ^[1-9][0-9]*$ ]] || { echo 'Startup time limits must be positive seconds.' >&2; exit 2; }
+done
 TASK_MODE="${TASK_MODE:-train}"; START_STAGE="${START_STAGE:-pilot}"; RESUME="${RESUME:-0}"
 [[ "${TASK_MODE}" == train || "${TASK_MODE}" == prepare || "${TASK_MODE}" == capacity ]] || exit 2
 [[ "${START_STAGE}" == pilot || "${START_STAGE}" == train || "${START_STAGE}" == review || "${START_STAGE}" == measure ]] || exit 2
@@ -68,6 +76,13 @@ for token in "${INPUT_ATTEMPT_ID}" "${CAPACITY_ATTEMPT_ID}" "${MEASURE_ID}" "${R
 done
 node_dir="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}"
 mkdir -p "${node_dir}"
+exec > >(tee -a "${node_dir}/main16-startup-${CAPACITY_ATTEMPT_ID}.log") 2>&1
+SOURCE_REVISION=$(git -C "${PROJECT}" rev-parse --short HEAD 2>/dev/null || printf 'unavailable')
+printf '[main16-startup-v2] source=%s node=%s/8 campaign=%s attempt=%s stage=%s\n' \
+  "${SOURCE_REVISION}" "${NODE_RANK}" "${CAMPAIGN_ID}" "${CAPACITY_ATTEMPT_ID}" "${START_STAGE}"
+printf '[main16-startup-v2] cpu_timeout=%ss peer_timeout=%ss publication_timeout=%ss\n' \
+  "${FVTR_CPU_STAGE_TIMEOUT_SECONDS}" "${MAIN16_SYNC_TIMEOUT_SECONDS}" "${FVTR_PUBLICATION_TIMEOUT_SECONDS}"
+export MAIN16_LAUNCH_SYNC="${FVTR_MIRROR_OUTPUT}/launcher/startup/${CAPACITY_ATTEMPT_ID}"
 base_template="${PROJECT}/configs/scannetpp_main16_v17.yaml"
 export MULTIFRAME_CONFIG_TEMPLATE="${base_template}" CONFIG="${node_dir}/main16.yaml"
 # The wrapper owns dataset preparation. Never accidentally route a second recipe.
@@ -76,10 +91,15 @@ unset MVS_PREPARE SCANNET_PREPARE RECOVERY_PROBE_PREPARE SCANNET_MULTIFRAME_PREP
 unset FULL_INIT_SOURCE_ROOT FULL_INIT_MIRROR_ROOT SOURCE_SHA256
 cpu() {
   local directory="${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/main16-${BASHPID}-${RANDOM}"
+  local stage_started=${SECONDS}
+  printf '[main16-startup] begin %s\n' "$*"
   "${PYTHON_BIN}" "${PROJECT}/scripts/run_cpu_job.py" --devices 8 --directory "${directory}" \
+    --max-runtime-seconds "${FVTR_CPU_STAGE_TIMEOUT_SECONDS}" \
+    --publication-timeout-seconds "${FVTR_PUBLICATION_TIMEOUT_SECONDS}" \
     --root "${FVTR_CURRENT_OUTPUT}/launcher/node${NODE_RANK}/$(basename "${directory}")" \
     --root "${FVTR_MIRROR_OUTPUT}/launcher/node${NODE_RANK}/$(basename "${directory}")" \
     -- "${PYTHON_BIN}" "$@"
+  printf '[main16-startup] end %s elapsed_seconds=%s\n' "$(basename "$1")" "$((SECONDS - stage_started))"
 }
 meta() {
   local action="$1"; shift
@@ -124,6 +144,9 @@ complete() {
     --output "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/complete.json" \
     --exchange-root "${FVTR_MIRROR_OUTPUT}/launcher/campaign/${CAMPAIGN_ID}/completion" --timeout "${INPUT_WAIT_SECONDS}"
 }
+cpu "${PROJECT}/scripts/check_main16_launch.py" \
+  --root "${MAIN16_LAUNCH_SYNC}/source" --node-rank "${NODE_RANK}" --nodes 8 \
+  --local "${node_dir}/startup-source-${CAPACITY_ATTEMPT_ID}.json" --timeout "${MAIN16_SYNC_TIMEOUT_SECONDS}"
 if [[ "${TASK_MODE}" == prepare ]]; then
   # No parent checkpoint, optimizer budget or trained joint8 is needed for input preparation.
   prepare_inputs

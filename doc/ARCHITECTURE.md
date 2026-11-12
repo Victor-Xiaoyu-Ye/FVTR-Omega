@@ -1,3 +1,24 @@
+## Main16 startup-v2 (2026-11-12)
+
+Canonical scene-window enumeration belongs to input production. The immutable
+manifest pins each record and its ordered training-window list. `data/materialized_windows.py`
+validates frame identity, original ordinals, unique reference order, four-frame
+cliques and connected extensions in linear time in the stored list; it never
+searches for new windows. `ScanNetPPOnline` keeps its payload/descriptor SHA checks
+and original sampling/RNG/SP slicing. Producer validation still compares exact
+canonical output, or the exact algorithm-hashed plan bound to its parent record.
+This is a reader implementation change with a new scientific-source fingerprint,
+not permission to resume an old training contract.
+
+`io/scannet_sealed_inputs.py` reuses published native16 decisions before window
+planning. It verifies all payload SHA, parent/policy/coverage/fixed anchors and
+audit evidence closure; it does not claim to recompute raw geometry. Missing
+ready falls back to partial preparation; conflicting or invalid ready is fatal.
+`scripts/check_main16_launch.py` handles source/semantic-config agreement and
+reports missing nodes before torchrun. CPU supervision bounds command execution
+and final publication while keepalive remains active; only successful release
+permits model startup. The launcher entry and training math remain unchanged.
+
 # 架构与修改规范
 
 ## v18 单seed补齐与历史测量复用（2026-11-12）

@@ -13,6 +13,7 @@ from fvtr.data.scannet_windows import EIGHT_POLICY, POLICY, POLICY_VIEWS, SIXTEE
 from fvtr.io.artifacts import sha256
 from fvtr.io.scannet_anchor_reuse import stage_anchors
 from fvtr.io.scannet_multiframe import MANIFEST, prepare_inputs, stage_parent
+from fvtr.io.scannet_sealed_inputs import stage_sealed_inputs
 
 
 def validate_anchors(config):
@@ -117,7 +118,9 @@ def main():
     elif args.reuse_root or args.reuse_local:
         parser.error("--reuse-root/--reuse-local require --geometry-recovery")
     source = stage_parent(args.parent_local, args.parent_root, args.backend)
-    prepare_anchor = stage_anchors if args.geometry_recovery else prepare_inputs
+    prepare_anchor = (
+        stage_anchors if template["data"]["views"] == 16 else prepare_inputs
+    )
     if any(
         x.get("data_override", {}).get("window_policy") == POLICY
         for x in template["evaluation"]["additional"]
@@ -193,23 +196,30 @@ def main():
         ):
             parser.error("Fixed anchor paths differ from prepared snapshot")
     recovery = (
-        dict(recovery_roots=args.reuse_root, recovery_local=args.reuse_local)
+        {"recovery_roots": args.reuse_root, "recovery_local": args.reuse_local}
         if args.geometry_recovery
         else {}
     )
-    ready = prepare_inputs(
-        args.root,
-        args.local,
-        source,
-        nodes=args.nodes,
-        node_rank=args.node_rank,
-        attempt_id=args.attempt_id,
-        workers=args.workers,
-        timeout=args.timeout,
-        backend=args.backend,
-        views=template["data"]["views"],
-        **recovery,
-    )
+    options = {
+        "nodes": args.nodes,
+        "node_rank": args.node_rank,
+        "attempt_id": args.attempt_id,
+        "workers": args.workers,
+        "timeout": args.timeout,
+        "backend": args.backend,
+        "views": template["data"]["views"],
+    }
+    ready = None
+    if template["data"]["views"] == 16:
+        ready = stage_sealed_inputs(
+            args.root,
+            args.local,
+            source,
+            geometry_recovery=args.geometry_recovery,
+            **options,
+        )
+    if ready is None:
+        ready = prepare_inputs(args.root, args.local, source, **options, **recovery)
     write_config(args.config_template, args.config_output, args.local)
     print(
         json.dumps(

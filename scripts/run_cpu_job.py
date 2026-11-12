@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import os
 import signal
 import subprocess
@@ -64,10 +65,75 @@ def launch(command, path):
     return process, thread
 
 
+def check_activity(holder, out, stopping, stale_seconds):
+    if stopping():
+        raise InterruptedError("CPU job interrupted")
+    if holder.poll() is not None:
+        raise RuntimeError(f"NPU keepalive exited during CPU work: {holder.returncode}")
+    health = json.loads((out / "keepalive/status.json").read_text(encoding="utf-8"))
+    if health["phase"] != "active" or time.time() - health["unix_time"] > stale_seconds:
+        raise RuntimeError("NPU keepalive health or heartbeat failed")
+
+
+def finalize_while_active(finalize, seconds, check):
+    """Bound network finalization while continuing all-card health supervision.
+
+    A stuck transport runs only on a daemon thread. On failure the caller must
+    release its owned processes and exit, never continue with model startup.
+    """
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("Publication timeout must be finite and positive")
+    deadline = time.monotonic() + seconds
+    done = threading.Event()
+    errors = []
+
+    def perform():
+        try:
+            finalize(max(0.001, deadline - time.monotonic()))
+        except BaseException as error:  # noqa: BLE001 - transfer thread failures.
+            errors.append(error)
+        finally:
+            done.set()
+
+    check()
+    threading.Thread(target=perform, daemon=True).start()
+    while True:
+        check()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("CPU job final publication timed out")
+        if done.wait(min(0.2, remaining)):
+            check()
+            if time.monotonic() > deadline:
+                raise TimeoutError("CPU job final publication timed out")
+            if errors:
+                raise errors[0]
+            return
+
+
 def supervise(
-    command, holder_command, out, stopping, startup_seconds=330, stale_seconds=120
+    command,
+    holder_command,
+    out,
+    stopping,
+    startup_seconds=330,
+    stale_seconds=120,
+    *,
+    finalize=None,
+    publication_seconds=300,
+    max_runtime_seconds=0,
 ):
+    if not math.isfinite(max_runtime_seconds) or max_runtime_seconds < 0:
+        raise ValueError("CPU runtime limit must be finite and nonnegative")
+    if finalize is not None and (
+        not math.isfinite(publication_seconds) or publication_seconds <= 0
+    ):
+        raise ValueError("Publication timeout must be finite and positive")
     holder = child = None
+    child_thread = None
+    child_started = None
+    finalization_attempted = False
+    command_label = " ".join(str(part) for part in command[:2])
     threads = []
     code = 70
     try:
@@ -83,31 +149,124 @@ def supervise(
                 raise TimeoutError("NPU keepalive readiness timed out")
             time.sleep(0.2)
         child, thread = launch(command, out / "command.log")
+        child_thread = thread
         threads.append(thread)
+        child_started = time.monotonic()
+        last_progress = float("-inf")
         atomic_json(
             out / "status.json",
             dict(phase="running", pid=child.pid, unix_time=time.time()),
         )
         while True:
-            if stopping():
-                raise InterruptedError("CPU job interrupted")
-            if holder.poll() is not None:
-                raise RuntimeError(
-                    f"NPU keepalive exited during CPU work: {holder.returncode}"
-                )
-            health = json.loads(
-                (out / "keepalive/status.json").read_text(encoding="utf-8")
-            )
-            if (
-                health["phase"] != "active"
-                or time.time() - health["unix_time"] > stale_seconds
-            ):
-                raise RuntimeError("NPU keepalive health or heartbeat failed")
+            check_activity(holder, out, stopping, stale_seconds)
             code = child.poll()
             if code is not None:
                 code = code if code >= 0 else 128 - code
                 break
+            elapsed = time.monotonic() - child_started
+            if max_runtime_seconds and elapsed >= max_runtime_seconds:
+                raise TimeoutError(
+                    f"CPU command timed out after {elapsed:.1f}s "
+                    f"(limit {max_runtime_seconds:g}s): {command_label}"
+                )
+            if elapsed - last_progress >= 30:
+                print(
+                    f"[cpu stage] elapsed_seconds={elapsed:.1f} "
+                    f"command={command_label}",
+                    flush=True,
+                )
+                last_progress = elapsed
             time.sleep(0.5)
+        if finalize is not None:
+            finalization_attempted = True
+            try:
+                # Include the child's last stdout bytes before the final copy.
+                thread.join(timeout=5)
+                if thread.is_alive():
+                    raise TimeoutError("CPU command output did not finish draining")
+                atomic_json(
+                    out / "status.json",
+                    dict(
+                        phase="publishing",
+                        command_phase="complete" if code == 0 else "failed",
+                        exit_code=code,
+                        unix_time=time.time(),
+                    ),
+                )
+                print(
+                    f"[cpu stage] final publication command_exit_code={code} "
+                    f"timeout_seconds={publication_seconds:g}",
+                    flush=True,
+                )
+                finalize_while_active(
+                    finalize,
+                    publication_seconds,
+                    lambda: check_activity(holder, out, stopping, stale_seconds),
+                )
+            except BaseException as error:
+                try:
+                    atomic_json(
+                        out / "finalization_failure.json",
+                        dict(
+                            error=f"{type(error).__name__}: {error}",
+                            child_exit_code=code,
+                            unix_time=time.time(),
+                        ),
+                    )
+                except OSError as record_error:
+                    print(
+                        f"Cannot save CPU finalization failure: {record_error}",
+                        flush=True,
+                    )
+                if code == 0:
+                    raise
+                print(
+                    f"CPU job finalization also failed (child exit {code} preserved): {error}",
+                    flush=True,
+                )
+    except BaseException as error:
+        # Finish the owned CPU process before sealing its failure logs. The NPU
+        # holder stays active through this one bounded publication attempt.
+        try:
+            stop_process(child)
+            if child_thread is not None:
+                child_thread.join(timeout=5)
+        except Exception as cleanup_error:
+            print(f"CPU failure log drain failed: {cleanup_error}", flush=True)
+        try:
+            atomic_json(
+                out / "status.json",
+                dict(
+                    phase="failed",
+                    error=f"{type(error).__name__}: {error}",
+                    exit_code=code if code is not None and code != 0 else 70,
+                    command=command_label,
+                    elapsed_seconds=(
+                        time.monotonic() - child_started
+                        if child_started is not None
+                        else None
+                    ),
+                    unix_time=time.time(),
+                ),
+            )
+        except OSError as record_error:
+            print(f"Cannot save CPU failure status: {record_error}", flush=True)
+        if finalize is not None and not finalization_attempted and holder is not None:
+            try:
+                check_activity(holder, out, stopping, stale_seconds)
+                finalization_attempted = True
+                finalize_while_active(
+                    finalize,
+                    publication_seconds,
+                    lambda: check_activity(holder, out, stopping, stale_seconds),
+                )
+            except BaseException as publication_error:
+                print(
+                    "CPU failure publication also failed; preserving original error: "
+                    f"{publication_error}",
+                    flush=True,
+                )
+        raise
     finally:
         original_error = sys.exc_info()[0] is not None
         cleanup_errors = []
@@ -139,11 +298,20 @@ def main():
     p.add_argument("--active-seconds", type=float, default=2.0)
     p.add_argument("--period-seconds", type=float, default=2.0)
     p.add_argument("--matrix-size", type=int, default=4096)
+    p.add_argument("--publication-timeout-seconds", type=float, default=300)
+    p.add_argument("--max-runtime-seconds", type=float, default=0)
     p.add_argument("command", nargs=argparse.REMAINDER)
     a = p.parse_args()
     command = a.command[1:] if a.command[:1] == ["--"] else a.command
     if not command or (a.root and len(set(a.root)) != 2):
         p.error("Require a command and either zero or exactly two log roots")
+    if (
+        not math.isfinite(a.publication_timeout_seconds)
+        or a.publication_timeout_seconds <= 0
+    ):
+        p.error("Publication timeout must be finite and positive")
+    if not math.isfinite(a.max_runtime_seconds) or a.max_runtime_seconds < 0:
+        p.error("CPU runtime limit must be finite and nonnegative")
     out = Path(a.directory)
     if out.exists() and any(out.iterdir()):
         p.error("Use a fresh CPU-job log directory")
@@ -182,7 +350,13 @@ def main():
         if publisher:
             publisher.start()
         code = supervise(
-            command, holder, out, lambda: stop or os.getppid() != parent_pid
+            command,
+            holder,
+            out,
+            lambda: stop or os.getppid() != parent_pid,
+            finalize=publisher.close if publisher else None,
+            publication_seconds=a.publication_timeout_seconds,
+            max_runtime_seconds=a.max_runtime_seconds,
         )
         atomic_json(
             out / "status.json",
@@ -193,16 +367,27 @@ def main():
             ),
         )
     except Exception as error:
-        atomic_json(
-            out / "status.json",
-            dict(
-                phase="failed", error=str(error), exit_code=code, unix_time=time.time()
-            ),
-        )
+        try:
+            # Keep command/elapsed diagnostics already sealed before release.
+            status = json.loads((out / "status.json").read_text(encoding="utf-8"))
+            if status.get("phase") != "failed":
+                atomic_json(
+                    out / "status.json",
+                    dict(
+                        phase="failed",
+                        error=str(error),
+                        exit_code=code,
+                        unix_time=time.time(),
+                    ),
+                )
+        except (OSError, ValueError) as record_error:
+            print(f"Cannot save CPU supervisor failure: {record_error}", flush=True)
         raise
     finally:
         if publisher:
-            publisher.close()
+            # Final publication was supervised before device release. Never start
+            # another unbounded network wait with all NPUs already released.
+            publisher.stop_event.set()
     raise SystemExit(code)
 
 

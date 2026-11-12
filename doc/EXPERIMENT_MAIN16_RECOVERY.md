@@ -1,3 +1,49 @@
+## 当前重启：startup-v2
+
+11月12日最新压缩日志中，八个节点约124分钟未进入训练，关键准备文件
+SHA对应db16551之前的实现。最后保活与npu-smi显示64卡仍有79–89% AICore
+使用率；导出没有平台终止原因，不能据此认定是保活未运行。
+可以确认的代码问题是：固定锚点重复构造、reader再次组合搜索、CPU任务收尾
+发布缺少时间边界，以及进入torchrun前缺少逐节点准备就绪汇合。
+
+本轮仍从 `/cache/yexiaoyu/FVTR-Omega` 拉取main，使用原入口；使用下面的新
+campaign，因为reader实现指纹变更。旧run、输入快照、几何缓存、父权重均保留。
+不重跑已经通过的state_04设备检查，不改变16帧/分辨率/损失/优化器。
+
+启动顺序：八节点源码一致 → 复用父权重及64卡容量证据 → 已封存输入直接
+复用（没有完整ready才按8节点×4 CPU进程补齐缺项） → 各节点依赖与ckpt就绪
+且配置一致 → 真实64步pilot → 自动续训4096步 → 完整质量与SP1/SP8独立测速。
+训练reader直接消费固定窗口列表，不再每个worker重复beam search。
+
+CPU阶段每30秒报告正在执行的命令；单命令上限5400秒，节点就绪等待900秒，
+最终CPU日志发布上限300秒且保活覆盖至发布结束。限时只约束启动，不中断正常
+训练预算。超时保留缓存与具体失败报告，不伪造就绪或自动跳过数据。
+
+```bash
+git -C /cache/yexiaoyu/FVTR-Omega pull --ff-only origin main
+
+CAMPAIGN_ID=main16_20261112_startup_04 \
+CAPACITY_ATTEMPT_ID=main16_20261112_startup_04 \
+MAIN16_REUSE_RUN=scannetpp_main16_v17_main16_20261110_01 \
+MAIN16_REUSE_CAPACITY_ATTEMPT=main16_20261111_state_04 \
+MAIN16_INPUT_RECOVERY=1 INPUT_ATTEMPT_SUFFIX=recovery_04 \
+MAIN16_TARGET_STEPS=4096 INPUT_WORKERS=4 INPUT_WAIT_SECONDS=5400 \
+RESUME=0 START_STAGE=pilot NNODES=8 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_main16_v17.sh
+```
+
+八节点必须看到相同revision以及 `[main16-startup-v2]`，不同节点由平台注入
+不同NODE_RANK/VC_TASK_INDEX，不要统一手动设为0。首次source握手会发现旧checkout。
+后续重启使用新attempt；不要删除缓存，不要改训练采样来掩盖准备失败。
+预计训练时长只能参考原容量回执；本地验证不能证明本次OBS/910B已经通过。
+
+本轮本地验证包含169项旧流程/恢复/reader/启动回归（另15项subtests）、
+28项封存与原16帧准备、18项节点同步、reader禁止重规划及精确源码迁移专项。
+真实导出的64份设备回执能够复用并生成4096步预算；运行时字段使用旧回执模拟，
+不作为本机NPU实测。CPU进程和发布超时另有真实子进程测试。
+
+以下保留此前恢复背景和证据；启动以本节为准。
+
 # V17 八节点恢复：复用设备验收与已审计数据
 
 2026-11-12。保持 `/cache/yexiaoyu/FVTR-Omega` 和
@@ -63,7 +109,7 @@ campaign、父权重和缓存保持。
 - 新campaign保留旧run及其预算；不覆盖旧输入快照、不删除原数据、不恢复旧优化器。
 - 明确指定旧run和capacity attempt，读取全部8×8原始设备回执。
   复核SP v5、两步两臂、父权重、模型、训练策略、分辨率、拓扑、源码清单及运行环境。
-  仅允许列出的数据准备/编排文件变化；模型、训练数学或设备门禁变化必须重新验收。
+  仅允许列出的数据准备/编排变化和两项经过审查的reader精确SHA迁移；模型、训练数学或设备门禁变化必须重新验收。
   旧证据及复用来源写入新run；复用不是声称在新作业重新运行了容量测试。
 - 数据启用独立v5恢复配方，目录为 `scannetpp_main16_v17_recovery_v1`。
   从旧 `scannetpp_main16_v17` 的本地/OBS缓存读取v4证据，完整核验原身份和几何统计后导入。
@@ -84,20 +130,7 @@ campaign、父权重和缓存保持。
 每个节点使用同一commit、相同campaign和attempt后缀。先停止旧作业；不要在旧作业运行期间git pull。
 平台分配仍为8节点×8卡；NODE_RANK、MASTER_ADDR等沿用原平台环境。
 
-```bash
-git -C /cache/yexiaoyu/FVTR-Omega pull --ff-only origin main
-
-CAMPAIGN_ID=main16_20261112_01 \
-CAPACITY_ATTEMPT_ID=main16_20261112_prep_03 \
-MAIN16_REUSE_RUN=scannetpp_main16_v17_main16_20261110_01 \
-MAIN16_REUSE_CAPACITY_ATTEMPT=main16_20261111_state_04 \
-MAIN16_INPUT_RECOVERY=1 INPUT_ATTEMPT_SUFFIX=recovery_03 \
-MAIN16_TARGET_STEPS=4096 \
-INPUT_WORKERS=4 INPUT_WAIT_SECONDS=43200 \
-RESUME=0 START_STAGE=pilot \
-NNODES=8 NPROC_PER_NODE=8 \
-bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_main16_v17.sh
-```
+启动命令统一使用本文顶部startup-v2版本；旧的runtime/prep attempt只保留为历史记录。
 
 4096是明确的首轮更新预算，不是已知收敛步数，也不因24小时到期截断。
 实际每次更新覆盖32逻辑场景、512图像，查看深度、相对位姿、边缘及固定旧锚点的验证曲线判断收敛。

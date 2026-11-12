@@ -80,6 +80,8 @@ run_cpu_stage() {
   else
     "${PYTHON_BIN}" "${PROJECT}/scripts/run_cpu_job.py" \
       --devices "${NPROC_PER_NODE}" --mib "${HOLD_NPU_MIB:-256}" \
+      --max-runtime-seconds "${FVTR_CPU_STAGE_TIMEOUT_SECONDS:-0}" \
+      --publication-timeout-seconds "${FVTR_PUBLICATION_TIMEOUT_SECONDS:-300}" \
       --matrix-size "${HOLD_NPU_MATRIX_SIZE:-4096}" \
       --active-seconds "${HOLD_NPU_ACTIVE_SECONDS:-2}" \
       --period-seconds "${HOLD_NPU_PERIOD_SECONDS:-2}" \
@@ -278,6 +280,15 @@ if [[ -n "${PAPER_LAUNCH_SYNC:-}" ]]; then
   run_cpu_stage "${PROJECT}/scripts/wait_launch_ready.py" \
     --root "${PAPER_LAUNCH_SYNC}/ready" --nodes "${NNODES}" --node-rank "${NODE_RANK}" \
     --world "$((NNODES*NPROC_PER_NODE))" --local "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/launch-ready.json"
+fi
+if [[ -n "${MAIN16_LAUNCH_SYNC:-}" ]]; then
+  # Every node has staged its input/config/checkpoint before entering torchrun.
+  # Distinct phase paths prevent pilot receipts from authorizing longrun/measure.
+  run_cpu_stage "${PROJECT}/scripts/check_main16_launch.py" \
+    --root "${MAIN16_LAUNCH_SYNC}/${TASK_MODE}-stop${STOP_AFTER:-0}-sp${MEASURE_SCENE_PARALLEL_SIZE:-8}" \
+    --nodes "${NNODES}" --node-rank "${NODE_RANK}" --config "${CONFIG:?}" \
+    --local "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/main16-launch-ready.json" \
+    --timeout "${MAIN16_SYNC_TIMEOUT_SECONDS:-900}"
 fi
 "${PYTHON_BIN}" "${PROJECT}/scripts/launch_distributed.py" \
   --nnodes "${NNODES}" --nproc_per_node "${NPROC_PER_NODE}" --node_rank "${NODE_RANK}" \

@@ -219,11 +219,11 @@ class CPUJobTest(unittest.TestCase):
             module.stop_process(process)
         process.wait.assert_called_once()
 
-    def test_main_dual_writes_success_and_failure_without_device_import(self):
+    def test_main_dual_writes_command_result_before_release(self):
         module = script("run_cpu_job.py")
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            for phase in ("complete", "failed"):
+            for phase, code in (("complete", 0), ("failed", 7)):
                 out = root / phase
                 mirrors = [root / f"{phase}-a", root / f"{phase}-b"]
                 argv = [
@@ -237,24 +237,43 @@ class CPUJobTest(unittest.TestCase):
                     "--",
                     "dummy-cpu",
                 ]
-                action = (
-                    Mock(return_value=0)
-                    if phase == "complete"
-                    else Mock(side_effect=RuntimeError("lost NPU heartbeat"))
-                )
+
+                def supervise(
+                    command,
+                    holder,
+                    directory,
+                    stopping,
+                    phase=phase,
+                    code=code,
+                    **options,
+                ):
+                    atomic_json(
+                        directory / "status.json",
+                        dict(
+                            phase="publishing",
+                            command_phase=phase,
+                            exit_code=code,
+                        ),
+                    )
+                    options["finalize"](5)
+                    return code
+
                 with (
                     patch.object(sys, "argv", argv),
-                    patch.object(module, "supervise", action),
+                    patch.object(module, "supervise", side_effect=supervise),
                     patch.object(module.signal, "signal"),
                 ):
-                    with self.assertRaises(
-                        SystemExit if phase == "complete" else RuntimeError
-                    ):
+                    with self.assertRaises(SystemExit) as exit_result:
                         module.main()
+                self.assertEqual(exit_result.exception.code, code)
+                self.assertEqual(
+                    json.loads((out / "status.json").read_text())["phase"], phase
+                )
                 for mirror in mirrors:
-                    self.assertEqual(
-                        json.loads((mirror / "status.json").read_text())["phase"], phase
-                    )
+                    status = json.loads((mirror / "status.json").read_text())
+                    self.assertEqual(status["phase"], "publishing")
+                    self.assertEqual(status["command_phase"], phase)
+                    self.assertEqual(status["exit_code"], code)
                     self.assertEqual(
                         json.loads((mirror / "publication_status.json").read_text())[
                             "status"
