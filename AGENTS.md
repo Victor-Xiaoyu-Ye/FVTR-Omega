@@ -1,5 +1,17 @@
 # Working agreement
 
+2026-11-13 manuscript scope supersedes the earlier sparse-target requirement:
+the user selects the CURRENT architecture for the paper. Retain Omega's existing
+frame/global schedule on FastViT's compact grid; replacing most global layers is
+an optional profiling-driven follow-up, not a required unfinished paper module.
+Scene Tokens provide conditioning, not a demonstrated global-attention saving.
+Describe compact encoding, retained cross-view reasoning and local high-resolution
+recovery; SP is execution support. Main text is a scientific argument and matched
+evidence, not a technical report. Hyperparameters/additional controls go in the
+supplement; run IDs/audits/receipts/fault histories stay in internal notes.
+Do not promote the incomplete main16 export to final results or claim measured
+speedup from 16x patch reduction. This editorial update changes no training code.
+
 2026-11-13 paper followup: actual suite paper_20261111_02 pool4 completed2000
 and independent measurement, all24 receipts and3 launcher exits verified. Final
 collector failed because native history mixes16 B1+8 B2 while pool4 uses24 B2.

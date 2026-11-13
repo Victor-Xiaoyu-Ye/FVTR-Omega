@@ -1,3 +1,19 @@
+## 2026-11-13: paper follows the implemented architecture
+
+User chooses the current architecture for the manuscript and explicitly asks for
+a research paper rather than a technical report. Main story: compact FastViTHD
+geometric tokens retain Omega's frame/global interactions; native encoder features
+feed local high-resolution recovery through query memory and spatial residuals.
+Scene Tokens are scene conditioning, not global-attention replacement or measured
+attention acceleration. Replacing most global layers is an optional later study,
+not a prerequisite for this paper. SP supports execution and goes mainly in the
+implementation supplement. Keep main text on research question/mechanism/controls;
+put hyperparameters and extra experiments in supplement, run IDs/receipts/audits
+and remaining experiment queue in internal notes. Current main16 step2566 export
+is incomplete, so no final16/SOTA/speedup or fused-cloud claim. Manuscript is in
+D:/workspace/FVTR-Omega-paper and synchronized to the existing Overleaf project.
+No active experiment code, configuration or checkpoint contract is changed.
+
 ## 2026-11-13: pool4 finished; heterogeneous timing stopped collection
 
 Actual suite paper_20261111_02 completed DINO pool4 final2000 and independent
