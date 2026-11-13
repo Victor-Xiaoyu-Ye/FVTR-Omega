@@ -1,0 +1,13 @@
+# Optional paper-evaluation runtime dependencies. Keep platform packages unchanged.
+# DA3 source + model weights are SHA-pinned by scripts/prepare_da3.py.
+# Do not pip install upstream DA3: its extras include CUDA-only xformers/gsplat.
+# Use scripts/check_paper_dependencies.py --install-missing on the cluster:
+# it retains installed versions, selects SciPy for the existing NumPy, and installs
+# only the imports used by geometry evaluation (not evo's plotting/ROS commands).
+# The script uses the current pip/internal-index configuration, never a public URL.
+scipy>=1.10,<2
+omegaconf>=2.3,<3
+addict>=2.4,<3
+einops>=0.6,<1
+evo>=1.30,<2
+safetensors>=0.4,<1

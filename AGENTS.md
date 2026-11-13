@@ -1,5 +1,21 @@
 # Working agreement
 
+2026-11-13 evaluation runtime: cluster pip has an intranet index, but no public
+model/source access. DA3 source is vendored; user supplies config.json and
+model.safetensors under fvtr_omega/dependencies/v1/DA3 (plural dependencies).
+Use check_paper_dependencies before staging: reuse healthy installed packages,
+install only missing optional runtime packages via configured pip, preserve
+platform Torch/torch-npu/NumPy. No HF/GitHub download in cluster launch.
+
+2026-11-13 final4096 evidence supersedes the incomplete-main16 status below.
+Read doc/RESULT_MAIN16_V17_FINAL.md and latest PROJECT_CONTEXT. Training and95
+evaluation JSONs complete; actual parent joint4. Main16 depth20.095%/rotation45.245%
+improvement versus its initialization,edge only2.472%. Matched8v improves over
+joint8,without proving individual module gains. No new inference timing or formal
+fused-cloud benchmark; local empty/truncated preview exports must not be reused
+as valid arrays. No all-rank final receipts/checkpoint payload in this local copy.
+This result review changes no model,training,configuration or restore contract.
+
 2026-11-13 manuscript scope supersedes the earlier sparse-target requirement:
 the user selects the CURRENT architecture for the paper. Retain Omega's existing
 frame/global schedule on FastViT's compact grid; replacing most global layers is
@@ -518,3 +534,13 @@ must finish all-rank dual publication before the next model starts.
   The unchanged entry is scripts/cluster/train_main16_v17.sh. CPU stages have
   explicit deadlines, final publication stays under keepalive, and source/config
   node agreement occurs before preparation/torchrun. See doc/EXPERIMENT_MAIN16_RECOVERY.md.
+# Paper presentation and inference matrix, 2026-11-13
+
+- Training throughput/DI/images-per-second is platform monitoring only. Retain
+  runtime logging but never display it as paper/site scientific evidence.
+- final4096 is the current main checkpoint (289986c8...12fb8). The matched evaluation
+  entry is scripts/cluster/measure_paper_matrix.sh in the existing checkout.
+- Keep paper_eval optional and independent of training contracts. No repeated
+  source audit; use pinned manifests/windows and validation records. Compare
+  three models only within the same content/window/hardware case. New scale-aligned
+  visible-cloud metrics must not be mixed with historical normalized metrics.

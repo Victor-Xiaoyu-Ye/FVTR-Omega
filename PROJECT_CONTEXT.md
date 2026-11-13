@@ -1,3 +1,18 @@
+## 2026-11-13: main16 final4096 reviewed
+
+Read doc/RESULT_MAIN16_V17_FINAL.md. New export supersedes the earlier step2566
+snapshot: continuous4096 updates,95 fixed-window evaluations recomputed,rank0 and
+review complete,publication synced,final=best4096 SHA289986c8...01e012fb8.
+Actual parent is joint4 final1800,not joint8. Native16 AbsRel .049845->.039829,
+relative rotation .778890->.426480deg,edge .150417->.146698. On matched old8v,
+main16 improves depth6.233% and rotation8.694% over completedjoint8; not causal
+module evidence. Last596 updates still improve depth1.825%; boundary plateau.
+Allocated32.281GiB/reserved63.861%; no independent inference timing in this export.
+Some local preview files are empty and geometry NPZ truncated; aggregate JSON
+and inspected main16 PNG/PLY remain usable. No formal fused-cloud benchmark.
+No all-rank final receipts or checkpoint payload locally; parent acceptance still
+uses existing cluster checks. Preserve architecture/training/source contracts.
+
 ## 2026-11-13: paper follows the implemented architecture
 
 User chooses the current architecture for the manuscript and explicitly asks for
@@ -812,3 +827,20 @@ AK/SK 和 Hugging Face token 只存在于本机任务外部加密凭据与临时
 - 当前每个 DDP rank 独立恢复 checkpoint；可在后续集群 I/O 实测后优化为每节点一次读取。
 - 整个场景的深度和相机平移统一归一化；不得改成按 rank 分别归一化后声称 SP 等价。
 - 初始 val 是微调回归集合，与预训练语料重叠尚未审计。
+# 2026-11-13 paper presentation and matched final-checkpoint evaluation
+
+Training throughput/DI is platform monitoring only: removed from paper/site UI.
+Final4096 is the current main result; see doc/RESULT_MAIN16_V17_FINAL.md.
+The next independent matrix compares final4096/Omega416/DA3-GIANT at content
+876×584, 1314×876, 1752×1168 and 1/2/4/8/16 views, with 48 fixed windows per cell.
+Eight independent node lanes, eight device replicas each; same-case models stay on
+the same hardware. Native16 SP8 timing is separate. No source geometry re-audit.
+New scale-aligned visible-cloud metrics are not old normalized pointL1 and not
+official full-mesh evaluation. All new results are pending actual cluster execution.
+Entry: scripts/cluster/measure_paper_matrix.sh; protocol: doc/EXPERIMENT_PAPER_MATRIX.md.
+DA3 source ships in third_party/da3; only config.json/model.safetensors come from
+the confirmed dependencies/v1/DA3 OBS directory. Cluster pip uses its intranet
+index for missing runtime packages; healthy installed packages are reused.
+Dependency preflight checks DA3 imports, native JPEG/EXR decoding and SciPy
+cloud-neighbour computation before large weights. GIANT real-weight NPU smoke
+is part of execution; local CPU tests are not cluster acceptance.

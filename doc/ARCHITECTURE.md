@@ -1,3 +1,21 @@
+## Final checkpoint matched inference matrix (2026-11-13)
+
+`paper_eval/` is an optional inference-only package. It leaves training/model/data
+contracts unchanged; native ScanNet++ readers feed an explicit post-read transform.
+`staging` downloads SHA-pinned validation metadata only, not initialization tensors
+or source geometry. `runner` holds strict final4096 model policy and eight independent
+SP1 replicas. A separate SP8 process group measures the same native16 timing windows.
+`results` requires exact 48-window/8-replica coverage and rejects unknown state,
+missing metrics, nonfinite scores and mismatched scientific identity. Device OOM is
+capacity evidence; other errors remain failures. Code/window/model identity gates
+cell reuse; fresh attempt IDs isolate allocation completion. Optional DA3 source,
+model revision and weights are pinned, offline inference follows verified staging.
+See [protocol and launch command](EXPERIMENT_PAPER_MATRIX.md).
+
+Training DI/throughput belongs only in platform logs, never paper or research-site
+presentation. Inference timing is an independent resident-input protocol; training
+iterations/second cannot substitute for latency or reconstruction speedup.
+
 ## Paper hardware-aware collection (2026-11-13)
 
 `scripts/paper_comparison.py` separates scientific quality compatibility from

@@ -1,0 +1,4 @@
+# Preserve exact upstream blob bytes and the SHA inventory across Windows/Linux.
+* -text
+# Keep original upstream whitespace; do not reformat SHA-pinned source.
+src/** -whitespace
