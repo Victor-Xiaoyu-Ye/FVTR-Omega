@@ -5,7 +5,15 @@ import json
 from pathlib import Path
 
 import pytest
-from paper_history import DINO_PIN, proof_digest, proof_names, reuse_dino
+from paper_history import (
+    DINO_PIN,
+    POOL4_PIN,
+    POOL4_SUITE,
+    followup_pins,
+    proof_digest,
+    proof_names,
+    reuse_dino,
+)
 from test_reconstruction_comparison import measurement
 
 from fvtr.io.storage import Storage
@@ -202,3 +210,27 @@ def test_real_reviewed_export_passes_exact_pins_when_available(tmp_path):
     assert doc["model_identity"]["step"] == 2000
     assert len(doc["all_ranks"]) == 24
     assert proof["measurement_sha256"] == DINO_PIN["measurement_sha256"]
+
+
+def test_pool4_reuse_is_explicit_and_bound_to_reviewed_suite():
+    assert list(followup_pins("unrelated")) == [DINO_PIN["phase"]]
+    with pytest.raises(ValueError, match="belongs to suite"):
+        followup_pins("unrelated", reuse_pool4=True)
+    assert followup_pins(POOL4_SUITE, True)[POOL4_PIN["phase"]] == POOL4_PIN
+
+
+def test_real_completed_pool4_evidence_reuses_without_model_execution(tmp_path):
+    owner = Path("D:/中转站/fvtr_omega")
+    if not (owner / POOL4_PIN["run"]).is_dir():
+        pytest.skip("Reviewed local pool4 export unavailable")
+    doc, proof = reuse_dino(
+        Storage("local"),
+        str(owner),
+        tmp_path / "pool4",
+        [str(tmp_path / "a"), str(tmp_path / "b")],
+        pin=POOL4_PIN,
+    )
+    assert len(doc["all_ranks"]) == 24
+    assert doc["model_identity"]["step"] == 2000
+    assert proof["measurement_sha256"] == POOL4_PIN["measurement_sha256"]
+    assert not proof["new_measurement"]

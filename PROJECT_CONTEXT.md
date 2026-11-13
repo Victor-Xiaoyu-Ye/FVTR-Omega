@@ -1,3 +1,16 @@
+## 2026-11-13: pool4 finished; heterogeneous timing stopped collection
+
+Actual suite paper_20261111_02 completed DINO pool4 final2000 and independent
+2v/8v measurement, with all24 completed/synced and3 successful launchers.
+2v AbsRel native/pool4=0.076143/0.130135; relative rotation=0.178539/2.161831°.
+8v AbsRel=0.082665/0.149744. This is a compression baseline, not FastViT results.
+Native timing has16 B1+8 B2 ranks; pool4 has24 B2, so pooled speedup is invalid.
+Collector now preserves strict default comparison and permits explicit quality-
+only reporting on device_name mismatch; all other scientific protocols remain.
+No training rewrite. Use original entry, actual suite_02, PAPER_REUSE_POOL4=1,
+fresh attempts and START_PHASE=control_fastvit_s4_s3407. Both old controls are
+SHA-verified historical evidence, not rerun. See RESULT_PAPER_V18_POOL4.md.
+
 ## 2026-11-12: main16 startup reconstruction
 
 The latest `fvtr_omega.rar` contains eight nodes stalled in input preparation,

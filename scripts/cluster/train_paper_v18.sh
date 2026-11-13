@@ -15,6 +15,8 @@ export PAPER_INPUT_CACHE="${PAPER_INPUT_CACHE:-/cache/yexiaoyu/fvtr_omega/paper-
 export PAPER_RUN_BASE="${PAPER_RUN_BASE:-/cache/yexiaoyu/fvtr_omega/runs}"
 export PAPER_SEEDS="${PAPER_SEEDS:-1}"
 export PAPER_PLAN="${PAPER_PLAN:-full}"
+export PAPER_REUSE_POOL4="${PAPER_REUSE_POOL4:-0}"
+[[ "${PAPER_REUSE_POOL4}" == 0 || "${PAPER_REUSE_POOL4}" == 1 ]] || exit 2
 export MEASURE_ATTEMPT_ID="${MEASURE_ATTEMPT_ID:-${SUITE_ID}}"
 [[ "${MEASURE_ATTEMPT_ID}" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
 [[ "${PAPER_SEEDS}" == 1 || "${PAPER_SEEDS}" == 2 ]] || exit 2
@@ -34,6 +36,12 @@ for i in "${!phases[@]}"; do
   [[ "${phases[$i]}" != "${END_PHASE}" ]] || last=$i
 done
 (( first >= 0 && last >= first )) || { echo 'Invalid START_PHASE/END_PHASE interval' >&2; exit 2; }
+if [[ "${PAPER_REUSE_POOL4}" == 1 ]]; then
+  [[ "${PAPER_PLAN}" == controls_followup && "${PAPER_SEEDS}" == 1 &&
+     "${SUITE_ID}" == paper_20261111_02 && "${START_PHASE}" != control_dino_pool4_s3407 ]] || {
+    echo 'Reviewed pool4 reuse requires its original suite, single-seed followup, and a later phase' >&2; exit 2;
+  }
+fi
 START_STAGE="${START_STAGE:-pilot}"
 [[ "${START_STAGE}" == pilot || "${START_STAGE}" == train || "${START_STAGE}" == measure ]] || exit 2
 RESUME="${RESUME:-0}"
@@ -41,7 +49,7 @@ if [[ "${PAPER_PLAN}" == controls_followup ]]; then
   [[ "${NNODES}" == 3 && "${NPROC_PER_NODE}" == 8 ]] || {
     echo 'Matched DINO evidence requires NNODES=3 NPROC_PER_NODE=8' >&2; exit 2;
   }
-  echo 'Reusing pinned completed DINO native evidence before the remaining experiments'
+  echo "Reusing pinned completed measurement evidence; include_pool4=${PAPER_REUSE_POOL4}"
   PAPER_PHASE=reuse_dino bash "${SCRIPT_DIR}/paper_v18_phase.sh"
 fi
 found=0

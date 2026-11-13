@@ -234,6 +234,78 @@ def test_followup_preserves_protocol_rejection_against_historical_dino(
         )
 
 
+def test_completed_pool4_reused_across_allocations_with_hardware_quality_report(
+    tmp_path, modules, monkeypatch
+):
+    import copy
+    import hashlib
+    import shutil
+
+    import paper_history
+    from test_paper_history import setup_history
+
+    _, suite = modules
+    owner, source, doc, pin, _ = setup_history(tmp_path)
+    monkeypatch.setattr(paper_history, "DINO_PIN", pin)
+    pool_source = owner / "reviewed_pool4"
+    shutil.copytree(source, pool_source)
+    pool_doc = copy.deepcopy(doc)
+    pool_doc["environment"]["device_name"] = "Ascend910B2"
+    for record in pool_doc["all_ranks"]:
+        record["environment"]["device_name"] = "Ascend910B2"
+    raw = json.dumps(pool_doc, sort_keys=True).encode()
+    (pool_source / "measurement.json").write_bytes(raw)
+    pool_pin = {
+        **pin,
+        "phase": "control_dino_pool4_s3407",
+        "run": pool_source.name,
+        "measurement_sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    monkeypatch.setattr(paper_history, "POOL4_PIN", pool_pin)
+    roots = [str(owner), str(tmp_path / "new-platform")]
+    fast = "control_fastvit_s4_s3407"
+    for root in roots:
+        write_measurement(root, fast, pool_doc)
+    report = suite.collect(
+        paper_history.POOL4_SUITE,
+        1,
+        tmp_path / "report",
+        roots,
+        [str(tmp_path / "copy0"), str(tmp_path / "copy1")],
+        "local",
+        measurement_id="test",
+        required_phase=fast,
+        plan="controls_followup",
+        reuse_pool4=True,
+    )
+    assert report["reused_measurements"] == [PHASE, pool_pin["phase"]]
+    assert report["pending_timing_comparisons"] == ["attribution_s3407"]
+    assert report["comparison_status"] == "timing_pending"
+    assert pool_pin["phase"] in report["completed_measurements"]
+    assert not (Path(roots[1]) / pool_source.name).exists()
+    table = json.loads(
+        (tmp_path / "report/attribution_s3407/comparison.json").read_text()
+    )
+    assert table["summaries"][fast]["2v"]["speedup_vs_baseline_p50"] is None
+    assert table["summaries"][fast]["2v"]["quality"]["depth_absrel"] == 0.2
+
+
+def test_pool4_reuse_rejects_unrelated_suite_before_publication(tmp_path, modules):
+    _, suite = modules
+    with pytest.raises(ValueError, match="belongs to suite"):
+        suite.collect(
+            "unrelated",
+            1,
+            tmp_path / "report",
+            [str(tmp_path / "owner"), str(tmp_path / "platform")],
+            [str(tmp_path / "a"), str(tmp_path / "b")],
+            "local",
+            plan="controls_followup",
+            reuse_pool4=True,
+        )
+    assert not (tmp_path / "a").exists()
+
+
 def test_pool4_alone_produces_compression_table_without_claiming_fastvit_complete(
     tmp_path, modules, monkeypatch
 ):

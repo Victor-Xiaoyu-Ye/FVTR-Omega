@@ -1,4 +1,36 @@
-# 三节点论文补充实验 v18 — 更新于2026-11-12
+# 三节点论文补充实验 v18 — 更新于2026-11-13
+
+## 最新复盘与续跑：pool4完成，汇总设备型号不一致
+
+实际作业SUITE_ID为`paper_20261111_02`。pool4已经完成连续2000步、独立2/8帧评测、
+24rank完成/发布及3launcher成功退出。见[结果](RESULT_PAPER_V18_POOL4.md)。
+最终collector把本次全24张910B2与历史DINO的16张910B1+8张910B2混合测速比较，严格检查拒绝；
+这不是训练失败。FastViT及后续阶段没有启动，不能称整个suite完成。
+
+新汇总将设备型号差异与科学协议错误分开：只有device_name差异允许生成质量表，时延/显存/倍率
+留空并标记`incompatible_hardware`。设备类型、软件、精度、窗口、任务及质量口径仍必须一致。
+同一张表内部全rank环境完全相同的模型另有严格timing_groups，不挑选rank、不生成跨硬件倍率。
+当前阶段完整发布/节点同步保持；历史证据严格按SHA和全部完成回执复用。
+
+下列命令仅在三节点新作业更新代码后执行；八节点活动作业源码保持。
+两份已完成控制证据复用，模型只训练FastViT，随后测joint8/joint4和Ω1/2/4/8：
+
+```bash
+SUITE_ID=paper_20261111_02 \
+PAPER_PLAN=controls_followup PAPER_SEEDS=1 PAPER_REUSE_POOL4=1 \
+PAPER_ATTEMPT_ID=paper_20261113_remaining_01 \
+MEASURE_ATTEMPT_ID=paper_20261113_remaining_01 \
+START_PHASE=control_fastvit_s4_s3407 START_STAGE=pilot RESUME=0 \
+NNODES=3 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_paper_v18.sh
+```
+
+`PAPER_REUSE_POOL4=1`只允许本次已审核suite及pool4之后的阶段，不能覆盖pool4或套用别的suite。
+GPU工作前核对pool4测量SHA `2cffb58a087234f8e45befeaf13520ecb1019026f20191e991cf7a1a80b50cfc`
+及24rank/3node证据，和DINO一样双写小history证据包；不重训、不重测，不复制checkpoint/PLY。
+新输出目录不会天然含有旧pool4，不能通过跳过双写或把一份旧run当新完成来处理。
+`suite.status`表示阶段完成范围；`comparison_status`/`pending_timing_comparisons`另外标记待补的同硬件测速。
+下方2026-11-12的pool4未训练状态及命令保留为历史，不用于本次重启。
 
 用户新增 **3 节点 / 24 张910B，约3–5天**，独立于八节点main16。
 本轮补可归因的质量与速度证据，不重训已经完成的v16，也不占用八节点主实验。

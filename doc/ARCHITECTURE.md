@@ -1,3 +1,20 @@
+## Paper hardware-aware collection (2026-11-13)
+
+`scripts/paper_comparison.py` separates scientific quality compatibility from
+device model equality. The existing strict comparator is unchanged. Only a
+device_name mismatch may produce an explicit quality-only table, with all
+cross-hardware timing/memory/speedup null and full original environments retained.
+Software, device type, precision, cases and metric geometry still fail on change.
+Independent timing_groups require identical complete rank environments; no rank
+subselection. Collection success permits subsequent experiments while recording
+pending_timing_comparisons separately from phase completion.
+
+Reviewed pool4 evidence uses the same SHA/checkpoint/24rank/3launcher validation
+as DINO. PAPER_REUSE_POOL4 is explicit and bound to the actual suite_02; a fresh
+allocation archives evidence under report/history, never fabricates current run
+receipts. Launcher skips completed controls and continues FastViT onwards through
+the existing standard entry. Production model/training/source contracts unchanged.
+
 ## Main16 startup-v2 (2026-11-12)
 
 Canonical scene-window enumeration belongs to input production. The immutable

@@ -1,5 +1,17 @@
 # Working agreement
 
+2026-11-13 paper followup: actual suite paper_20261111_02 pool4 completed2000
+and independent measurement, all24 receipts and3 launcher exits verified. Final
+collector failed because native history mixes16 B1+8 B2 while pool4 uses24 B2.
+Keep strict compare default. paper_comparison allows only device_name differences
+to produce quality-only with null timing/memory/speedup and explicit pending;
+software/type/precision/windows/tasks remain strict. Whole matched environment
+groups can have independent timing tables; never cherry-pick ranks automatically.
+Explicit PAPER_REUSE_POOL4=1 binds reviewed small history evidence to suite_02,
+continues fromFastViT with fresh launch/measurement IDs; no rerun of either DINO
+control. See RESULT_PAPER_V18_POOL4 and latest EXPERIMENT_PAPER_V18 command.
+Only scripts/tests/docs change; active main16 scientific source remains unchanged.
+
 2026-11-12 user supersedes earlier v18 two-seed plan: single seed3407 only;
 do NOT rerun completed DINO native. Same checkout/entry train_paper_v18.sh,
 PAPER_PLAN=controls_followup/PAPER_SEEDS=1: pool4 -> FastViT -> native joint8

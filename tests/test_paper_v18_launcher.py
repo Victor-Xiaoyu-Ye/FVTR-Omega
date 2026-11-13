@@ -231,6 +231,67 @@ def test_measure_restart_does_not_retrain_completed_control(tmp_path):
 
 @pytest.mark.skipif(not BASH, reason="Bash required")
 @pytest.mark.parametrize("node", ["0", "1", "2"])
+def test_completed_pool4_restart_only_trains_fastvit_and_reuses_both_arms(
+    tmp_path, node
+):
+    result, events = launch(
+        tmp_path,
+        SUITE_ID="paper_20261111_02",
+        PAPER_PLAN="controls_followup",
+        PAPER_REUSE_POOL4="1",
+        NODE_RANK=node,
+        START_PHASE="control_fastvit_s4_s3407",
+        START_STAGE="pilot",
+        RESUME="0",
+        MEASURE_ATTEMPT_ID="remaining01",
+        PAPER_ATTEMPT_ID="remaining01",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    launches = [e for e in events if e["name"] == "launch_distributed.py"]
+    actual_train = [
+        e for e in launches if any(s.endswith("scripts/train.py") for s in e["args"])
+    ]
+    assert len(actual_train) == 2
+    assert all(
+        "control_fastvit_s4_s3407" in e["environment"]["RUN_NAME"] for e in actual_train
+    )
+    assert [e["environment"]["RESUME"] for e in actual_train] == ["0", "1"]
+    assert not any("dino_" in e["environment"]["RUN_NAME"] for e in launches)
+    reports = [
+        e
+        for e in events
+        if e["name"] == "paper_suite.py" and e["args"][0] in ("history", "collect")
+    ]
+    assert len(reports) == 8
+    assert all("--reuse-pool4" in e["args"] for e in reports)
+
+
+@pytest.mark.skipif(not BASH, reason="Bash required")
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"SUITE_ID": "other"},
+        {"START_PHASE": "control_dino_pool4_s3407"},
+        {"PAPER_PLAN": "full"},
+    ],
+)
+def test_pool4_history_cannot_overwrite_completed_or_unrelated_runs(
+    tmp_path, overrides
+):
+    options = {
+        "SUITE_ID": "paper_20261111_02",
+        "PAPER_PLAN": "controls_followup",
+        "PAPER_REUSE_POOL4": "1",
+        "START_PHASE": "control_fastvit_s4_s3407",
+    }
+    options.update(overrides)
+    result, events = launch(tmp_path, **options)
+    assert result.returncode == 2
+    assert not any(e["name"] == "launch_distributed.py" for e in events)
+
+
+@pytest.mark.skipif(not BASH, reason="Bash required")
+@pytest.mark.parametrize("node", ["0", "1", "2"])
 def test_collection_failure_blocks_next_phase_on_every_node(tmp_path, node):
     result, events = launch(
         tmp_path,

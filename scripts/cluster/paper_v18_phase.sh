@@ -36,8 +36,11 @@ complete() {
 }
 render() { "${PYTHON_BIN}" "${PROJECT}/scripts/paper_suite.py" render --phase "${PAPER_PHASE}" --output "${CONFIG}"; }
 report() {
+  local history_args=()
+  [[ "${PAPER_REUSE_POOL4:-0}" != 1 ]] || history_args+=(--reuse-pool4)
   cpu "${PROJECT}/scripts/paper_suite.py" "$1" --suite "${SUITE_ID}" --seeds "${PAPER_SEEDS}" \
     --plan "${PAPER_PLAN:-full}" \
+    "${history_args[@]}" \
     --phase "${PAPER_PHASE}" --node-rank "${NODE_RANK}" --nodes "${NNODES}" \
     --world "$((NNODES*NPROC_PER_NODE))" --attempt-id "${PAPER_ATTEMPT_ID}" \
     --sync-local "${FVTR_RUN_DIR}/launcher/node${NODE_RANK}/paper-collection" \

@@ -22,6 +22,27 @@ DINO_PIN = {
     "world": 24,
     "nodes": 3,
 }
+POOL4_SUITE = "paper_20261111_02"
+POOL4_PIN = {
+    "phase": "control_dino_pool4_s3407",
+    "run": "measure_paper_v18_control_dino_pool4_s3407_paper_20261112_controls_01",
+    "measurement_sha256": "2cffb58a087234f8e45befeaf13520ecb1019026f20191e991cf7a1a80b50cfc",
+    "proof_sha256": "facf2d86fdd9d61bf271e0f256366d46208e76645ff8c4cf7c629ec6ddef7574",
+    "checkpoint_sha256": "c23c5353f523bb9d602e28cb9cbcd17f9236dea63062149b4107222dd1570cd8",
+    "step": 2000,
+    "world": 24,
+    "nodes": 3,
+}
+
+
+def followup_pins(suite, reuse_pool4=False):
+    """Additional historical arms require explicit, suite-bound selection."""
+    pins = {PHASE: DINO_PIN}
+    if reuse_pool4:
+        if suite != POOL4_SUITE:
+            raise ValueError(f"Reviewed pool4 belongs to suite {POOL4_SUITE}")
+        pins[POOL4_PIN["phase"]] = POOL4_PIN
+    return pins
 
 
 def _sha(payload):
