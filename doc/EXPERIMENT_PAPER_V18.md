@@ -1,5 +1,32 @@
 # 三节点论文补充实验 v18 — 更新于2026-11-13
 
+## 当前分工：三节点补FastViT，八节点做最终模型矩阵
+
+main16 final4096已完成。八节点现安排独立的final4096/Ω/DA3多分辨率、多帧评测，
+见[最终评测矩阵](EXPERIMENT_PAPER_MATRIX.md)。三节点再次空闲时，优先补齐当前导出仍缺失的
+FastViT同预算控制，不在本作业自动追加旧native/Ω评测。
+
+```bash
+SUITE_ID=paper_20261111_02 \
+PAPER_PLAN=controls_followup PAPER_SEEDS=1 PAPER_REUSE_POOL4=1 \
+PAPER_ATTEMPT_ID=paper_20261113_fastvit_01 \
+MEASURE_ATTEMPT_ID=paper_20261113_fastvit_01 \
+START_PHASE=control_fastvit_s4_s3407 END_PHASE=control_fastvit_s4_s3407 \
+START_STAGE=pilot RESUME=0 \
+NNODES=3 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_paper_v18.sh
+```
+
+沿用原checkout拉取main。该命令复用已审阅的DINO native/pool4证据，仅新训FastViT：
+DL3DV、256×448、双帧、seed3407、2000更新；64步检查通过后自动续训并独立评测2/8帧。
+报告会生成完整三臂归因表；设备型号不一致时只比较质量，时延倍率保持待补。
+无需DA3权重，也不重审计源数据。`END_PHASE`限制本次请求范围，总suite的其他phase显示pending
+是预期行为，不代表本次FastViT训练失败。此fresh命令基于当前导出中FastViT尚未启动的证据；
+若同run已实际产生checkpoint，应按下文恢复规则处理，不能覆盖。
+
+后续论文优先级仍为Scene/Memory/局部恢复的同父权重、同训练预算消融。
+单纯在final4096推理时关闭分支只证明依赖程度，不能代替重训消融；不新增seed对照。
+
 ## 最新复盘与续跑：pool4完成，汇总设备型号不一致
 
 实际作业SUITE_ID为`paper_20261111_02`。pool4已经完成连续2000步、独立2/8帧评测、
