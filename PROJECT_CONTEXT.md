@@ -7,7 +7,10 @@
 见[启动与协议](doc/EXPERIMENT_PAPER_FOLLOWUP_20261114.md)。
 旧主模型默认路径保持；新模块策略仅改变指定前向/冻结/优化器组，完整state继承，exact resume不放松。
 新策略运行自己的SP/容量/64pilot，metadata SHA复用而不再重算几何或枚举窗口。
-跨节点完成同步使用writer真实双写验收后的共享owner证明，不假定平台本地output目录共享。
+测量跨节点完成同步使用writer真实双写验收后的共享owner证明；训练晋级沿用两个根的全rank可读要求，先验证可见性。
+本次启动在可见性预检尚未进入权重准备/训练：平台output挂载允许复制但拒绝os.replace。
+已改为/cache本地原子生成→Storage.copy到两个目的地→SHA回读，未改模型/数据/优化器。
+同SUITE_ID、RESUME=0，新ABLATION_ATTEMPT_ID=ablation_20261114_02重启，保留旧launcher记录。
 
 ## 2026-11-14：结果已归档，当前状态以统一台账为准
 

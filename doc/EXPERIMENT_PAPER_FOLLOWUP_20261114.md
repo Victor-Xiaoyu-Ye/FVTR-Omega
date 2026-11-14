@@ -107,6 +107,23 @@ DTU run为`evaluate_dtu_v20_<CAMPAIGN_ID>`，`summary/<model>_<views>v.json`保�
 不得用RESUME=0重用已有训练run，不得换模式或更改训练日程后恢复旧optimizer。
 DTU重启保留CAMPAIGN_ID、新DTU_ATTEMPT_ID、RESUME=1以校验复用已有审计和完整单元。
 
+### 2026-11-14：首次预检在平台挂载上rename失败
+
+日志发生在`check_ablation_storage`，尚未准备权重或启动训练。平台output挂载拒绝
+`os.replace(.partial, final)`，不能据此判断OBS桶不可写。修复为/cache内原子生成JSON，
+再走既有`Storage.copy`复制到两个目的地并SHA回读；未完成的同伴写入在原超时内等待。
+本次保留SUITE_ID和RESUME=0，只换预检attempt。所有节点更新同一版main后重新提交：
+
+```bash
+SUITE_ID=ablation_20261114_01 \
+ABLATION_ATTEMPT_ID=ablation_20261114_02 \
+ABLATION_PLAN=core START_STAGE=pilot RESUME=0 \
+NNODES=8 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_ablation_v19.sh
+```
+
+保留旧launcher证据，不清理数据缓存；不修改模型、训练预算和科学恢复合同。
+
 ## 本地验证边界
 
 模型、初始化与推理回归198项通过；默认full与历史路径前向/梯度/state一致。

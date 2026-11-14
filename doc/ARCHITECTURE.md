@@ -13,6 +13,11 @@ coarse auxiliary target defined and leaves the learned upsampler active.
 training scenes and validation anchors, without rebuilding geometry or windows.
 The v19 launcher sequences fresh device checks,64-step pilot,exact4096 continuation
 and matched inference under the established checkout and dual-publication flow.
+Create JSON atomically only in the local cache. ModelArts output mounts may
+reject rename even when ordinary copying is supported; publish through
+`Storage.copy` to both mounted and OBS destinations and verify the bytes.
+Visibility readers wait within the existing deadline for unfinished peer copies,
+but reject complete receipts with conflicting identities.
 
 `dtu_eval/` is an optional RGB-only external evaluation path. CPU audit verifies
 only the consumed fixed views and surface assets. Ground truth is confined to

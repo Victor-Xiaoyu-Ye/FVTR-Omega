@@ -38,10 +38,10 @@ def publish_node(storage, roots, attempt, node, nodes, directory, source):
     expected = hashlib.sha256(local.read_bytes()).hexdigest()
     for root in roots:
         uri = join(root, relative)
-        if uri.startswith("obs://"):
-            storage.copy(str(local), uri)
-        else:
-            atomic_json(uri, payload)
+        # ModelArts output mounts can accept writes but reject rename/replace.
+        # Build atomically in the local cache, then use the normal publication
+        # path for both mounted outputs and OBS, followed by byte verification.
+        storage.copy(str(local), uri)
         if hashlib.sha256(storage.read_control(uri)).hexdigest() != expected:
             raise IOError(f"Output visibility marker readback differs: {uri}")
     return identity
@@ -56,10 +56,16 @@ def wait_all(storage, identity, directory, timeout=180, *, poll=2):
     while pending:
         for root, node in sorted(pending):
             uri = join(root, f"launcher/output-visibility/{identity['attempt']}/node{node}.json")
-            if storage.object_size(uri) is None:
+            if storage.object_size(uri) in (None, 0):
                 continue
             raw = storage.read_control(uri)
-            marker = json.loads(raw)
+            try:
+                marker = json.loads(raw)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                # A direct-copy mount may expose a peer's unfinished write.
+                # Only complete, matching receipts can authorize the launch;
+                # persistently incomplete files remain pending until timeout.
+                continue
             if marker != dict(identity, node=node):
                 raise ValueError(f"Output/source identity differs at node{node}: {uri}. {GUIDANCE}")
             accepted[(root, node)] = hashlib.sha256(raw).hexdigest()
