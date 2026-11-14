@@ -1,5 +1,21 @@
 # Working agreement
 
+2026-11-14 reviewed evidence supersedes historical pending statuses below.
+Read doc/EXPERIMENT_LEDGER.md, RESULT_PAPER_MATRIX_FINAL4096.md and
+RESULT_PAPER_V18_THREE_ARM_FINAL.md first. Main16 final4096 is complete;
+43/45 inference quality cells and native16 SP8 timing are complete. DA3 native8
+is capacity_limit and native16 remains failed (allocation failure followed by
+AICPU timeout); preserve both missing results. Native16 matched SP1 latency is
+19.143x faster than Omega, but low-resolution depth loses across every view count
+and native16 allocated memory exceeds Omega. No universal accuracy/memory claim.
+All three DL3DV controls complete; simple FastViT transfer is a negative fixed-budget
+control, with incompatible full-rank hardware for timing. Current paper retains
+Omega global attention; Scene Tokens condition it, not replace it. Keep five protocol
+families separate, especially old normalized validation vs new GT-scale-aligned
+visible-cloud metrics. Formal full-mesh/generalization/module-retraining evidence
+remains incomplete. Training DI/throughput is platform-only, never paper/site evidence.
+This documentation update changes no production code or scientific resume contract.
+
 2026-11-13 evaluation runtime: cluster pip has an intranet index, but no public
 model/source access. DA3 source is vendored; user supplies config.json and
 model.safetensors under fvtr_omega/dependencies/v1/DA3 (plural dependencies).

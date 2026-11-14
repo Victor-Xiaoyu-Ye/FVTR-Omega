@@ -1,0 +1,5360 @@
+{
+  "schema": "fvtr-experiment-catalog-v1",
+  "review_date": "2026-11-14",
+  "groups": [
+    {
+      "id": "dl3dv-history",
+      "title": "DL3DV：迁移与分辨率探索",
+      "protocol": "DL3DV伪几何；低分辨率及v10高分辨率各自固定窗口，manifest与样本数变更不可串成单一精度曲线。"
+    },
+    {
+      "id": "dl3dv-controls",
+      "title": "DL3DV：同预算encoder/token归因",
+      "protocol": "448×256，三臂2000步；2v2592 / 8v1296窗口；归一化点L1。"
+    },
+    {
+      "id": "native-curriculum",
+      "title": "ScanNet++：原生分辨率与多帧课程",
+      "protocol": "1752×1168原生GT；1/2/4/8/16帧各自窗口。旧训练使用GT归一化尺度，不是米制表面协议。"
+    },
+    {
+      "id": "detail-ablation",
+      "title": "ScanNet++：边缘恢复消融与诊断",
+      "protocol": "控制父权重与固定窗口比较；继续训练、模块重训和即时关闭诊断分别解释。"
+    },
+    {
+      "id": "paper-matrix",
+      "title": "论文主对照：分辨率 × 帧数 × 模型",
+      "protocol": "ScanNet++固定验证子集：每格12场景 / 48窗口。每窗口一个GT深度尺度，首相机规范，无ICP；可见表面米制指标。不能与旧训练验证直接混表。"
+    }
+  ],
+  "records": [
+    {
+      "id": "v4",
+      "group": "dl3dv-history",
+      "title": "小样本 adapter 验证",
+      "date": "2026-09-17",
+      "status": "completed",
+      "runId": "dl3dv_lowres_adapter_v4",
+      "steps": 200,
+      "setting": {
+        "resolution": [
+          256,
+          448
+        ],
+        "trainViews": [
+          2
+        ],
+        "patchTokens": 28,
+        "prefixTokens": 17,
+        "backbone": "Apple FastViTHD",
+        "backend": "VGGT-Ω 416-Reproduction",
+        "trainable": "仅 adapter",
+        "trainableParameters": 1579008,
+        "initialization": "官方 FastViTHD + Ω 基座，adapter 新初始化",
+        "data": "DL3DV · 28 train / 4 val",
+        "losses": {
+          "depth": 1.0,
+          "camera": 1.0,
+          "gradient": 0.1
+        },
+        "hardware": "Ascend 910B · 6×8 NPU · DDP",
+        "precision": "BF16",
+        "sceneParallel": 1,
+        "highResMemory": false,
+        "sceneTokens": false,
+        "learnedUpsampler": false,
+        "upsampler": "旧深度输出后插值",
+        "encoderFrozen": true,
+        "backendFrozen": true,
+        "confidenceTrained": false,
+        "seed": 3407,
+        "baseLearningRate": 0.0001,
+        "warmupSteps": 20,
+        "weightDecay": 0.01,
+        "gradientClip": 1.0,
+        "globalScenesPerStep": 48,
+        "accumulation": 1,
+        "parameterGroups": []
+      },
+      "metrics": {
+        "2": {
+          "step": 200,
+          "depth_absrel": 0.359891802072525,
+          "depth_delta1": 0.47128167748451233,
+          "camera_relative_rotation_deg": null,
+          "camera_rotation_deg": 5.5581583976745605,
+          "scene_point_l1": null,
+          "depth_edge_absrel": null
+        }
+      },
+      "conclusion": "历史探索；完整曲线和核心设置保留于历史对照页。",
+      "limits": [
+        "不同manifest、验证帧数或resolution不直接横比。"
+      ],
+      "link": "#experiments",
+      "source": {
+        "file": "dist/data.json",
+        "sha256": "cc17a8f116ac898a907abcf4768137ccdd52c3fee572516f0c5aa6d8fb51681c"
+      }
+    },
+    {
+      "id": "omega",
+      "group": "dl3dv-history",
+      "title": "原版 Ω · 同窗口参考",
+      "date": "2026-09-18",
+      "status": "reference",
+      "runId": "omega_reference_v6",
+      "steps": 0,
+      "setting": {
+        "resolution": [
+          256,
+          448
+        ],
+        "trainViews": [],
+        "patchTokens": 448,
+        "prefixTokens": 17,
+        "backbone": "DINOv2",
+        "backend": "VGGT-Ω 416-Reproduction",
+        "trainable": "不微调，仅推理评估",
+        "trainableParameters": 0,
+        "initialization": "官方 Ω 416-Reproduction checkpoint",
+        "data": "DL3DV · 648 val / 2592双帧窗口",
+        "losses": {},
+        "hardware": "Ascend 910B · 3×8 NPU 独立评估",
+        "precision": "BF16",
+        "sceneParallel": 1,
+        "highResMemory": false,
+        "sceneTokens": false,
+        "learnedUpsampler": false,
+        "upsampler": "Ω 原生解码",
+        "encoderFrozen": true,
+        "backendFrozen": true,
+        "confidenceTrained": false
+      },
+      "metrics": {
+        "2": {
+          "step": 0,
+          "depth_absrel": 0.20398439466953278,
+          "depth_delta1": 0.6081907749176025,
+          "camera_relative_rotation_deg": null,
+          "camera_rotation_deg": 0.18907387554645538,
+          "scene_point_l1": null,
+          "depth_edge_absrel": null
+        }
+      },
+      "conclusion": "历史探索；完整曲线和核心设置保留于历史对照页。",
+      "limits": [
+        "不同manifest、验证帧数或resolution不直接横比。"
+      ],
+      "link": "#experiments",
+      "source": {
+        "file": "dist/data.json",
+        "sha256": "cc17a8f116ac898a907abcf4768137ccdd52c3fee572516f0c5aa6d8fb51681c"
+      }
+    },
+    {
+      "id": "v6",
+      "group": "dl3dv-history",
+      "title": "全量场景 adapter 训练",
+      "date": "2026-09-18",
+      "status": "completed",
+      "runId": "dl3dv_full_adapter_v6",
+      "steps": 3000,
+      "setting": {
+        "resolution": [
+          256,
+          448
+        ],
+        "trainViews": [
+          2
+        ],
+        "patchTokens": 28,
+        "prefixTokens": 17,
+        "backbone": "Apple FastViTHD",
+        "backend": "VGGT-Ω 416-Reproduction",
+        "trainable": "仅 adapter",
+        "trainableParameters": 1579008,
+        "initialization": "dl3dv_lowres_adapter_v4 / step 200",
+        "data": "DL3DV · 5718 train / 648 val",
+        "losses": {
+          "depth": 1.0,
+          "camera": 1.0,
+          "gradient": 0.1
+        },
+        "hardware": "Ascend 910B · 3×8 NPU · DDP",
+        "precision": "BF16",
+        "sceneParallel": 1,
+        "highResMemory": false,
+        "sceneTokens": false,
+        "learnedUpsampler": false,
+        "upsampler": "旧深度输出后插值",
+        "encoderFrozen": true,
+        "backendFrozen": true,
+        "confidenceTrained": false,
+        "seed": 3407,
+        "baseLearningRate": 0.0001,
+        "warmupSteps": 100,
+        "weightDecay": 0.01,
+        "gradientClip": 1.0,
+        "globalScenesPerStep": 24,
+        "accumulation": 1,
+        "parameterGroups": []
+      },
+      "metrics": {
+        "2": {
+          "step": 3000,
+          "depth_absrel": 0.20621740818023682,
+          "depth_delta1": 0.7192025184631348,
+          "camera_relative_rotation_deg": null,
+          "camera_rotation_deg": 2.5468075275421143,
+          "scene_point_l1": null,
+          "depth_edge_absrel": null
+        }
+      },
+      "conclusion": "历史探索；完整曲线和核心设置保留于历史对照页。",
+      "limits": [
+        "不同manifest、验证帧数或resolution不直接横比。"
+      ],
+      "link": "#experiments",
+      "source": {
+        "file": "dist/data.json",
+        "sha256": "cc17a8f116ac898a907abcf4768137ccdd52c3fee572516f0c5aa6d8fb51681c"
+      }
+    },
+    {
+      "id": "v7",
+      "group": "dl3dv-history",
+      "title": "解冻 Ω 尾部",
+      "date": "2026-09-20",
+      "status": "completed",
+      "runId": "dl3dv_partial_omega_v7",
+      "steps": 2000,
+      "setting": {
+        "resolution": [
+          256,
+          448
+        ],
+        "trainViews": [
+          2
+        ],
+        "patchTokens": 28,
+        "prefixTokens": 17,
+        "backbone": "Apple FastViTHD",
+        "backend": "VGGT-Ω 416-Reproduction",
+        "trainable": "adapter + Ω 最后4对 blocks + camera最后1块/输出",
+        "trainableParameters": 154845193,
+        "initialization": "dl3dv_full_adapter_v6 / step 3000",
+        "data": "DL3DV · 5718 train / 648 val",
+        "losses": {
+          "depth": 1.0,
+          "camera": 1.0,
+          "gradient": 0.1
+        },
+        "hardware": "Ascend 910B · 3×8 NPU · DDP",
+        "precision": "BF16",
+        "sceneParallel": 1,
+        "highResMemory": false,
+        "sceneTokens": false,
+        "learnedUpsampler": false,
+        "upsampler": "旧深度输出后插值",
+        "encoderFrozen": true,
+        "backendFrozen": false,
+        "confidenceTrained": false,
+        "seed": 3407,
+        "baseLearningRate": 2e-05,
+        "warmupSteps": 100,
+        "weightDecay": 0.01,
+        "gradientClip": 1.0,
+        "globalScenesPerStep": 24,
+        "accumulation": 1,
+        "parameterGroups": [
+          {
+            "name": "adapter",
+            "learning_rate": 2e-05,
+            "expected_parameters": 1579008
+          },
+          {
+            "name": "aggregator",
+            "learning_rate": 5e-06,
+            "expected_parameters": 100788224
+          },
+          {
+            "name": "camera_trunk",
+            "learning_rate": 5e-06,
+            "expected_parameters": 50362368
+          },
+          {
+            "name": "camera_output",
+            "learning_rate": 1e-05,
+            "expected_parameters": 2115593
+          }
+        ]
+      },
+      "metrics": {
+        "2": {
+          "step": 2000,
+          "depth_absrel": 0.2036791890859604,
+          "depth_delta1": 0.7249016761779785,
+          "camera_relative_rotation_deg": 4.640884876251221,
+          "camera_rotation_deg": 2.3440520763397217,
+          "scene_point_l1": null,
+          "depth_edge_absrel": null
+        }
+      },
+      "conclusion": "历史探索；完整曲线和核心设置保留于历史对照页。",
+      "limits": [
+        "不同manifest、验证帧数或resolution不直接横比。"
+      ],
+      "link": "#experiments",
+      "source": {
+        "file": "dist/data.json",
+        "sha256": "cc17a8f116ac898a907abcf4768137ccdd52c3fee572516f0c5aa6d8fb51681c"
+      }
+    },
+    {
+      "id": "v8",
+      "group": "dl3dv-history",
+      "title": "多帧场景几何训练",
+      "date": "2026-09-23",
+      "status": "completed",
+      "runId": "dl3dv_scene_v8",
+      "steps": 6000,
+      "setting": {
+        "resolution": [
+          256,
+          448
+        ],
+        "trainViews": [
+          2,
+          4,
+          8,
+          16
+        ],
+        "patchTokens": 28,
+        "prefixTokens": 17,
+        "backbone": "Apple FastViTHD",
+        "backend": "VGGT-Ω 416-Reproduction",
+        "trainable": "adapter + Ω 最后4对 blocks + camera最后1块/输出",
+        "trainableParameters": 154845193,
+        "initialization": "dl3dv_partial_omega_v7 / step 2000",
+        "data": "DL3DV · 5718 train / 648 val",
+        "losses": {
+          "depth": 1.0,
+          "camera": 1.0,
+          "gradient": 0.1,
+          "point": 0.5
+        },
+        "hardware": "Ascend 910B · 3×8 NPU · DDP",
+        "precision": "BF16",
+        "sceneParallel": 1,
+        "highResMemory": false,
+        "sceneTokens": false,
+        "learnedUpsampler": false,
+        "upsampler": "旧深度输出后插值",
+        "encoderFrozen": true,
+        "backendFrozen": false,
+        "confidenceTrained": false,
+        "seed": 3407,
+        "baseLearningRate": 2e-05,
+        "warmupSteps": 300,
+        "weightDecay": 0.01,
+        "gradientClip": 1.0,
+        "globalScenesPerStep": 24,
+        "accumulation": 1,
+        "parameterGroups": [
+          {
+            "name": "adapter",
+            "learning_rate": 2e-05,
+            "expected_parameters": 1579008
+          },
+          {
+            "name": "aggregator",
+            "learning_rate": 5e-06,
+            "expected_parameters": 100788224
+          },
+          {
+            "name": "camera_trunk",
+            "learning_rate": 5e-06,
+            "expected_parameters": 50362368
+          },
+          {
+            "name": "camera_output",
+            "learning_rate": 1e-05,
+            "expected_parameters": 2115593
+          }
+        ]
+      },
+      "metrics": {
+        "2": {
+          "step": 6000,
+          "depth_absrel": 0.19933977723121643,
+          "depth_delta1": 0.7302457094192505,
+          "camera_relative_rotation_deg": 4.394410610198975,
+          "camera_rotation_deg": 2.227165699005127,
+          "scene_point_l1": 0.09644826501607895,
+          "depth_edge_absrel": null
+        },
+        "8": {
+          "step": 6000,
+          "depth_absrel": 0.2249700278043747,
+          "depth_delta1": 0.6861465573310852,
+          "camera_relative_rotation_deg": 11.333999633789062,
+          "camera_rotation_deg": 9.932744979858398,
+          "scene_point_l1": 0.12991580367088318,
+          "depth_edge_absrel": null
+        }
+      },
+      "conclusion": "历史探索；完整曲线和核心设置保留于历史对照页。",
+      "limits": [
+        "不同manifest、验证帧数或resolution不直接横比。"
+      ],
+      "link": "#experiments",
+      "source": {
+        "file": "dist/data.json",
+        "sha256": "cc17a8f116ac898a907abcf4768137ccdd52c3fee572516f0c5aa6d8fb51681c"
+      }
+    },
+    {
+      "id": "lr2",
+      "group": "dl3dv-history",
+      "title": "可学习上采样 · 低分辨率双帧",
+      "date": "2026-10-26",
+      "status": "completed",
+      "runId": "dl3dv_upsampling_v10_lr2_upsampling_20261023_01",
+      "steps": 6000,
+      "setting": {
+        "resolution": [
+          256,
+          448
+        ],
+        "trainViews": [
+          2
+        ],
+        "patchTokens": 28,
+        "prefixTokens": 17,
+        "backbone": "Apple FastViTHD",
+        "backend": "VGGT-Ω 416-Reproduction",
+        "trainable": "encoder + adapter + 全 Ω Transformer + camera + 全 DPT depth + upsampler",
+        "trainableParameters": 964859065,
+        "initialization": "dl3dv_scene_v8 / step 5750",
+        "data": "DL3DV HR合格共同子集 · 5681 train / 642 val",
+        "losses": {
+          "depth": 1.0,
+          "camera": 1.0,
+          "gradient": 0.1,
+          "point": 0.5
+        },
+        "hardware": "Ascend 910B · 3×8 NPU · DDP",
+        "precision": "BF16",
+        "sceneParallel": 1,
+        "highResMemory": false,
+        "sceneTokens": false,
+        "learnedUpsampler": true,
+        "upsampler": "可学习特征 ×4 → Ω depth projection/PixelShuffle",
+        "encoderFrozen": false,
+        "backendFrozen": false,
+        "confidenceTrained": false,
+        "seed": 3407,
+        "baseLearningRate": 1e-05,
+        "warmupSteps": 300,
+        "weightDecay": 0.01,
+        "gradientClip": 1.0,
+        "globalScenesPerStep": 24,
+        "accumulation": 1,
+        "parameterGroups": [
+          {
+            "name": "adapter",
+            "learning_rate": 1e-05,
+            "expected_parameters": 1579008
+          },
+          {
+            "name": "encoder",
+            "learning_rate": 1e-06,
+            "expected_parameters": 121500576
+          },
+          {
+            "name": "aggregator",
+            "learning_rate": 2e-06,
+            "expected_parameters": 604764160
+          },
+          {
+            "name": "camera",
+            "learning_rate": 5e-06,
+            "expected_parameters": 203565065
+          },
+          {
+            "name": "depth",
+            "learning_rate": 5e-06,
+            "expected_parameters": 32326672
+          },
+          {
+            "name": "upsampler",
+            "learning_rate": 1e-05,
+            "expected_parameters": 1123584
+          }
+        ]
+      },
+      "metrics": {
+        "1": {
+          "step": 6000,
+          "depth_absrel": 0.16131587326526642,
+          "depth_delta1": 0.7967221140861511,
+          "camera_relative_rotation_deg": null,
+          "camera_rotation_deg": 0.046978093683719635,
+          "scene_point_l1": 0.07629014551639557,
+          "depth_edge_absrel": 0.6426754731510627
+        },
+        "2": {
+          "step": 6000,
+          "depth_absrel": 0.16261188685894012,
+          "depth_delta1": 0.794378936290741,
+          "camera_relative_rotation_deg": 3.480543375015259,
+          "camera_rotation_deg": 1.755049228668213,
+          "scene_point_l1": 0.08142431825399399,
+          "depth_edge_absrel": 0.633998377826914
+        },
+        "4": {
+          "step": 6000,
+          "depth_absrel": 0.1689809113740921,
+          "depth_delta1": 0.7792543768882751,
+          "camera_relative_rotation_deg": 5.6874003410339355,
+          "camera_rotation_deg": 4.277990818023682,
+          "scene_point_l1": 0.09303838759660721,
+          "depth_edge_absrel": 0.5968782816358844
+        },
+        "8": {
+          "step": 6000,
+          "depth_absrel": 0.19202686846256256,
+          "depth_delta1": 0.7524940967559814,
+          "camera_relative_rotation_deg": 10.210664749145508,
+          "camera_rotation_deg": 8.949243545532227,
+          "scene_point_l1": 0.11468879878520966,
+          "depth_edge_absrel": 0.6300922670810548
+        },
+        "16": {
+          "step": 6000,
+          "depth_absrel": 0.23447301983833313,
+          "depth_delta1": 0.7017756104469299,
+          "camera_relative_rotation_deg": 18.696842193603516,
+          "camera_rotation_deg": 17.549673080444336,
+          "scene_point_l1": 0.15120135247707367,
+          "depth_edge_absrel": 0.6468408721492623
+        }
+      },
+      "conclusion": "历史探索；完整曲线和核心设置保留于历史对照页。",
+      "limits": [
+        "不同manifest、验证帧数或resolution不直接横比。"
+      ],
+      "link": "#experiments",
+      "source": {
+        "file": "dist/data.json",
+        "sha256": "cc17a8f116ac898a907abcf4768137ccdd52c3fee572516f0c5aa6d8fb51681c"
+      }
+    },
+    {
+      "id": "lr_multi",
+      "group": "dl3dv-history",
+      "title": "可学习上采样 · 低分辨率多帧",
+      "date": "2026-10-27",
+      "status": "completed",
+      "runId": "dl3dv_upsampling_v10_lr_multi_upsampling_20261027_01",
+      "steps": 6000,
+      "setting": {
+        "resolution": [
+          256,
+          448
+        ],
+        "trainViews": [
+          2,
+          4,
+          8,
+          16
+        ],
+        "patchTokens": 28,
+        "prefixTokens": 17,
+        "backbone": "Apple FastViTHD",
+        "backend": "VGGT-Ω 416-Reproduction",
+        "trainable": "encoder + adapter + 全 Ω Transformer + camera + 全 DPT depth + upsampler",
+        "trainableParameters": 964859065,
+        "initialization": "dl3dv_scene_v8 / step 5750",
+        "data": "DL3DV HR合格共同子集 · 5681 train / 642 val",
+        "losses": {
+          "depth": 1.0,
+          "camera": 1.0,
+          "gradient": 0.1,
+          "point": 0.5
+        },
+        "hardware": "Ascend 910B · 3×8 NPU · DDP",
+        "precision": "BF16",
+        "sceneParallel": 1,
+        "highResMemory": false,
+        "sceneTokens": false,
+        "learnedUpsampler": true,
+        "upsampler": "可学习特征 ×4 → Ω depth projection/PixelShuffle",
+        "encoderFrozen": false,
+        "backendFrozen": false,
+        "confidenceTrained": false,
+        "seed": 3407,
+        "baseLearningRate": 1e-05,
+        "warmupSteps": 300,
+        "weightDecay": 0.01,
+        "gradientClip": 1.0,
+        "globalScenesPerStep": 24,
+        "accumulation": 1,
+        "parameterGroups": [
+          {
+            "name": "adapter",
+            "learning_rate": 1e-05,
+            "expected_parameters": 1579008
+          },
+          {
+            "name": "encoder",
+            "learning_rate": 1e-06,
+            "expected_parameters": 121500576
+          },
+          {
+            "name": "aggregator",
+            "learning_rate": 2e-06,
+            "expected_parameters": 604764160
+          },
+          {
+            "name": "camera",
+            "learning_rate": 5e-06,
+            "expected_parameters": 203565065
+          },
+          {
+            "name": "depth",
+            "learning_rate": 5e-06,
+            "expected_parameters": 32326672
+          },
+          {
+            "name": "upsampler",
+            "learning_rate": 1e-05,
+            "expected_parameters": 1123584
+          }
+        ]
+      },
+      "metrics": {
+        "1": {
+          "step": 6000,
+          "depth_absrel": 0.16458074748516083,
+          "depth_delta1": 0.7891649603843689,
+          "camera_relative_rotation_deg": null,
+          "camera_rotation_deg": 0.07413481175899506,
+          "scene_point_l1": 0.07779765874147415,
+          "depth_edge_absrel": 0.6473106439617526
+        },
+        "2": {
+          "step": 6000,
+          "depth_absrel": 0.16436220705509186,
+          "depth_delta1": 0.7909978628158569,
+          "camera_relative_rotation_deg": 3.244539976119995,
+          "camera_rotation_deg": 1.644474983215332,
+          "scene_point_l1": 0.08161526918411255,
+          "depth_edge_absrel": 0.6380739558807432
+        },
+        "4": {
+          "step": 6000,
+          "depth_absrel": 0.16626064479351044,
+          "depth_delta1": 0.7866522073745728,
+          "camera_relative_rotation_deg": 4.478100299835205,
+          "camera_rotation_deg": 3.371819257736206,
+          "scene_point_l1": 0.08689966052770615,
+          "depth_edge_absrel": 0.5966069386960511
+        },
+        "8": {
+          "step": 6000,
+          "depth_absrel": 0.17549724876880646,
+          "depth_delta1": 0.7762899994850159,
+          "camera_relative_rotation_deg": 7.268927574157715,
+          "camera_rotation_deg": 6.374761581420898,
+          "scene_point_l1": 0.09670084714889526,
+          "depth_edge_absrel": 0.6339649010684425
+        },
+        "16": {
+          "step": 6000,
+          "depth_absrel": 0.18925422430038452,
+          "depth_delta1": 0.758018970489502,
+          "camera_relative_rotation_deg": 10.420232772827148,
+          "camera_rotation_deg": 9.77855110168457,
+          "scene_point_l1": 0.10956732928752899,
+          "depth_edge_absrel": 0.6400547117007768
+        }
+      },
+      "conclusion": "历史探索；完整曲线和核心设置保留于历史对照页。",
+      "limits": [
+        "不同manifest、验证帧数或resolution不直接横比。"
+      ],
+      "link": "#experiments",
+      "source": {
+        "file": "dist/data.json",
+        "sha256": "cc17a8f116ac898a907abcf4768137ccdd52c3fee572516f0c5aa6d8fb51681c"
+      }
+    },
+    {
+      "id": "hr1",
+      "group": "dl3dv-history",
+      "title": "可学习上采样 · 高分辨率单帧",
+      "date": "2026-10-27",
+      "status": "completed",
+      "runId": "dl3dv_upsampling_v10_hr1_upsampling_20261027_01",
+      "steps": 6000,
+      "setting": {
+        "resolution": [
+          512,
+          896
+        ],
+        "trainViews": [
+          1
+        ],
+        "patchTokens": 112,
+        "prefixTokens": 17,
+        "backbone": "Apple FastViTHD",
+        "backend": "VGGT-Ω 416-Reproduction",
+        "trainable": "encoder + adapter + 全 Ω Transformer + camera + 全 DPT depth + upsampler",
+        "trainableParameters": 964859065,
+        "initialization": "dl3dv_scene_v8 / step 5750",
+        "data": "DL3DV HR合格共同子集 · 5681 train / 642 val",
+        "losses": {
+          "depth": 1.0,
+          "camera": 1.0,
+          "gradient": 0.1,
+          "point": 0.5
+        },
+        "hardware": "Ascend 910B · 3×8 NPU · DDP",
+        "precision": "BF16",
+        "sceneParallel": 1,
+        "highResMemory": false,
+        "sceneTokens": false,
+        "learnedUpsampler": true,
+        "upsampler": "可学习特征 ×4 → Ω depth projection/PixelShuffle",
+        "encoderFrozen": false,
+        "backendFrozen": false,
+        "confidenceTrained": false,
+        "seed": 3407,
+        "baseLearningRate": 1e-05,
+        "warmupSteps": 300,
+        "weightDecay": 0.01,
+        "gradientClip": 1.0,
+        "globalScenesPerStep": 24,
+        "accumulation": 1,
+        "parameterGroups": [
+          {
+            "name": "adapter",
+            "learning_rate": 1e-05,
+            "expected_parameters": 1579008
+          },
+          {
+            "name": "encoder",
+            "learning_rate": 1e-06,
+            "expected_parameters": 121500576
+          },
+          {
+            "name": "aggregator",
+            "learning_rate": 2e-06,
+            "expected_parameters": 604764160
+          },
+          {
+            "name": "camera",
+            "learning_rate": 5e-06,
+            "expected_parameters": 203565065
+          },
+          {
+            "name": "depth",
+            "learning_rate": 5e-06,
+            "expected_parameters": 32326672
+          },
+          {
+            "name": "upsampler",
+            "learning_rate": 1e-05,
+            "expected_parameters": 1123584
+          }
+        ]
+      },
+      "metrics": {
+        "1": {
+          "step": 6000,
+          "depth_absrel": 0.1376495063304901,
+          "depth_delta1": 0.8416358232498169,
+          "camera_relative_rotation_deg": null,
+          "camera_rotation_deg": 0.0017972333589568734,
+          "scene_point_l1": 0.0656294971704483,
+          "depth_edge_absrel": 0.7979205922403558
+        },
+        "2": {
+          "step": 6000,
+          "depth_absrel": 0.1411559134721756,
+          "depth_delta1": 0.8372329473495483,
+          "camera_relative_rotation_deg": null,
+          "camera_rotation_deg": 2.5749051570892334,
+          "scene_point_l1": 0.07616882026195526,
+          "depth_edge_absrel": 0.799039748357256
+        }
+      },
+      "conclusion": "历史探索；完整曲线和核心设置保留于历史对照页。",
+      "limits": [
+        "不同manifest、验证帧数或resolution不直接横比。"
+      ],
+      "link": "#experiments",
+      "source": {
+        "file": "dist/data.json",
+        "sha256": "cc17a8f116ac898a907abcf4768137ccdd52c3fee572516f0c5aa6d8fb51681c"
+      }
+    },
+    {
+      "id": "hr2",
+      "group": "dl3dv-history",
+      "title": "可学习上采样 · 高分辨率双帧",
+      "date": "2026-10-28",
+      "status": "completed",
+      "runId": "dl3dv_upsampling_v10_hr2_upsampling_20261028_hr2_01",
+      "steps": 6000,
+      "setting": {
+        "resolution": [
+          512,
+          896
+        ],
+        "trainViews": [
+          2
+        ],
+        "patchTokens": 112,
+        "prefixTokens": 17,
+        "backbone": "Apple FastViTHD",
+        "backend": "VGGT-Ω 416-Reproduction",
+        "trainable": "encoder + adapter + 全 Ω Transformer + camera + 全 DPT depth + upsampler",
+        "trainableParameters": 964859065,
+        "initialization": "dl3dv_scene_v8 / step 5750",
+        "data": "DL3DV HR合格共同子集 · 5681 train / 642 val",
+        "losses": {
+          "depth": 1.0,
+          "camera": 1.0,
+          "gradient": 0.1,
+          "point": 0.5
+        },
+        "hardware": "Ascend 910B · 3×8 NPU · DDP",
+        "precision": "BF16",
+        "sceneParallel": 1,
+        "highResMemory": false,
+        "sceneTokens": false,
+        "learnedUpsampler": true,
+        "upsampler": "可学习特征 ×4 → Ω depth projection/PixelShuffle",
+        "encoderFrozen": false,
+        "backendFrozen": false,
+        "confidenceTrained": false,
+        "seed": 3407,
+        "baseLearningRate": 1e-05,
+        "warmupSteps": 300,
+        "weightDecay": 0.01,
+        "gradientClip": 1.0,
+        "globalScenesPerStep": 24,
+        "accumulation": 1,
+        "parameterGroups": [
+          {
+            "name": "adapter",
+            "learning_rate": 1e-05,
+            "expected_parameters": 1579008
+          },
+          {
+            "name": "encoder",
+            "learning_rate": 1e-06,
+            "expected_parameters": 121500576
+          },
+          {
+            "name": "aggregator",
+            "learning_rate": 2e-06,
+            "expected_parameters": 604764160
+          },
+          {
+            "name": "camera",
+            "learning_rate": 5e-06,
+            "expected_parameters": 203565065
+          },
+          {
+            "name": "depth",
+            "learning_rate": 5e-06,
+            "expected_parameters": 32326672
+          },
+          {
+            "name": "upsampler",
+            "learning_rate": 1e-05,
+            "expected_parameters": 1123584
+          }
+        ]
+      },
+      "metrics": {
+        "1": {
+          "step": 6000,
+          "depth_absrel": 0.13757845759391785,
+          "depth_delta1": 0.8399783968925476,
+          "camera_relative_rotation_deg": null,
+          "camera_rotation_deg": 0.06155623495578766,
+          "scene_point_l1": 0.06618250906467438,
+          "depth_edge_absrel": 0.7836761719789607
+        },
+        "2": {
+          "step": 6000,
+          "depth_absrel": 0.13393281400203705,
+          "depth_delta1": 0.8511521816253662,
+          "camera_relative_rotation_deg": 1.9108232259750366,
+          "camera_rotation_deg": 0.9664338827133179,
+          "scene_point_l1": 0.0658230260014534,
+          "depth_edge_absrel": 0.7938075512019348
+        }
+      },
+      "conclusion": "历史探索；完整曲线和核心设置保留于历史对照页。",
+      "limits": [
+        "不同manifest、验证帧数或resolution不直接横比。"
+      ],
+      "link": "#experiments",
+      "source": {
+        "file": "dist/data.json",
+        "sha256": "cc17a8f116ac898a907abcf4768137ccdd52c3fee572516f0c5aa6d8fb51681c"
+      }
+    },
+    {
+      "id": "v16-final8",
+      "group": "native-curriculum",
+      "title": "扩帧后的几何收益明确，边缘收益仍弱",
+      "status": "reviewed",
+      "date": "",
+      "conclusion": "joint8连续2000步。8v深度改善9.88%、相对旋转24.34%；保留旧4v深度再改善4.53%。训练完成，独立8v推理测量尚未完成。",
+      "metrics": [
+        {
+          "label": "8v深度改善",
+          "value": "9.88%"
+        },
+        {
+          "label": "8v相对旋转改善",
+          "value": "24.34%"
+        },
+        {
+          "label": "同旧4v深度改善",
+          "value": "4.53%"
+        },
+        {
+          "label": "细化直接收益",
+          "value": "0.02427%"
+        }
+      ],
+      "table": null,
+      "limits": [
+        "每行只比较自己的48窗口/12场景；新8v与旧4v窗口不同，跨行均值不是加帧的因果效果。",
+        "旧4v深度34/48窗口、10/12场景改善，场景bootstrap差值95%区间[-0.004531,-0.001251]；边缘区间跨0。",
+        "8v相对旋转0.527°→0.399°（−24.34%）、场景点L1−9.62%；这些是内部场景归一化指标。",
+        "从v14起，同旧4v锚点累计深度改善12.47%、边缘3.39%；额外更新与课程共同变化，不能全部归因新增模块或帧数。",
+        "最后500步8v深度再改善1.22%，边缘反而变差0.58%；旧4v趋缓。单帧AbsRel略退0.76%。",
+        "新细化即时关闭：8v AbsRel0.05256903，对比开启0.05255627，直接收益仅0.02427%；不是独立重训消融。",
+        "最终2000步、rank0完成/双写及review一致；未导出全部训练worker原件和checkpoint载荷。",
+        "8v独立测速未完成：node0输入准备未见结束，node2停在checkpoint准备，node1等待master超时；不能断言根因为网络、404或OOM。",
+        "该结果来自v16/SP1，未启用Scene Token、High-Res Memory和SP；不计为v17模块收益。"
+      ],
+      "sourceIds": [
+        "v16-final8"
+      ],
+      "link": "#findings"
+    },
+    {
+      "id": "v16-quality",
+      "group": "native-curriculum",
+      "title": "整体进步不等于细边已经恢复",
+      "status": "reviewed",
+      "date": "",
+      "conclusion": "组合训练让深度、姿态和场景点均改善；新增分支的即时输出贡献依然很小。继续8帧，同时按证据改进恢复路径。",
+      "metrics": [
+        {
+          "label": "4v深度改善",
+          "value": "8.32%"
+        },
+        {
+          "label": "4v边缘改善",
+          "value": "2.93%"
+        },
+        {
+          "label": "直接分支关闭差异",
+          "value": "0.00633%"
+        },
+        {
+          "label": "最后300步深度改善",
+          "value": "0.40%"
+        }
+      ],
+      "table": null,
+      "limits": [
+        "4v深度40/48窗口、11/12场景改善；边缘40/48窗口、12/12场景加权均值改善。单种子、内部验证，非官方测试。",
+        "最后300步深度仅再改善0.40%，场景区间跨0；整体趋缓。边缘2.93%的总收益未达到10%目标。",
+        "关闭新细化：AbsRel 0.06531788，对比开启0.06531374，直接差异仅0.00633%。不能将8.32%整体收益归因新分支。",
+        "法向损失改善35.75%不是角度误差降幅，也不能替代边缘细节指标。",
+        "仅rank0完成/发布回执和报告标记导出；无全部worker原件和checkpoint载荷。集群科学源码69文件、本地68，精确源文件等价尚未核验。"
+      ],
+      "sourceIds": [
+        "v16-result"
+      ],
+      "link": "#findings"
+    },
+    {
+      "id": "v15-continuation",
+      "group": "detail-ablation",
+      "title": "v15 · 不加旁路也获得主要精度收益",
+      "status": "verified_results",
+      "date": "",
+      "conclusion": "无旁路同预算续训1000步，深度降低8.42%；当前Late/Pyramid没有显示可靠的整体优势。对照结果削弱了把v13全部收益归于旁路的解释。",
+      "metrics": [
+        {
+          "label": "双帧AbsRel",
+          "value": 0.067319
+        },
+        {
+          "label": "边缘AbsRel",
+          "value": 0.165624
+        },
+        {
+          "label": "双帧P50",
+          "value": 203.04,
+          "unit": "ms"
+        },
+        {
+          "label": "Pyramid额外时延",
+          "value": 19.31,
+          "unit": "%"
+        }
+      ],
+      "table": null,
+      "limits": [
+        "共同父权重、初始评估与名义预算匹配；科学源码不同且只有单种子。",
+        "旋转上Late/Pyramid略优，无旁路不是所有指标最佳；微小边缘差不能解释为薄结构恢复。",
+        "保留已有v14完整权重；不把双帧对照直接当作移除已训练四帧支路的依据。"
+      ],
+      "sourceIds": [
+        "v15-results"
+      ],
+      "link": "#findings"
+    },
+    {
+      "id": "v14-four-view",
+      "group": "native-curriculum",
+      "title": "v14 · 四帧基线与训练容量已有实测",
+      "status": "verified_results",
+      "date": "",
+      "conclusion": "1000步连续且有限、全部7个参数组都有非零梯度；4v质量改善，末段平台。两组预览深度退步是局部反例，不能用平均分替代细节验收。",
+      "metrics": [
+        {
+          "label": "4v AbsRel",
+          "value": 0.071239,
+          "unit": ""
+        },
+        {
+          "label": "4v相对旋转",
+          "value": 1.737001,
+          "unit": "°"
+        },
+        {
+          "label": "训练峰值allocated",
+          "value": 26.369,
+          "unit": "GiB"
+        }
+      ],
+      "table": null,
+      "limits": [
+        "每步96图像，1000步共96000呈现，为v13每臂2倍；没有同预算2v控制。",
+        "仅rank0训练/发布回执，24rank计时；未重算checkpoint载荷SHA，也未实时核验OBS。",
+        "源科学指纹30026b82/65文件与本地4c23c153/64文件不一致；不能声称精确本地源码复现。"
+      ],
+      "sourceIds": [
+        "v14-results"
+      ],
+      "link": "#findings"
+    },
+    {
+      "id": "v11-native",
+      "group": "native-curriculum",
+      "title": "v11 · 原生双帧基线",
+      "status": "verified_summary",
+      "date": "",
+      "conclusion": "final1000建立原生ScanNet++适应起点；以下结果由v12共同起点与项目台账交叉记录。",
+      "metrics": [
+        {
+          "label": "2v AbsRel",
+          "value": 0.084589,
+          "unit": ""
+        },
+        {
+          "label": "δ1",
+          "value": 0.947041,
+          "unit": ""
+        },
+        {
+          "label": "边缘AbsRel",
+          "value": 0.176265,
+          "unit": ""
+        },
+        {
+          "label": "相对旋转",
+          "value": 0.705896,
+          "unit": "°"
+        },
+        {
+          "label": "场景点L1",
+          "value": 0.041817,
+          "unit": "normalized"
+        }
+      ],
+      "table": null,
+      "limits": [
+        "内部12场景48窗口，不是官方测试集；渲染mesh GT仍按首帧参考和全窗口尺度归一化，不是绝对米制预测。",
+        "原生1168×1752，padding至1216×1792；不可标为1920×1080或与DL3DV分数横比。"
+      ],
+      "sourceIds": [
+        "v11-design",
+        "v12-results",
+        "roadmap"
+      ],
+      "link": "#findings"
+    },
+    {
+      "id": "v12-ablation",
+      "group": "detail-ablation",
+      "title": "v12 · 继续训练贡献占主导",
+      "status": "verified_results",
+      "date": "",
+      "conclusion": "四组同v11起点、同48双帧窗口、同1000步预算。control相对起点深度/旋转/点误差降低13.10%/24.51%/13.30%；额外loss和末端skip的边缘增益很小。",
+      "metrics": [
+        {
+          "label": "control AbsRel",
+          "value": 0.073509,
+          "unit": ""
+        },
+        {
+          "label": "loss AbsRel",
+          "value": 0.072832,
+          "unit": ""
+        },
+        {
+          "label": "skip AbsRel",
+          "value": 0.073977,
+          "unit": ""
+        },
+        {
+          "label": "combined AbsRel",
+          "value": 0.073568,
+          "unit": ""
+        }
+      ],
+      "table": {
+        "columns": [
+          "方案",
+          "AbsRel↓",
+          "δ1↑",
+          "边缘AbsRel↓",
+          "相对旋转°↓",
+          "场景点L1↓"
+        ],
+        "rows": [
+          [
+            "control",
+            0.073509,
+            0.958494,
+            0.169798,
+            0.532866,
+            0.036256
+          ],
+          [
+            "loss",
+            0.072832,
+            0.95905,
+            0.169758,
+            0.534703,
+            0.035921
+          ],
+          [
+            "skip",
+            0.073977,
+            0.957343,
+            0.170454,
+            0.544244,
+            0.036391
+          ],
+          [
+            "combined",
+            0.073568,
+            0.958049,
+            0.16962,
+            0.544853,
+            0.036273
+          ]
+        ]
+      },
+      "limits": [
+        "四组均未达当轮边缘降低10%的候选门槛；不把它变成所有后续工作的永久停工条件。",
+        "单种子不能证明微小差异稳定；薄结构和遮挡仍过平滑，不能因全局误差下降宣称锐度恢复。",
+        "已导出训练与rank0回执；未重查完整checkpoint字节、全rank日志或远端双写。原始逐窗口值仅rank0两例，不支持全48配对置信区间。"
+      ],
+      "sourceIds": [
+        "v12-results"
+      ],
+      "link": "#findings"
+    },
+    {
+      "id": "v13-quality",
+      "group": "detail-ablation",
+      "title": "v13 · 质量小幅进步，成本取舍明确",
+      "status": "verified_results",
+      "date": "",
+      "conclusion": "Late/Pyramid各1000步，完整48窗口复算与suite一致。Pyramid较Late深度误差降低1.43%、边缘降低.31%、点误差降低1.20%，相对旋转误差增加1.15%。",
+      "metrics": [
+        {
+          "label": "Late AbsRel",
+          "value": 0.068566,
+          "unit": ""
+        },
+        {
+          "label": "Pyramid AbsRel",
+          "value": 0.067585,
+          "unit": ""
+        },
+        {
+          "label": "Pyramid更好的窗口",
+          "value": 32,
+          "unit": "/48"
+        },
+        {
+          "label": "Pyramid更好的场景",
+          "value": 9,
+          "unit": "/12"
+        }
+      ],
+      "table": {
+        "columns": [
+          "方案",
+          "AbsRel↓",
+          "δ1↑",
+          "边缘AbsRel↓",
+          "log梯度MAE↓",
+          "相对旋转°↓",
+          "场景点L1↓"
+        ],
+        "rows": [
+          [
+            "v12 control起点",
+            0.073509,
+            0.958494,
+            0.169798,
+            0.00196145,
+            0.532866,
+            0.036256
+          ],
+          [
+            "Late final1000",
+            0.068566,
+            0.963706,
+            0.166074,
+            0.0019129,
+            0.446221,
+            0.033802
+          ],
+          [
+            "Pyramid final1000",
+            0.067585,
+            0.965228,
+            0.165557,
+            0.00191119,
+            0.451333,
+            0.033395
+          ]
+        ]
+      },
+      "limits": [
+        "置信区间是固定模型/当前场景集合的条件统计，不是多种子稳定性或官方泛化结论。",
+        "没有同预算无旁路续训第三臂，不能把相对父权重全部改善归于新增模块。",
+        "训练导出仅rank0完成/双写回执；独立推理覆盖全部24rank。集群科学指纹63文件、本地62文件差异未逐文件解释。",
+        "前250步短暂回退，500后恢复，750→1000仍改善；best=final1000不等于充分收敛。"
+      ],
+      "sourceIds": [
+        "v13-results"
+      ],
+      "link": "#findings"
+    },
+    {
+      "id": "v13-latency",
+      "group": "detail-ablation",
+      "title": "v13 · 已有真实同步推理计时",
+      "status": "measured",
+      "date": "",
+      "conclusion": "Ascend910B1、torch/torch_npu2.7.1，24个独立SP1副本；每rank每协议3窗口，warmup20、正式100次。表中是72个rank-window P50/P90的中位数。",
+      "metrics": [
+        {
+          "label": "Late双帧P50",
+          "value": 203.38,
+          "unit": "ms"
+        },
+        {
+          "label": "Pyramid双帧P50",
+          "value": 242.09,
+          "unit": "ms"
+        },
+        {
+          "label": "Pyramid双帧延迟增加",
+          "value": 19.04,
+          "unit": "%"
+        },
+        {
+          "label": "双帧推理峰值allocated",
+          "value": 5.75,
+          "unit": "GiB"
+        }
+      ],
+      "table": {
+        "columns": [
+          "模型",
+          "帧数",
+          "P50 ms↓",
+          "P90 ms↓",
+          "独立head剖析 ms",
+          "推理峰值GiB"
+        ],
+        "rows": [
+          [
+            "Late",
+            1,
+            187.66,
+            191.11,
+            74.45,
+            4.67
+          ],
+          [
+            "Pyramid",
+            1,
+            226.86,
+            229.84,
+            112.79,
+            4.67
+          ],
+          [
+            "Late",
+            2,
+            203.38,
+            205.04,
+            80.66,
+            5.75
+          ],
+          [
+            "Pyramid",
+            2,
+            242.09,
+            243.16,
+            119.04,
+            5.75
+          ]
+        ]
+      },
+      "limits": [
+        "范围为驻设备RGB→depth/camera/全分辨率FP32 points；排除IO、解码、H2D、权重加载、质量计算和发布。",
+        "24副本不是一个24帧场景，也不是单场景多卡加速；无DDP前向/SP通信。",
+        "Pyramid为confidence保留原fusion，depth再执行fusion，head差约38.4ms；独立剖析不可相加或除以端到端时延作精确占比。"
+      ],
+      "sourceIds": [
+        "v13-results"
+      ],
+      "link": "#findings"
+    },
+    {
+      "id": "v13-probe",
+      "group": "detail-ablation",
+      "title": "Pyramid诊断 · 近空间常量修正占主导",
+      "status": "verified_diagnostic",
+      "date": "",
+      "conclusion": "固定6个双帧窗口×7次前向，共42次、optimizer_steps=0；24rank完整回执、三节点exit0。即时正贡献很弱，空间shuffle边缘仅增加.00806%，zero-input反而略好。",
+      "metrics": [
+        {
+          "label": "S2 spatial RMS / total RMS",
+          "value": 3.357,
+          "unit": "%"
+        },
+        {
+          "label": "S3 spatial RMS / total RMS",
+          "value": 1.588,
+          "unit": "%"
+        },
+        {
+          "label": "shuffle边缘误差变化",
+          "value": 0.00806,
+          "unit": "%"
+        },
+        {
+          "label": "zero-input边缘误差变化",
+          "value": -0.03575,
+          "unit": "%"
+        }
+      ],
+      "table": {
+        "columns": [
+          "模式",
+          "AbsRel",
+          "边缘AbsRel",
+          "深度变化%",
+          "边缘变化%"
+        ],
+        "rows": [
+          [
+            "normal",
+            0.066911991,
+            0.163978433,
+            0,
+            0
+          ],
+          [
+            "repeat",
+            0.066911991,
+            0.163978433,
+            0,
+            0
+          ],
+          [
+            "skip_off",
+            0.066996114,
+            0.164148055,
+            0.12572,
+            0.10344
+          ],
+          [
+            "zero_input",
+            0.066890214,
+            0.163919813,
+            -0.03255,
+            -0.03575
+          ],
+          [
+            "spatial_shuffle",
+            0.066916463,
+            0.16399165,
+            0.00668,
+            0.00806
+          ],
+          [
+            "bias_only",
+            0.066992516,
+            0.164141023,
+            0.12035,
+            0.09915
+          ],
+          [
+            "feature_only",
+            0.066915534,
+            0.1639851,
+            0.0053,
+            0.00407
+          ]
+        ]
+      },
+      "limits": [
+        "bias_only近skip_off、feature_only近normal；feature_only仍保留上游bias，因此不能说只有末层bias在工作。",
+        "repeat深度变化为0；所有干预camera/extrinsics、intrinsics、confidence变化为0，符合仅干预depth支路的设计。",
+        "结果为6窗口等权均值，不与48窗口像素加权边缘主表混用；24rank副本不是24倍独立样本。",
+        "只验证Pyramid最终权重的即时依赖，不解释完整训练轨迹、不外推Late、不否定所有HR特征。",
+        "下一候选是分离图像无关修正与条件空间残差；尚未实现或自动启动，且不阻塞四帧/SP主线。"
+      ],
+      "sourceIds": [
+        "v13-probe",
+        "v13-results"
+      ],
+      "link": "#findings"
+    },
+    {
+      "id": "v17-main16-final4096",
+      "group": "native-curriculum",
+      "title": "16帧SP8完整模型 · final4096",
+      "date": "2026-11-13",
+      "status": "complete",
+      "steps": 4096,
+      "setting": [
+        {
+          "label": "原生 / 网络输入（宽×高）",
+          "value": "1752×1168 / pad 1792×1216；ScanNet++ rendered mesh GT"
+        },
+        {
+          "label": "训练与验证帧数",
+          "value": "训练16帧；验证1 / 2 / 4 / 8 / 16帧，每协议48窗口 / 12场景"
+        },
+        {
+          "label": "Encoder / patch预算",
+          "value": "FastViTHD S4，stride64；532 patch/帧，对比stride16的8512，16×压缩"
+        },
+        {
+          "label": "Ω 后端",
+          "value": "24 alternating pairs（48 blocks）；保留19个全局交互层"
+        },
+        {
+          "label": "场景与细节模块",
+          "value": "8 Scene Tokens；64-query High-Res Memory；S2/S3 Late skip与S1/S2特征残差"
+        },
+        {
+          "label": "训练策略",
+          "value": "Encoder、Ω与恢复/几何head联合微调；BN统计冻结"
+        },
+        {
+          "label": "并行 / 有效批量",
+          "value": "8节点×8卡；SP8 / DP8 / 累积4；32场景 / 512图像每更新"
+        },
+        {
+          "label": "初始化",
+          "value": "joint4 final1800；并非 joint8 checkpoint 的继续训练"
+        },
+        {
+          "label": "训练峰值容量",
+          "value": "32.281 GiB allocated；reserved 63.861%；SP8训练测量"
+        },
+        {
+          "label": "推理效率",
+          "value": "原生16帧SP1 1142.255ms / 21.168GiB；SP8 240.271ms / 每卡5.804GiB"
+        },
+        {
+          "label": "最终权重身份",
+          "value": "final4096 · SHA256 289986c8b53a1bd8e58d5cccece3dc4a2a0b09923d7a35d7ca8793501e012fb8"
+        }
+      ],
+      "metrics": {
+        "columns": [
+          {
+            "key": "views",
+            "label": "评测帧数"
+          },
+          {
+            "key": "depth",
+            "label": "AbsRel ↓"
+          },
+          {
+            "key": "delta",
+            "label": "δ1 ↑"
+          },
+          {
+            "key": "rotation",
+            "label": "相对旋转 ° ↓"
+          },
+          {
+            "key": "translation",
+            "label": "相对平移 L1 ↓"
+          },
+          {
+            "key": "point",
+            "label": "点 L1 ↓"
+          },
+          {
+            "key": "edge",
+            "label": "边缘 AbsRel ↓"
+          }
+        ],
+        "rows": [
+          {
+            "views": 1,
+            "depth": "0.094",
+            "delta": "0.922",
+            "rotation": "不适用",
+            "translation": "不适用",
+            "point": "0.061",
+            "edge": "0.167"
+          },
+          {
+            "views": 2,
+            "depth": "0.072",
+            "delta": "0.953",
+            "rotation": "1.522",
+            "translation": "0.009",
+            "point": "0.034",
+            "edge": "0.158"
+          },
+          {
+            "views": 4,
+            "depth": "0.058",
+            "delta": "0.966",
+            "rotation": "1.516",
+            "translation": "0.008",
+            "point": "0.031",
+            "edge": "0.153"
+          },
+          {
+            "views": 8,
+            "depth": "0.049",
+            "delta": "0.981",
+            "rotation": "0.364",
+            "translation": "0.004",
+            "point": "0.022",
+            "edge": "0.161"
+          },
+          {
+            "views": 16,
+            "depth": "0.040",
+            "delta": "0.986",
+            "rotation": "0.426",
+            "translation": "0.004",
+            "point": "0.019",
+            "edge": "0.147"
+          }
+        ],
+        "protocol": "final4096；原生1752×1168。各帧数使用各自固定窗口，只能在同一协议内比较模型；跨行不构成帧数消融。",
+        "notes": []
+      },
+      "conclusion": "同16帧协议下，深度误差降低20.095%，相对旋转误差降低45.245%，场景点L1降低21.961%。同旧8帧协议比joint8再改善6.233%的深度误差。",
+      "limits": [
+        "95份全窗口评测已复算；每协议48窗口/12场景，最大聚合差约2.12×10⁻⁷。",
+        "16帧深度45/48窗口、12/12场景改善；相对旋转47/48窗口改善。最后596步深度仍下降1.825%，总体趋缓但尚非完全平台。",
+        "16帧边缘误差总改善2.472%，末段没有一致改善；细杆、轮廓仍可被平滑。单帧深度基本不变。",
+        "即时关闭最后细化残差，16帧深度误差仅相差0.207%；不是关闭全部旁路，也不是独立重训消融。",
+        "只固定一个final4096供主表比较；不按指标分别挑选最佳步。原始精度数字保留在导出数据中。",
+        "本地有rank0完成、review和发布回执；未包含全部64 worker原件及checkpoint载荷，不宣称已在本机重验权重内容。"
+      ],
+      "sourceIds": [
+        "v17-main16-final"
+      ],
+      "link": "#findings"
+    },
+    {
+      "id": "control_dino_native_s3407",
+      "group": "dl3dv-controls",
+      "title": "DINO native · final2000",
+      "date": "2026-11-14",
+      "status": "complete",
+      "steps": 2000,
+      "setting": {
+        "resolution_wh": [
+          448,
+          256
+        ],
+        "train_views": 2,
+        "eval_views": [
+          2,
+          8
+        ],
+        "model": "omega_token_control",
+        "patch_tokens": 448,
+        "loss_weights": {
+          "depth": 1.0,
+          "camera": 1.0,
+          "gradient": 0.1,
+          "point": 0.5
+        },
+        "checkpoint_sha256": "d1283d507fed5d8b27d54451a25864179b6b5bd4e4a9dc66ea5b312ceb4eabc1",
+        "manifest_sha256": "c3d0bc3d0a3d0f15488fbc29b611c53fc47441f022cf08e7c0a7342b0136ec61"
+      },
+      "metrics": {
+        "2v": {
+          "depth_absrel": 0.0761425718665123,
+          "depth_delta1": 0.9459483027458191,
+          "camera_relative_rotation_deg": 0.1785392463207245,
+          "scene_point_l1": 0.036257002502679825,
+          "depth_edge_absrel": 0.3844945150306618
+        },
+        "8v": {
+          "depth_absrel": 0.08266548067331314,
+          "depth_delta1": 0.9492009282112122,
+          "camera_relative_rotation_deg": 0.5760259032249451,
+          "scene_point_l1": 0.035639967769384384,
+          "depth_edge_absrel": 0.730654419911832
+        }
+      },
+      "conclusion": "同预算归因控制；本组三臂全部完成。",
+      "limits": [
+        "DINO native → pool4揭示粗压缩代价；pool4 → FastViT还同时涉及预训练表征和适配差异，不能声称只隔离encoder架构。",
+        "FastViT最后500步2v深度回退1.014%、8v回退2.238%；相机与点L1略有改善。称为固定预算完成，不能认定充分收敛。",
+        "质量协议字段、帧ID、manifest与窗口哈希已一致；深度/边缘是DL3DV伪几何，不与原生ScanNet++ GT拼表。",
+        "不使用混合硬件总体计时算加速比；独立分硬件描述性记录留在证据档案。",
+        "尚未证明简单替换encoder能保精度；最终系统的课程、数据、分辨率和模块改变必须分别消融。"
+      ],
+      "sourceIds": [
+        "paper-controls-20261114"
+      ],
+      "link": "#findings"
+    },
+    {
+      "id": "control_dino_pool4_s3407",
+      "group": "dl3dv-controls",
+      "title": "DINO pool4 · final2000",
+      "date": "2026-11-14",
+      "status": "complete",
+      "steps": 2000,
+      "setting": {
+        "resolution_wh": [
+          448,
+          256
+        ],
+        "train_views": 2,
+        "eval_views": [
+          2,
+          8
+        ],
+        "model": "omega_token_control",
+        "patch_tokens": 28,
+        "loss_weights": {
+          "depth": 1.0,
+          "camera": 1.0,
+          "gradient": 0.1,
+          "point": 0.5
+        },
+        "checkpoint_sha256": "c23c5353f523bb9d602e28cb9cbcd17f9236dea63062149b4107222dd1570cd8",
+        "manifest_sha256": "c3d0bc3d0a3d0f15488fbc29b611c53fc47441f022cf08e7c0a7342b0136ec61"
+      },
+      "metrics": {
+        "2v": {
+          "depth_absrel": 0.13013455271720886,
+          "depth_delta1": 0.8635609149932861,
+          "camera_relative_rotation_deg": 2.1618313789367676,
+          "scene_point_l1": 0.0629601776599884,
+          "depth_edge_absrel": 0.4708554788469046
+        },
+        "8v": {
+          "depth_absrel": 0.14974376559257507,
+          "depth_delta1": 0.8374536037445068,
+          "camera_relative_rotation_deg": 5.1938982009887695,
+          "scene_point_l1": 0.0812610313296318,
+          "depth_edge_absrel": 0.7274008658815159
+        }
+      },
+      "conclusion": "同预算归因控制；本组三臂全部完成。",
+      "limits": [
+        "DINO native → pool4揭示粗压缩代价；pool4 → FastViT还同时涉及预训练表征和适配差异，不能声称只隔离encoder架构。",
+        "FastViT最后500步2v深度回退1.014%、8v回退2.238%；相机与点L1略有改善。称为固定预算完成，不能认定充分收敛。",
+        "质量协议字段、帧ID、manifest与窗口哈希已一致；深度/边缘是DL3DV伪几何，不与原生ScanNet++ GT拼表。",
+        "不使用混合硬件总体计时算加速比；独立分硬件描述性记录留在证据档案。",
+        "尚未证明简单替换encoder能保精度；最终系统的课程、数据、分辨率和模块改变必须分别消融。"
+      ],
+      "sourceIds": [
+        "paper-controls-20261114"
+      ],
+      "link": "#findings"
+    },
+    {
+      "id": "control_fastvit_s4_s3407",
+      "group": "dl3dv-controls",
+      "title": "FastViT S4 · final2000",
+      "date": "2026-11-14",
+      "status": "complete",
+      "steps": 2000,
+      "setting": {
+        "resolution_wh": [
+          448,
+          256
+        ],
+        "train_views": 2,
+        "eval_views": [
+          2,
+          8
+        ],
+        "model": "fastvithd_omega",
+        "patch_tokens": 28,
+        "loss_weights": {
+          "depth": 1.0,
+          "camera": 1.0,
+          "gradient": 0.1,
+          "point": 0.5
+        },
+        "checkpoint_sha256": "6c7d8227f4375c09446f363c390b0046c7efe51f31c5580ea4f6aa8f6133c502",
+        "manifest_sha256": "c3d0bc3d0a3d0f15488fbc29b611c53fc47441f022cf08e7c0a7342b0136ec61"
+      },
+      "metrics": {
+        "2v": {
+          "depth_absrel": 0.21210521459579468,
+          "depth_delta1": 0.7219827175140381,
+          "camera_relative_rotation_deg": 5.494062423706055,
+          "scene_point_l1": 0.10172432661056519,
+          "depth_edge_absrel": 0.6724669382475703
+        },
+        "8v": {
+          "depth_absrel": 0.2996072471141815,
+          "depth_delta1": 0.6196283102035522,
+          "camera_relative_rotation_deg": 19.89164161682129,
+          "scene_point_l1": 0.17710626125335693,
+          "depth_edge_absrel": 0.9449260786043238
+        }
+      },
+      "conclusion": "同预算归因控制；本组三臂全部完成。",
+      "limits": [
+        "DINO native → pool4揭示粗压缩代价；pool4 → FastViT还同时涉及预训练表征和适配差异，不能声称只隔离encoder架构。",
+        "FastViT最后500步2v深度回退1.014%、8v回退2.238%；相机与点L1略有改善。称为固定预算完成，不能认定充分收敛。",
+        "质量协议字段、帧ID、manifest与窗口哈希已一致；深度/边缘是DL3DV伪几何，不与原生ScanNet++ GT拼表。",
+        "不使用混合硬件总体计时算加速比；独立分硬件描述性记录留在证据档案。",
+        "尚未证明简单替换encoder能保精度；最终系统的课程、数据、分辨率和模块改变必须分别消融。"
+      ],
+      "sourceIds": [
+        "paper-controls-20261114"
+      ],
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_16v_ours",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 16帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 16,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.01034104573047649,
+        "camera_relative_rotation_deg": 0.41585327873291855,
+        "camera_translation_direction_deg": 3.628423898632411,
+        "cloud_accuracy_m": 0.02929275003844574,
+        "cloud_chamfer_m": 0.028485046826136062,
+        "cloud_completeness_m": 0.02767734361382639,
+        "cloud_fscore_1cm": 0.27196677189592994,
+        "cloud_fscore_2cm": 0.5660926712172317,
+        "cloud_fscore_5cm": 0.8697933856870055,
+        "cloud_precision_1cm": 0.2519325,
+        "cloud_precision_2cm": 0.5407808333333334,
+        "cloud_precision_5cm": 0.85855625,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.29581416666666666,
+        "cloud_recall_2cm": 0.5947979166666667,
+        "cloud_recall_5cm": 0.8816795833333333,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.026959242226546772,
+        "corresponding_point_l2_m": 0.05316442310121059,
+        "depth_absrel": 0.03721639113901439,
+        "depth_delta1": 0.9856208187062245,
+        "depth_edge_absrel": 0.14338003247440548,
+        "depth_edge_pixels": 256456.91666666666,
+        "depth_log_gradient_mae": 0.001607373705233614,
+        "pose_auc_10": 0.6874659793517034,
+        "pose_auc_20": 0.8278597887474114,
+        "pose_auc_5": 0.4804868820640465,
+        "pose_pairs": 120.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 30638267.354166668
+      },
+      "timing": {
+        "p50_mean_ms": 1142.255042749639,
+        "p90_mean_ms": 1142.7421261647396,
+        "peak_allocated_gib_max": 21.168437004089355,
+        "network_hw": [
+          1216,
+          1792
+        ],
+        "patch_tokens_per_view": 532,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_16v_ours/cell.json",
+        "sha256": "d8813115443cdb8607aa9fece7a96068e13ebcfcab11bd80e807380d15cf371e"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_16v_omega",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 16帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 16,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.16602021228639297,
+        "camera_relative_rotation_deg": 4.617837138555775,
+        "camera_translation_direction_deg": 46.424382889317684,
+        "cloud_accuracy_m": 0.15748842764434481,
+        "cloud_chamfer_m": 0.1608551784655206,
+        "cloud_completeness_m": 0.1642219292866964,
+        "cloud_fscore_1cm": 0.027777126471893895,
+        "cloud_fscore_2cm": 0.07965574594524136,
+        "cloud_fscore_5cm": 0.22362351193682753,
+        "cloud_precision_1cm": 0.022305833333333334,
+        "cloud_precision_2cm": 0.06355916666666667,
+        "cloud_precision_5cm": 0.19391291666666666,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.03784041666666667,
+        "cloud_recall_2cm": 0.11103541666666666,
+        "cloud_recall_5cm": 0.27771,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.1824539034470388,
+        "corresponding_point_l2_m": 0.368548903090705,
+        "depth_absrel": 0.0716990355364951,
+        "depth_delta1": 0.9679331135657524,
+        "depth_edge_absrel": 0.16073555426423156,
+        "depth_edge_pixels": 256456.91666666666,
+        "depth_log_gradient_mae": 0.001890986287706174,
+        "pose_auc_10": 0.04376518942548729,
+        "pose_auc_20": 0.12915389996184123,
+        "pose_auc_5": 0.011919717126819496,
+        "pose_pairs": 120.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 30638267.354166668
+      },
+      "timing": {
+        "p50_mean_ms": 21866.147643746444,
+        "p90_mean_ms": 21950.508198550233,
+        "peak_allocated_gib_max": 15.868720531463623,
+        "network_hw": [
+          1168,
+          1760
+        ],
+        "patch_tokens_per_view": 8030,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_16v_omega/cell.json",
+        "sha256": "f9d5ce453a452d447db70de4745526fb759db4c3ad1c75572f9d0161f4561025"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_16v_da3",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 16帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "failed",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 16,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": null
+      },
+      "metrics": null,
+      "timing": {},
+      "conclusion": "无有效质量与时延；保留失败状态，不纳入比较。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_16v_da3/cell.json",
+        "sha256": "3dd9d019e67158f598a3c3c9bd77bab63a5b5013ce4508e08598c7feef5ec092"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_16v_ours",
+      "group": "paper-matrix",
+      "title": "1314×876 · 16帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 16,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.029833897127767493,
+        "camera_relative_rotation_deg": 0.9203400157771223,
+        "camera_translation_direction_deg": 7.262384282009562,
+        "cloud_accuracy_m": 0.05097194919504832,
+        "cloud_chamfer_m": 0.04929316642628406,
+        "cloud_completeness_m": 0.047614383657519806,
+        "cloud_fscore_1cm": 0.13391955086321758,
+        "cloud_fscore_2cm": 0.32959362036822576,
+        "cloud_fscore_5cm": 0.6731317426565785,
+        "cloud_precision_1cm": 0.11581833333333334,
+        "cloud_precision_2cm": 0.29575083333333335,
+        "cloud_precision_5cm": 0.6484025,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.15949375000000002,
+        "cloud_recall_2cm": 0.3760275,
+        "cloud_recall_5cm": 0.7023295833333334,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.04969607284181827,
+        "corresponding_point_l2_m": 0.09860385116814957,
+        "depth_absrel": 0.05055662679614859,
+        "depth_delta1": 0.9811744533336237,
+        "depth_edge_absrel": 0.14840776552037185,
+        "depth_edge_pixels": 195721.625,
+        "depth_log_gradient_mae": 0.0021830491992849426,
+        "pose_auc_10": 0.45302160118305856,
+        "pose_auc_20": 0.6746299851521984,
+        "pose_auc_5": 0.2230015385524753,
+        "pose_pairs": 120.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 17233855.958333332
+      },
+      "timing": {
+        "p50_mean_ms": 609.0665853698738,
+        "p90_mean_ms": 609.5375839737244,
+        "peak_allocated_gib_max": 9.306607723236084,
+        "network_hw": [
+          896,
+          1344
+        ],
+        "patch_tokens_per_view": 294,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_16v_ours/cell.json",
+        "sha256": "a789da4f22a1bd3a89cbc6a93321512b8e9c4ac7dda37bdcf17324ddfd363d73"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_16v_omega",
+      "group": "paper-matrix",
+      "title": "1314×876 · 16帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 16,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.1327450771537364,
+        "camera_relative_rotation_deg": 3.5395803649982582,
+        "camera_translation_direction_deg": 35.75888784446322,
+        "cloud_accuracy_m": 0.13036978194327317,
+        "cloud_chamfer_m": 0.12807414399820008,
+        "cloud_completeness_m": 0.12577850605312696,
+        "cloud_fscore_1cm": 0.03505499959718878,
+        "cloud_fscore_2cm": 0.10265462621648896,
+        "cloud_fscore_5cm": 0.28708699869933324,
+        "cloud_precision_1cm": 0.02833541666666667,
+        "cloud_precision_2cm": 0.0822175,
+        "cloud_precision_5cm": 0.25109291666666667,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.04704833333333333,
+        "cloud_recall_2cm": 0.14141041666666668,
+        "cloud_recall_5cm": 0.3469275,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.1430869578476587,
+        "corresponding_point_l2_m": 0.2888135986867098,
+        "depth_absrel": 0.06188074069638841,
+        "depth_delta1": 0.9743404084429828,
+        "depth_edge_absrel": 0.14916503171341547,
+        "depth_edge_pixels": 195721.625,
+        "depth_log_gradient_mae": 0.0023596045001203106,
+        "pose_auc_10": 0.07481590224904101,
+        "pose_auc_20": 0.1892253989194547,
+        "pose_auc_5": 0.020093983037453106,
+        "pose_pairs": 120.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 17233855.958333332
+      },
+      "timing": {
+        "p50_mean_ms": 8625.400632619858,
+        "p90_mean_ms": 8633.463266922627,
+        "peak_allocated_gib_max": 10.865128517150879,
+        "network_hw": [
+          880,
+          1328
+        ],
+        "patch_tokens_per_view": 4565,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_16v_omega/cell.json",
+        "sha256": "5197209631d8bcea283c5b062258300927b7d57e9973d0c5bec585bd84cd103f"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_16v_da3",
+      "group": "paper-matrix",
+      "title": "1314×876 · 16帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 16,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.039536440665804355,
+        "camera_relative_rotation_deg": 1.7733330122290747,
+        "camera_translation_direction_deg": 10.171455147306975,
+        "cloud_accuracy_m": 0.06059464975114853,
+        "cloud_chamfer_m": 0.055024837503033386,
+        "cloud_completeness_m": 0.049455025254918246,
+        "cloud_fscore_1cm": 0.10008958795834229,
+        "cloud_fscore_2cm": 0.28115949016,
+        "cloud_fscore_5cm": 0.6348319706321612,
+        "cloud_precision_1cm": 0.08076666666666667,
+        "cloud_precision_2cm": 0.23031541666666666,
+        "cloud_precision_5cm": 0.5733954166666667,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.13442583333333333,
+        "cloud_recall_2cm": 0.36446333333333336,
+        "cloud_recall_5cm": 0.7182029166666667,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.06181911650917118,
+        "corresponding_point_l2_m": 0.12538500902466823,
+        "depth_absrel": 0.05191522682819893,
+        "depth_delta1": 0.9783178202849495,
+        "depth_edge_absrel": 0.1436768642556275,
+        "depth_edge_pixels": 195721.625,
+        "depth_log_gradient_mae": 0.0022455917954323124,
+        "pose_auc_10": 0.33448921909072343,
+        "pose_auc_20": 0.5648751815764664,
+        "pose_auc_5": 0.14520058537662833,
+        "pose_pairs": 120.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 17233855.958333332
+      },
+      "timing": {
+        "p50_mean_ms": 16668.844981177244,
+        "p90_mean_ms": 16684.897858591285,
+        "peak_allocated_gib_max": 31.98785400390625,
+        "network_hw": [
+          882,
+          1316
+        ],
+        "patch_tokens_per_view": 5922,
+        "prefix_tokens_per_view": null
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_16v_da3/cell.json",
+        "sha256": "7a5de0e5665a380f34483d52d934b54ea561947f8a27669ff9e48839b0e65b4b"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_8v_ours",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 8帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 8,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.00805320392074645,
+        "camera_relative_rotation_deg": 0.36450096363416407,
+        "camera_translation_direction_deg": 5.87970454084022,
+        "cloud_accuracy_m": 0.033472488903091756,
+        "cloud_chamfer_m": 0.03350168227561682,
+        "cloud_completeness_m": 0.03353087564814188,
+        "cloud_fscore_1cm": 0.26894676082510355,
+        "cloud_fscore_2cm": 0.5274028923015885,
+        "cloud_fscore_5cm": 0.824929306004316,
+        "cloud_precision_1cm": 0.2507554166666667,
+        "cloud_precision_2cm": 0.5047566666666666,
+        "cloud_precision_5cm": 0.8155045833333333,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.2906066666666667,
+        "cloud_recall_2cm": 0.55362875,
+        "cloud_recall_5cm": 0.8350366666666668,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.032851528115646046,
+        "corresponding_point_l2_m": 0.06400397302932206,
+        "depth_absrel": 0.045072913885261606,
+        "depth_delta1": 0.978772976131936,
+        "depth_edge_absrel": 0.15771934589955985,
+        "depth_edge_pixels": 136919.54166666666,
+        "depth_log_gradient_mae": 0.0017225218830235686,
+        "pose_auc_10": 0.5611890782494666,
+        "pose_auc_20": 0.7415572075052622,
+        "pose_auc_5": 0.34355227271852967,
+        "pose_pairs": 28.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 15365037.0625
+      },
+      "timing": {
+        "p50_mean_ms": 557.9344662837684,
+        "p90_mean_ms": 558.3949867635965,
+        "peak_allocated_gib_max": 12.386974334716797,
+        "network_hw": [
+          1216,
+          1792
+        ],
+        "patch_tokens_per_view": 532,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_8v_ours/cell.json",
+        "sha256": "686232ed55749aa5beb3dabc3b4015f335ca5faa82d4d90cb9d8f3dff3b7e306"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_8v_omega",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 8帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 8,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.0976796156459158,
+        "camera_relative_rotation_deg": 3.0471931878769882,
+        "camera_translation_direction_deg": 51.308320998451116,
+        "cloud_accuracy_m": 0.15065738052124047,
+        "cloud_chamfer_m": 0.16083580973486955,
+        "cloud_completeness_m": 0.17101423894849865,
+        "cloud_fscore_1cm": 0.030028744822814386,
+        "cloud_fscore_2cm": 0.0830614070204071,
+        "cloud_fscore_5cm": 0.23731051408019818,
+        "cloud_precision_1cm": 0.026363333333333332,
+        "cloud_precision_2cm": 0.0717575,
+        "cloud_precision_5cm": 0.22032666666666667,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.035860833333333335,
+        "cloud_recall_2cm": 0.10377416666666667,
+        "cloud_recall_5cm": 0.2692645833333333,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.1670848113353934,
+        "corresponding_point_l2_m": 0.3409671384310751,
+        "depth_absrel": 0.0772509608094564,
+        "depth_delta1": 0.9551614622731325,
+        "depth_edge_absrel": 0.17231683405995432,
+        "depth_edge_pixels": 136919.54166666666,
+        "depth_log_gradient_mae": 0.002006116495013962,
+        "pose_auc_10": 0.04773654800713357,
+        "pose_auc_20": 0.12413097261103506,
+        "pose_auc_5": 0.013536443219221506,
+        "pose_pairs": 28.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 15365037.0625
+      },
+      "timing": {
+        "p50_mean_ms": 7179.702449124306,
+        "p90_mean_ms": 7186.689369229134,
+        "peak_allocated_gib_max": 13.413642406463623,
+        "network_hw": [
+          1168,
+          1760
+        ],
+        "patch_tokens_per_view": 8030,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_8v_omega/cell.json",
+        "sha256": "f0c98b98e947eed83b62f6a08020335117c7794e65729b92e238a52e925b364f"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_8v_da3",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 8帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "capacity_limit",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 8,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": null
+      },
+      "metrics": null,
+      "timing": {},
+      "conclusion": "无有效质量与时延；保留失败状态，不纳入比较。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_8v_da3/cell.json",
+        "sha256": "59460f33066406ca08e2092bea852dd48c004232e1509fcba1879d5c5e7a32bf"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_16v_ours",
+      "group": "paper-matrix",
+      "title": "876×584 · 16帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 16,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.07015054495755856,
+        "camera_relative_rotation_deg": 2.0506592304286544,
+        "camera_translation_direction_deg": 16.809087980935335,
+        "cloud_accuracy_m": 0.10052939840739071,
+        "cloud_chamfer_m": 0.09867568492355346,
+        "cloud_completeness_m": 0.09682197143971623,
+        "cloud_fscore_1cm": 0.0615802323089572,
+        "cloud_fscore_2cm": 0.16213781593888246,
+        "cloud_fscore_5cm": 0.38618631333375825,
+        "cloud_precision_1cm": 0.05011666666666667,
+        "cloud_precision_2cm": 0.13407958333333334,
+        "cloud_precision_5cm": 0.35017875,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.08055458333333333,
+        "cloud_recall_2cm": 0.20815208333333335,
+        "cloud_recall_5cm": 0.438825,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.10452861958292438,
+        "corresponding_point_l2_m": 0.2086940002339224,
+        "depth_absrel": 0.08506340678242087,
+        "depth_delta1": 0.9506270940594205,
+        "depth_edge_absrel": 0.1669433220069242,
+        "depth_edge_pixels": 127504.5,
+        "depth_log_gradient_mae": 0.0029951878586555575,
+        "pose_auc_10": 0.1776017949348936,
+        "pose_auc_20": 0.3957625639669837,
+        "pose_auc_5": 0.05358199985152293,
+        "pose_pairs": 120.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 7659384.666666667
+      },
+      "timing": {
+        "p50_mean_ms": 289.1405552800279,
+        "p90_mean_ms": 289.51043086126447,
+        "peak_allocated_gib_max": 5.089337348937988,
+        "network_hw": [
+          640,
+          896
+        ],
+        "patch_tokens_per_view": 140,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_16v_ours/cell.json",
+        "sha256": "99cb85b9396f99c5a7e6d51d9dc3eb7bf2706724d9423e7256e86d27a9c387ed"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_16v_omega",
+      "group": "paper-matrix",
+      "title": "876×584 · 16帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 16,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.10787592745891351,
+        "camera_relative_rotation_deg": 2.596034450960788,
+        "camera_translation_direction_deg": 27.888198781076877,
+        "cloud_accuracy_m": 0.12108821088649634,
+        "cloud_chamfer_m": 0.12081509731690539,
+        "cloud_completeness_m": 0.12054198374731447,
+        "cloud_fscore_1cm": 0.03484666490529064,
+        "cloud_fscore_2cm": 0.10307397994680685,
+        "cloud_fscore_5cm": 0.2960483619878453,
+        "cloud_precision_1cm": 0.029824166666666665,
+        "cloud_precision_2cm": 0.08558333333333333,
+        "cloud_precision_5cm": 0.26655416666666665,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.04313333333333333,
+        "cloud_recall_2cm": 0.1336225,
+        "cloud_recall_5cm": 0.34052041666666666,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.12482361614414311,
+        "corresponding_point_l2_m": 0.2521797227386718,
+        "depth_absrel": 0.05200338783717171,
+        "depth_delta1": 0.9793955056810871,
+        "depth_edge_absrel": 0.13987985635172132,
+        "depth_edge_pixels": 127504.5,
+        "depth_log_gradient_mae": 0.0029800253242595336,
+        "pose_auc_10": 0.11821723729618065,
+        "pose_auc_20": 0.2612108649198587,
+        "pose_auc_5": 0.04189516186715986,
+        "pose_pairs": 120.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 7659384.666666667
+      },
+      "timing": {
+        "p50_mean_ms": 2506.0829661088064,
+        "p90_mean_ms": 2508.6939838016406,
+        "peak_allocated_gib_max": 7.213593482971191,
+        "network_hw": [
+          592,
+          880
+        ],
+        "patch_tokens_per_view": 2035,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_16v_omega/cell.json",
+        "sha256": "885aa009e6495efa764a6b990fbcf437452efbe2a68d8ef241a50be8db3d28ad"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_16v_da3",
+      "group": "paper-matrix",
+      "title": "876×584 · 16帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 16,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.03013605020107064,
+        "camera_relative_rotation_deg": 1.0794526478925757,
+        "camera_translation_direction_deg": 7.959997804772165,
+        "cloud_accuracy_m": 0.061709275063963294,
+        "cloud_chamfer_m": 0.05326166970286933,
+        "cloud_completeness_m": 0.04481406434177537,
+        "cloud_fscore_1cm": 0.09897629693701121,
+        "cloud_fscore_2cm": 0.28285272133913814,
+        "cloud_fscore_5cm": 0.6374211981886312,
+        "cloud_precision_1cm": 0.08161625,
+        "cloud_precision_2cm": 0.23560208333333332,
+        "cloud_precision_5cm": 0.5694983333333333,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.1280475,
+        "cloud_recall_2cm": 0.3604058333333333,
+        "cloud_recall_5cm": 0.7379133333333333,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.05680894682476124,
+        "corresponding_point_l2_m": 0.1162680239716639,
+        "depth_absrel": 0.04762642948475492,
+        "depth_delta1": 0.9799969794812623,
+        "depth_edge_absrel": 0.13492732606143482,
+        "depth_edge_pixels": 127504.5,
+        "depth_log_gradient_mae": 0.0029468503842271098,
+        "pose_auc_10": 0.4282111529255849,
+        "pose_auc_20": 0.6414829818767496,
+        "pose_auc_5": 0.22167545815501896,
+        "pose_pairs": 120.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 7659384.666666667
+      },
+      "timing": {
+        "p50_mean_ms": 4589.001872984227,
+        "p90_mean_ms": 4600.5358744063415,
+        "peak_allocated_gib_max": 17.122581005096436,
+        "network_hw": [
+          588,
+          882
+        ],
+        "patch_tokens_per_view": 2646,
+        "prefix_tokens_per_view": null
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_16v_da3/cell.json",
+        "sha256": "40f8fb14cde7ae1d6a8c8a2a5b02577e5838db4d18820b46761e83938aef65ff"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_8v_ours",
+      "group": "paper-matrix",
+      "title": "1314×876 · 8帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 8,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.01889407283351189,
+        "camera_relative_rotation_deg": 0.7181509806485962,
+        "camera_translation_direction_deg": 10.439598613281516,
+        "cloud_accuracy_m": 0.050412998131328705,
+        "cloud_chamfer_m": 0.050643572067800464,
+        "cloud_completeness_m": 0.05087414600427223,
+        "cloud_fscore_1cm": 0.1301992008459303,
+        "cloud_fscore_2cm": 0.331093955928012,
+        "cloud_fscore_5cm": 0.675314491286413,
+        "cloud_precision_1cm": 0.11460416666666667,
+        "cloud_precision_2cm": 0.30156375,
+        "cloud_precision_5cm": 0.6582666666666667,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.15147291666666665,
+        "cloud_recall_2cm": 0.369305,
+        "cloud_recall_5cm": 0.6952237499999999,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.050301390478771364,
+        "corresponding_point_l2_m": 0.0989591812747707,
+        "depth_absrel": 0.059960424827654756,
+        "depth_delta1": 0.9703524823676987,
+        "depth_edge_absrel": 0.16540788317301183,
+        "depth_edge_pixels": 104542.58333333333,
+        "depth_log_gradient_mae": 0.0023407779399361897,
+        "pose_auc_10": 0.3444396212802552,
+        "pose_auc_20": 0.570304328201621,
+        "pose_auc_5": 0.15865137212025324,
+        "pose_pairs": 28.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 8642744.145833334
+      },
+      "timing": {
+        "p50_mean_ms": 307.6990608115011,
+        "p90_mean_ms": 308.00657473409956,
+        "peak_allocated_gib_max": 6.456518650054932,
+        "network_hw": [
+          896,
+          1344
+        ],
+        "patch_tokens_per_view": 294,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_8v_ours/cell.json",
+        "sha256": "ac059709050cb1a7f505541d00d02147994eb9c9e5447f5a02d91ecfc37d8647"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_8v_omega",
+      "group": "paper-matrix",
+      "title": "1314×876 · 8帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 8,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.08145170913377485,
+        "camera_relative_rotation_deg": 2.378357527813184,
+        "camera_translation_direction_deg": 42.2859243550629,
+        "cloud_accuracy_m": 0.12847637793809913,
+        "cloud_chamfer_m": 0.1328091258516971,
+        "cloud_completeness_m": 0.13714187376529507,
+        "cloud_fscore_1cm": 0.036730784015178694,
+        "cloud_fscore_2cm": 0.10162965399096957,
+        "cloud_fscore_5cm": 0.2789910671935319,
+        "cloud_precision_1cm": 0.03219958333333333,
+        "cloud_precision_2cm": 0.08823458333333334,
+        "cloud_precision_5cm": 0.25783249999999996,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.043650416666666664,
+        "cloud_recall_2cm": 0.12330041666666668,
+        "cloud_recall_5cm": 0.3135395833333333,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.1357008226308226,
+        "corresponding_point_l2_m": 0.27672857500293446,
+        "depth_absrel": 0.0689786564902411,
+        "depth_delta1": 0.9674156155633109,
+        "depth_edge_absrel": 0.16724488531470705,
+        "depth_edge_pixels": 104542.58333333333,
+        "depth_log_gradient_mae": 0.0024971679203354765,
+        "pose_auc_10": 0.07569116138809473,
+        "pose_auc_20": 0.1699632439956714,
+        "pose_auc_5": 0.02482971070616452,
+        "pose_pairs": 28.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 8642744.145833334
+      },
+      "timing": {
+        "p50_mean_ms": 3046.9095578773704,
+        "p90_mean_ms": 3050.873834131562,
+        "peak_allocated_gib_max": 9.467820644378662,
+        "network_hw": [
+          880,
+          1328
+        ],
+        "patch_tokens_per_view": 4565,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_8v_omega/cell.json",
+        "sha256": "e2d38f2517f7a9589a1c7913c5d6ba729edfb749be0f28fffbd27a3088e387cc"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_8v_da3",
+      "group": "paper-matrix",
+      "title": "1314×876 · 8帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 8,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.033768248053747126,
+        "camera_relative_rotation_deg": 1.3096613153062642,
+        "camera_translation_direction_deg": 18.785587335730234,
+        "cloud_accuracy_m": 0.07080002634422874,
+        "cloud_chamfer_m": 0.06776459110935547,
+        "cloud_completeness_m": 0.0647291558744822,
+        "cloud_fscore_1cm": 0.0919610255423438,
+        "cloud_fscore_2cm": 0.24278656574035049,
+        "cloud_fscore_5cm": 0.5593532592026319,
+        "cloud_precision_1cm": 0.0767825,
+        "cloud_precision_2cm": 0.20657041666666667,
+        "cloud_precision_5cm": 0.5166904166666667,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.11565458333333334,
+        "cloud_recall_2cm": 0.29835208333333335,
+        "cloud_recall_5cm": 0.6167066666666666,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.07147582316144815,
+        "corresponding_point_l2_m": 0.14654156476288496,
+        "depth_absrel": 0.05879541830707546,
+        "depth_delta1": 0.9753190335009263,
+        "depth_edge_absrel": 0.15543137570903523,
+        "depth_edge_pixels": 104542.58333333333,
+        "depth_log_gradient_mae": 0.002410727253091207,
+        "pose_auc_10": 0.20643447164404802,
+        "pose_auc_20": 0.3875792269268914,
+        "pose_auc_5": 0.08664836719359013,
+        "pose_pairs": 28.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 8642744.145833334
+      },
+      "timing": {
+        "p50_mean_ms": 5895.997223622544,
+        "p90_mean_ms": 5903.271858220978,
+        "peak_allocated_gib_max": 27.285730838775635,
+        "network_hw": [
+          882,
+          1316
+        ],
+        "patch_tokens_per_view": 5922,
+        "prefix_tokens_per_view": null
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_8v_da3/cell.json",
+        "sha256": "db2a16d0d1aa1fda9ff695d9a16bcdfd2fb00dfdd86fee8f18685091c7aee3c8"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_4v_ours",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 4帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 4,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.020590540451847453,
+        "camera_relative_rotation_deg": 0.9930659703830454,
+        "camera_translation_direction_deg": 8.060246203084345,
+        "cloud_accuracy_m": 0.047607211926586616,
+        "cloud_chamfer_m": 0.04733692494611282,
+        "cloud_completeness_m": 0.04706663796563903,
+        "cloud_fscore_1cm": 0.23312766075686728,
+        "cloud_fscore_2cm": 0.46462918380633544,
+        "cloud_fscore_5cm": 0.7595185160478631,
+        "cloud_precision_1cm": 0.21861624999999998,
+        "cloud_precision_2cm": 0.4489495833333333,
+        "cloud_precision_5cm": 0.7541483333333333,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.25018083333333335,
+        "cloud_recall_2cm": 0.4821695833333333,
+        "cloud_recall_5cm": 0.76574375,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.04638180130359157,
+        "corresponding_point_l2_m": 0.09108773762569933,
+        "depth_absrel": 0.05435187619295129,
+        "depth_delta1": 0.966313688187035,
+        "depth_edge_absrel": 0.17036177412073053,
+        "depth_edge_pixels": 65182.020833333336,
+        "depth_log_gradient_mae": 0.0015889613534366019,
+        "pose_auc_10": 0.4495722736325853,
+        "pose_auc_20": 0.6546208254594836,
+        "pose_auc_5": 0.250849847453636,
+        "pose_pairs": 6.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 7665049.8125
+      },
+      "timing": {
+        "p50_mean_ms": 317.00498356076423,
+        "p90_mean_ms": 317.3619954381138,
+        "peak_allocated_gib_max": 7.9974188804626465,
+        "network_hw": [
+          1216,
+          1792
+        ],
+        "patch_tokens_per_view": 532,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_4v_ours/cell.json",
+        "sha256": "3fa83bedd410afe0154bb62746250805bef47c0ac85b404a21b58473924bcf1b"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_4v_omega",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 4帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 4,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.08286996469652384,
+        "camera_relative_rotation_deg": 2.8663147695624924,
+        "camera_translation_direction_deg": 47.262948000175605,
+        "cloud_accuracy_m": 0.13941132972473974,
+        "cloud_chamfer_m": 0.155599101934561,
+        "cloud_completeness_m": 0.1717868741443823,
+        "cloud_fscore_1cm": 0.03291059371751349,
+        "cloud_fscore_2cm": 0.09344166453296086,
+        "cloud_fscore_5cm": 0.25452281008042904,
+        "cloud_precision_1cm": 0.0300325,
+        "cloud_precision_2cm": 0.0846925,
+        "cloud_precision_5cm": 0.24901333333333334,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.037372499999999996,
+        "cloud_recall_2cm": 0.10828125,
+        "cloud_recall_5cm": 0.27231374999999997,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.16154511553576797,
+        "corresponding_point_l2_m": 0.330156818826956,
+        "depth_absrel": 0.07649698809146036,
+        "depth_delta1": 0.9507288701845601,
+        "depth_edge_absrel": 0.18234383409471733,
+        "depth_edge_pixels": 65182.020833333336,
+        "depth_log_gradient_mae": 0.001867085916402833,
+        "pose_auc_10": 0.041481704615096794,
+        "pose_auc_20": 0.1524494678297632,
+        "pose_auc_5": 0.008535905105756279,
+        "pose_pairs": 6.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 7665049.8125
+      },
+      "timing": {
+        "p50_mean_ms": 3133.28354449186,
+        "p90_mean_ms": 3136.177617695648,
+        "peak_allocated_gib_max": 8.841713428497314,
+        "network_hw": [
+          1168,
+          1760
+        ],
+        "patch_tokens_per_view": 8030,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_4v_omega/cell.json",
+        "sha256": "7f2acba6814e0ead8fbedd1acb0b836b6019149165b4e64eabeed53048aee8bb"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_4v_da3",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 4帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 4,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.0647302823877766,
+        "camera_relative_rotation_deg": 4.385872298857026,
+        "camera_translation_direction_deg": 38.59468506057407,
+        "cloud_accuracy_m": 0.17285506381888116,
+        "cloud_chamfer_m": 0.2241154397528163,
+        "cloud_completeness_m": 0.27537581568675146,
+        "cloud_fscore_1cm": 0.026199979008497284,
+        "cloud_fscore_2cm": 0.06716430657393622,
+        "cloud_fscore_5cm": 0.17122488486982093,
+        "cloud_precision_1cm": 0.02619625,
+        "cloud_precision_2cm": 0.0710475,
+        "cloud_precision_5cm": 0.19571000000000002,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.027315416666666665,
+        "cloud_recall_2cm": 0.06788541666666667,
+        "cloud_recall_5cm": 0.16166583333333334,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.20795134025974385,
+        "corresponding_point_l2_m": 0.43150435990977215,
+        "depth_absrel": 0.08998626979379619,
+        "depth_delta1": 0.9306371841915033,
+        "depth_edge_absrel": 0.17897220443081863,
+        "depth_edge_pixels": 65182.020833333336,
+        "depth_log_gradient_mae": 0.001636385792447807,
+        "pose_auc_10": 0.03847519189352338,
+        "pose_auc_20": 0.16043325140588433,
+        "pose_auc_5": 0.004221642073217182,
+        "pose_pairs": 6.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 7665049.8125
+      },
+      "timing": {
+        "p50_mean_ms": 5534.74277589703,
+        "p90_mean_ms": 5545.169278292451,
+        "peak_allocated_gib_max": 25.911763191223145,
+        "network_hw": [
+          1176,
+          1764
+        ],
+        "patch_tokens_per_view": 10584,
+        "prefix_tokens_per_view": null
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_4v_da3/cell.json",
+        "sha256": "9c81752325d4a231858783d5a8544b6ba18870a931ba8fd9217c6ee7b7945615"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_2v_ours",
+      "group": "paper-matrix",
+      "title": "876×584 · 2帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 2,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.03478482590151701,
+        "camera_relative_rotation_deg": 3.0566727102312092,
+        "camera_translation_direction_deg": 30.950281699247554,
+        "cloud_accuracy_m": 0.09847353759007173,
+        "cloud_chamfer_m": 0.10571745350485008,
+        "cloud_completeness_m": 0.11296136941962842,
+        "cloud_fscore_1cm": 0.062051380750020646,
+        "cloud_fscore_2cm": 0.1564475552539261,
+        "cloud_fscore_5cm": 0.3863132653894099,
+        "cloud_precision_1cm": 0.05867083333333333,
+        "cloud_precision_2cm": 0.152265,
+        "cloud_precision_5cm": 0.39691000000000004,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.0667025,
+        "cloud_recall_2cm": 0.16293333333333335,
+        "cloud_recall_5cm": 0.3792716666666667,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.09758736138467328,
+        "corresponding_point_l2_m": 0.1932913854458527,
+        "depth_absrel": 0.11210962527423561,
+        "depth_delta1": 0.9023711806538279,
+        "depth_edge_absrel": 0.19775439409105713,
+        "depth_edge_pixels": 16079.208333333334,
+        "depth_log_gradient_mae": 0.0029755108664305716,
+        "pose_auc_10": 0.06878828646845155,
+        "pose_auc_20": 0.18362123910856498,
+        "pose_auc_5": 0.016452184016528263,
+        "pose_pairs": 1.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 958064.625
+      },
+      "timing": {
+        "p50_mean_ms": 150.9716500295326,
+        "p90_mean_ms": 154.49371612921823,
+        "peak_allocated_gib_max": 3.8818283081054688,
+        "network_hw": [
+          640,
+          896
+        ],
+        "patch_tokens_per_view": 140,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_2v_ours/cell.json",
+        "sha256": "be76222751a92c6a839c337c711fc8135e118f1094c0398c7df42262d6e4076d"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_2v_omega",
+      "group": "paper-matrix",
+      "title": "876×584 · 2帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 2,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.031894847005016866,
+        "camera_relative_rotation_deg": 2.415357246259382,
+        "camera_translation_direction_deg": 38.8514351949029,
+        "cloud_accuracy_m": 0.11923694147013043,
+        "cloud_chamfer_m": 0.13123547369326097,
+        "cloud_completeness_m": 0.14323400591639146,
+        "cloud_fscore_1cm": 0.037956137692067446,
+        "cloud_fscore_2cm": 0.10257612269265658,
+        "cloud_fscore_5cm": 0.2749596479825696,
+        "cloud_precision_1cm": 0.03758625,
+        "cloud_precision_2cm": 0.10426708333333333,
+        "cloud_precision_5cm": 0.29060125,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.038886250000000004,
+        "cloud_recall_2cm": 0.10280125,
+        "cloud_recall_5cm": 0.2651791666666667,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.11887422956942346,
+        "corresponding_point_l2_m": 0.24630019790844074,
+        "depth_absrel": 0.07043594842427986,
+        "depth_delta1": 0.9649746635666002,
+        "depth_edge_absrel": 0.16410554760961496,
+        "depth_edge_pixels": 16079.208333333334,
+        "depth_log_gradient_mae": 0.0029313685832560413,
+        "pose_auc_10": 0.10111198423912776,
+        "pose_auc_20": 0.234050850848313,
+        "pose_auc_5": 0.024664160257208,
+        "pose_pairs": 1.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 958064.625
+      },
+      "timing": {
+        "p50_mean_ms": 397.6445090083871,
+        "p90_mean_ms": 397.9796580824768,
+        "peak_allocated_gib_max": 4.845882415771484,
+        "network_hw": [
+          592,
+          880
+        ],
+        "patch_tokens_per_view": 2035,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_2v_omega/cell.json",
+        "sha256": "f25d945d209b9ff5e78b126c43d9d7f25ced748004678e1cbe428b82b9b0c27a"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_2v_da3",
+      "group": "paper-matrix",
+      "title": "876×584 · 2帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 2,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.02158446032472369,
+        "camera_relative_rotation_deg": 1.903710672160133,
+        "camera_translation_direction_deg": 27.271398092424658,
+        "cloud_accuracy_m": 0.09528004381391908,
+        "cloud_chamfer_m": 0.0987368705308194,
+        "cloud_completeness_m": 0.1021936972477197,
+        "cloud_fscore_1cm": 0.08074053945300048,
+        "cloud_fscore_2cm": 0.19827386621785628,
+        "cloud_fscore_5cm": 0.45686238055645645,
+        "cloud_precision_1cm": 0.07703791666666666,
+        "cloud_precision_2cm": 0.19168041666666666,
+        "cloud_precision_5cm": 0.46199166666666663,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.08543374999999999,
+        "cloud_recall_2cm": 0.2069133333333333,
+        "cloud_recall_5cm": 0.45627541666666666,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.0881804919740085,
+        "corresponding_point_l2_m": 0.18186555312290453,
+        "depth_absrel": 0.06393038838375853,
+        "depth_delta1": 0.966920658906809,
+        "depth_edge_absrel": 0.15861826479317137,
+        "depth_edge_pixels": 16079.208333333334,
+        "depth_log_gradient_mae": 0.0028890137933774477,
+        "pose_auc_10": 0.19750646414992593,
+        "pose_auc_20": 0.34403986076292953,
+        "pose_auc_5": 0.12297073443072881,
+        "pose_pairs": 1.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 958064.625
+      },
+      "timing": {
+        "p50_mean_ms": 279.9475026986329,
+        "p90_mean_ms": 281.49520295264665,
+        "peak_allocated_gib_max": 7.962209224700928,
+        "network_hw": [
+          588,
+          882
+        ],
+        "patch_tokens_per_view": 2646,
+        "prefix_tokens_per_view": null
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_2v_da3/cell.json",
+        "sha256": "13c3b92f2218be84872e02ef1a9e9db9b42e42467ec007cd8916b7e51469ecc3"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_1v_ours",
+      "group": "paper-matrix",
+      "title": "876×584 · 1帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 1,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 3.944219274229256e-16,
+        "camera_relative_rotation_deg": null,
+        "camera_translation_direction_deg": null,
+        "cloud_accuracy_m": 0.10044747908363834,
+        "cloud_chamfer_m": 0.1140078901361359,
+        "cloud_completeness_m": 0.12756830118863347,
+        "cloud_fscore_1cm": 0.053597426923033216,
+        "cloud_fscore_2cm": 0.13202560808438088,
+        "cloud_fscore_5cm": 0.34378900141561447,
+        "cloud_precision_1cm": 0.06034208333333333,
+        "cloud_precision_2cm": 0.14973083333333334,
+        "cloud_precision_5cm": 0.38079208333333336,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.04860041666666667,
+        "cloud_recall_2cm": 0.11943541666666667,
+        "cloud_recall_5cm": 0.31618666666666667,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.10066925394900635,
+        "corresponding_point_l2_m": 0.20064658381912878,
+        "depth_absrel": 0.11986768389195822,
+        "depth_delta1": 0.8928495553603569,
+        "depth_edge_absrel": 0.1975976796570316,
+        "depth_edge_pixels": 7973.125,
+        "depth_log_gradient_mae": 0.002916172407650271,
+        "pose_auc_10": null,
+        "pose_auc_20": null,
+        "pose_auc_5": null,
+        "pose_pairs": 0.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 480253.0416666667
+      },
+      "timing": {
+        "p50_mean_ms": 149.95950950833503,
+        "p90_mean_ms": 153.13246295845602,
+        "peak_allocated_gib_max": 3.748347759246826,
+        "network_hw": [
+          640,
+          896
+        ],
+        "patch_tokens_per_view": 140,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_1v_ours/cell.json",
+        "sha256": "736c03df6f71393481ae1cdf3ea5fab222f9fe8a5aa13c9a3552d4a76410fdb8"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_1v_omega",
+      "group": "paper-matrix",
+      "title": "876×584 · 1帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 1,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 3.9440473414890837e-16,
+        "camera_relative_rotation_deg": null,
+        "camera_translation_direction_deg": null,
+        "cloud_accuracy_m": 0.14542538879800007,
+        "cloud_chamfer_m": 0.18228397288557016,
+        "cloud_completeness_m": 0.21914255697314022,
+        "cloud_fscore_1cm": 0.028776204785632146,
+        "cloud_fscore_2cm": 0.07171180881371043,
+        "cloud_fscore_5cm": 0.18570068963746514,
+        "cloud_precision_1cm": 0.03443541666666667,
+        "cloud_precision_2cm": 0.09054666666666666,
+        "cloud_precision_5cm": 0.23485291666666666,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.025040416666666666,
+        "cloud_recall_2cm": 0.06002833333333333,
+        "cloud_recall_5cm": 0.15550125,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.14789285176682643,
+        "corresponding_point_l2_m": 0.3327229606972332,
+        "depth_absrel": 0.07812023086469753,
+        "depth_delta1": 0.9560645303844081,
+        "depth_edge_absrel": 0.1652621968202475,
+        "depth_edge_pixels": 7973.125,
+        "depth_log_gradient_mae": 0.0028400716842146953,
+        "pose_auc_10": null,
+        "pose_auc_20": null,
+        "pose_auc_5": null,
+        "pose_pairs": 0.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 480253.0416666667
+      },
+      "timing": {
+        "p50_mean_ms": 358.4887032338884,
+        "p90_mean_ms": 361.6175331582781,
+        "peak_allocated_gib_max": 4.553995609283447,
+        "network_hw": [
+          592,
+          880
+        ],
+        "patch_tokens_per_view": 2035,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_1v_omega/cell.json",
+        "sha256": "382dc364cc6890563a2f7fa5df0e2d3f5b47ec9089f3002f96d5f4cb2ae70e22"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_1v_da3",
+      "group": "paper-matrix",
+      "title": "876×584 · 1帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 1,
+        "hardware": {
+          "Ascend910B1": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 3.9442270206271637e-16,
+        "camera_relative_rotation_deg": null,
+        "camera_translation_direction_deg": null,
+        "cloud_accuracy_m": 0.1113768514134567,
+        "cloud_chamfer_m": 0.1367142048640778,
+        "cloud_completeness_m": 0.1620515583146989,
+        "cloud_fscore_1cm": 0.05813733409281232,
+        "cloud_fscore_2cm": 0.1334654316067501,
+        "cloud_fscore_5cm": 0.31783967190292933,
+        "cloud_precision_1cm": 0.06517875,
+        "cloud_precision_2cm": 0.15374916666666666,
+        "cloud_precision_5cm": 0.36949666666666664,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.05372458333333333,
+        "cloud_recall_2cm": 0.12193791666666666,
+        "cloud_recall_5cm": 0.2889654166666667,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.11556293423482505,
+        "corresponding_point_l2_m": 0.24418618363825842,
+        "depth_absrel": 0.06897332116068566,
+        "depth_delta1": 0.9547568120902348,
+        "depth_edge_absrel": 0.15727922806149283,
+        "depth_edge_pixels": 7973.125,
+        "depth_log_gradient_mae": 0.002862433182060136,
+        "pose_auc_10": null,
+        "pose_auc_20": null,
+        "pose_auc_5": null,
+        "pose_pairs": 0.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 480253.0416666667
+      },
+      "timing": {
+        "p50_mean_ms": 168.78328772145323,
+        "p90_mean_ms": 170.78994675248396,
+        "peak_allocated_gib_max": 6.542052745819092,
+        "network_hw": [
+          588,
+          882
+        ],
+        "patch_tokens_per_view": 2646,
+        "prefix_tokens_per_view": null
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_1v_da3/cell.json",
+        "sha256": "0a622b87d92f4c0f8941b18cf3bcf165f335c6a09d5def80159d7d0a1ca4ae13"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_8v_ours",
+      "group": "paper-matrix",
+      "title": "876×584 · 8帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 8,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.04789262728757512,
+        "camera_relative_rotation_deg": 1.6674959132722016,
+        "camera_translation_direction_deg": 22.67021188401317,
+        "cloud_accuracy_m": 0.09518472200137067,
+        "cloud_chamfer_m": 0.09784620973960036,
+        "cloud_completeness_m": 0.10050769747783006,
+        "cloud_fscore_1cm": 0.06373581459883737,
+        "cloud_fscore_2cm": 0.1642605650471677,
+        "cloud_fscore_5cm": 0.3986460349975098,
+        "cloud_precision_1cm": 0.0531125,
+        "cloud_precision_2cm": 0.14010333333333333,
+        "cloud_precision_5cm": 0.3727004166666667,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.0803625,
+        "cloud_recall_2cm": 0.20092125000000002,
+        "cloud_recall_5cm": 0.4337620833333333,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.0995902023855433,
+        "corresponding_point_l2_m": 0.19885356884997474,
+        "depth_absrel": 0.09598275572623315,
+        "depth_delta1": 0.9337330715413711,
+        "depth_edge_absrel": 0.18692873354170433,
+        "depth_edge_pixels": 67952.52083333333,
+        "depth_log_gradient_mae": 0.0032455963265221512,
+        "pose_auc_10": 0.13834422786951656,
+        "pose_auc_20": 0.3238129164600763,
+        "pose_auc_5": 0.034925787999617784,
+        "pose_pairs": 28.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 3841191.25
+      },
+      "timing": {
+        "p50_mean_ms": 167.52513271057978,
+        "p90_mean_ms": 171.3436051737517,
+        "peak_allocated_gib_max": 4.699942111968994,
+        "network_hw": [
+          640,
+          896
+        ],
+        "patch_tokens_per_view": 140,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_8v_ours/cell.json",
+        "sha256": "45aba0ee8fda3c5e59ad5f0647651ed7d9ec1978d01f911daa446c966046d0d3"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_8v_omega",
+      "group": "paper-matrix",
+      "title": "876×584 · 8帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 8,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.06727125873056725,
+        "camera_relative_rotation_deg": 1.9061102519873314,
+        "camera_translation_direction_deg": 34.22501169297017,
+        "cloud_accuracy_m": 0.11702411506593817,
+        "cloud_chamfer_m": 0.12154032811612585,
+        "cloud_completeness_m": 0.1260565411663135,
+        "cloud_fscore_1cm": 0.0412507098409881,
+        "cloud_fscore_2cm": 0.10961038208315398,
+        "cloud_fscore_5cm": 0.3055184057727761,
+        "cloud_precision_1cm": 0.03752291666666666,
+        "cloud_precision_2cm": 0.09950750000000001,
+        "cloud_precision_5cm": 0.29220666666666667,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.04701875,
+        "cloud_recall_2cm": 0.12610333333333332,
+        "cloud_recall_5cm": 0.32711125,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.11880741068054439,
+        "corresponding_point_l2_m": 0.24241464236771196,
+        "depth_absrel": 0.05834476016896461,
+        "depth_delta1": 0.977576065974831,
+        "depth_edge_absrel": 0.16018326877407232,
+        "depth_edge_pixels": 67952.52083333333,
+        "depth_log_gradient_mae": 0.003193430738143559,
+        "pose_auc_10": 0.10885028398499667,
+        "pose_auc_20": 0.22433518354543103,
+        "pose_auc_5": 0.04033655234986118,
+        "pose_pairs": 28.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 3841191.25
+      },
+      "timing": {
+        "p50_mean_ms": 994.5260582608171,
+        "p90_mean_ms": 995.9572705905885,
+        "peak_allocated_gib_max": 6.587715148925781,
+        "network_hw": [
+          592,
+          880
+        ],
+        "patch_tokens_per_view": 2035,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_8v_omega/cell.json",
+        "sha256": "00c881d2835bca83424fcc02ff8950c654ec692196f8630838bb28ad41f7b977"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_8v_da3",
+      "group": "paper-matrix",
+      "title": "876×584 · 8帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 8,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.020629321055283454,
+        "camera_relative_rotation_deg": 0.8716434306675523,
+        "camera_translation_direction_deg": 12.115677477820093,
+        "cloud_accuracy_m": 0.06005831550554453,
+        "cloud_chamfer_m": 0.05418505878627375,
+        "cloud_completeness_m": 0.048311802067002974,
+        "cloud_fscore_1cm": 0.11972961330116667,
+        "cloud_fscore_2cm": 0.3042534686975986,
+        "cloud_fscore_5cm": 0.6324559838387948,
+        "cloud_precision_1cm": 0.10233916666666666,
+        "cloud_precision_2cm": 0.26505208333333335,
+        "cloud_precision_5cm": 0.5857991666666666,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.14589125,
+        "cloud_recall_2cm": 0.3613254166666667,
+        "cloud_recall_5cm": 0.6962137500000001,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.05707075827761549,
+        "corresponding_point_l2_m": 0.11716171938972314,
+        "depth_absrel": 0.04927998846829837,
+        "depth_delta1": 0.9780150620923358,
+        "depth_edge_absrel": 0.1443696082085391,
+        "depth_edge_pixels": 67952.52083333333,
+        "depth_log_gradient_mae": 0.0031725008333054437,
+        "pose_auc_10": 0.34327191472872975,
+        "pose_auc_20": 0.5486839612888214,
+        "pose_auc_5": 0.1816783005502245,
+        "pose_pairs": 28.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 3841191.25
+      },
+      "timing": {
+        "p50_mean_ms": 1863.3165688370354,
+        "p90_mean_ms": 1867.8183649433777,
+        "peak_allocated_gib_max": 15.020954132080078,
+        "network_hw": [
+          588,
+          882
+        ],
+        "patch_tokens_per_view": 2646,
+        "prefix_tokens_per_view": null
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_8v_da3/cell.json",
+        "sha256": "f326d33afaf8a7bad8a0a35cf9bf1afcb154826d08af4ee1e62a26c593b816f8"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_4v_ours",
+      "group": "paper-matrix",
+      "title": "876×584 · 4帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 4,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.060087406883386284,
+        "camera_relative_rotation_deg": 2.311959885307083,
+        "camera_translation_direction_deg": 25.829221308834224,
+        "cloud_accuracy_m": 0.09796739766645628,
+        "cloud_chamfer_m": 0.10289139162686924,
+        "cloud_completeness_m": 0.10781538558728221,
+        "cloud_fscore_1cm": 0.06307903429232443,
+        "cloud_fscore_2cm": 0.15829689135456967,
+        "cloud_fscore_5cm": 0.3901867599908518,
+        "cloud_precision_1cm": 0.05566791666666667,
+        "cloud_precision_2cm": 0.14388958333333332,
+        "cloud_precision_5cm": 0.3824479166666667,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.07342333333333333,
+        "cloud_recall_2cm": 0.17822749999999998,
+        "cloud_recall_5cm": 0.40292583333333337,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.10185506366065156,
+        "corresponding_point_l2_m": 0.2034145616484897,
+        "depth_absrel": 0.10424877330321126,
+        "depth_delta1": 0.9171273617321233,
+        "depth_edge_absrel": 0.1942921573054025,
+        "depth_edge_pixels": 32510.9375,
+        "depth_log_gradient_mae": 0.0030259676408170726,
+        "pose_auc_10": 0.08534246221994779,
+        "pose_auc_20": 0.23552697645277051,
+        "pose_auc_5": 0.02287558661941785,
+        "pose_pairs": 6.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 1916234.8958333333
+      },
+      "timing": {
+        "p50_mean_ms": 157.82027080422267,
+        "p90_mean_ms": 160.5781172402203,
+        "peak_allocated_gib_max": 4.154209136962891,
+        "network_hw": [
+          640,
+          896
+        ],
+        "patch_tokens_per_view": 140,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_4v_ours/cell.json",
+        "sha256": "d01634ae2adf973f2c4d38cd742b84eba89a5c19c86d67ac91fdb2a5911e7d0f"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_4v_omega",
+      "group": "paper-matrix",
+      "title": "876×584 · 4帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 4,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.055516492281769914,
+        "camera_relative_rotation_deg": 2.095157393395184,
+        "camera_translation_direction_deg": 29.122202540751783,
+        "cloud_accuracy_m": 0.11544173065901404,
+        "cloud_chamfer_m": 0.12329663973746664,
+        "cloud_completeness_m": 0.13115154881591926,
+        "cloud_fscore_1cm": 0.04051835329561553,
+        "cloud_fscore_2cm": 0.1133444273383065,
+        "cloud_fscore_5cm": 0.29857730689735995,
+        "cloud_precision_1cm": 0.03773708333333333,
+        "cloud_precision_2cm": 0.10538583333333333,
+        "cloud_precision_5cm": 0.2973325,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.044719166666666664,
+        "cloud_recall_2cm": 0.12697416666666667,
+        "cloud_recall_5cm": 0.3062958333333333,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.12184827016010909,
+        "corresponding_point_l2_m": 0.25079300695746237,
+        "depth_absrel": 0.05916229493614813,
+        "depth_delta1": 0.9708788385600813,
+        "depth_edge_absrel": 0.15526121811528007,
+        "depth_edge_pixels": 32510.9375,
+        "depth_log_gradient_mae": 0.002973205114902989,
+        "pose_auc_10": 0.126257196962923,
+        "pose_auc_20": 0.27467651089750406,
+        "pose_auc_5": 0.03179262264745709,
+        "pose_pairs": 6.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 1916234.8958333333
+      },
+      "timing": {
+        "p50_mean_ms": 561.9136540335603,
+        "p90_mean_ms": 562.3636731412262,
+        "peak_allocated_gib_max": 5.42945671081543,
+        "network_hw": [
+          592,
+          880
+        ],
+        "patch_tokens_per_view": 2035,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_4v_omega/cell.json",
+        "sha256": "25defd177becdcaa7adebdbce1dab591019882620e751e0d3ecdc7b709114ee0"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r876x584_4v_da3",
+      "group": "paper-matrix",
+      "title": "876×584 · 4帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          584,
+          876
+        ],
+        "views": 4,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.03286952896712503,
+        "camera_relative_rotation_deg": 1.445291740194853,
+        "camera_translation_direction_deg": 16.72861353273364,
+        "cloud_accuracy_m": 0.07954040560005567,
+        "cloud_chamfer_m": 0.078014131885959,
+        "cloud_completeness_m": 0.07648785817186234,
+        "cloud_fscore_1cm": 0.1075850551828497,
+        "cloud_fscore_2cm": 0.26362776423094064,
+        "cloud_fscore_5cm": 0.5479135932852676,
+        "cloud_precision_1cm": 0.09673,
+        "cloud_precision_2cm": 0.24014125,
+        "cloud_precision_5cm": 0.5291383333333334,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.12268166666666667,
+        "cloud_recall_2cm": 0.2951925,
+        "cloud_recall_5cm": 0.5730175000000001,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.07576317952640751,
+        "corresponding_point_l2_m": 0.15532762153273122,
+        "depth_absrel": 0.05459596775247446,
+        "depth_delta1": 0.974106826460646,
+        "depth_edge_absrel": 0.15332060290894886,
+        "depth_edge_pixels": 32510.9375,
+        "depth_log_gradient_mae": 0.0029104143455123362,
+        "pose_auc_10": 0.30337665985185264,
+        "pose_auc_20": 0.4787664169449674,
+        "pose_auc_5": 0.1349712444276895,
+        "pose_pairs": 6.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 1916234.8958333333
+      },
+      "timing": {
+        "p50_mean_ms": 823.5184495570138,
+        "p90_mean_ms": 826.6140719410032,
+        "peak_allocated_gib_max": 10.314319133758545,
+        "network_hw": [
+          588,
+          882
+        ],
+        "patch_tokens_per_view": 2646,
+        "prefix_tokens_per_view": null
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r876x584_4v_da3/cell.json",
+        "sha256": "65ba73f32244c67f1148a2616364077838c2dda2fcc1ffea8eb538e6d3007bdd"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_1v_ours",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 1帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 1,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 3.9441413187959963e-16,
+        "camera_relative_rotation_deg": null,
+        "camera_translation_direction_deg": null,
+        "cloud_accuracy_m": 0.09103069330093795,
+        "cloud_chamfer_m": 0.1002786547474212,
+        "cloud_completeness_m": 0.10952661619390443,
+        "cloud_fscore_1cm": 0.05858759048417297,
+        "cloud_fscore_2cm": 0.15258281786762082,
+        "cloud_fscore_5cm": 0.3922593089825035,
+        "cloud_precision_1cm": 0.062167499999999994,
+        "cloud_precision_2cm": 0.1644,
+        "cloud_precision_5cm": 0.42333250000000006,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.05582458333333334,
+        "cloud_recall_2cm": 0.14365,
+        "cloud_recall_5cm": 0.36876291666666666,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.08666751474862307,
+        "corresponding_point_l2_m": 0.1903449170645447,
+        "depth_absrel": 0.0853901227063552,
+        "depth_delta1": 0.9357004107503418,
+        "depth_edge_absrel": 0.17838842217750647,
+        "depth_edge_pixels": 15938.625,
+        "depth_log_gradient_mae": 0.0015467517340418827,
+        "pose_auc_10": null,
+        "pose_auc_20": null,
+        "pose_auc_5": null,
+        "pose_pairs": 0.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 1921056.8541666667
+      },
+      "timing": {
+        "p50_mean_ms": 199.54711489845067,
+        "p90_mean_ms": 203.32306291675195,
+        "peak_allocated_gib_max": 4.705203533172607,
+        "network_hw": [
+          1216,
+          1792
+        ],
+        "patch_tokens_per_view": 532,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_1v_ours/cell.json",
+        "sha256": "1ef30cd93844e08081d27617f283214b2bd5d7d12b2c4fb9d39e460fef6da2dc"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_1v_omega",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 1帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 1,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 3.9443043942821947e-16,
+        "camera_relative_rotation_deg": null,
+        "camera_translation_direction_deg": null,
+        "cloud_accuracy_m": 0.1619245073575292,
+        "cloud_chamfer_m": 0.20738490246292055,
+        "cloud_completeness_m": 0.2528452975683119,
+        "cloud_fscore_1cm": 0.02226220053381367,
+        "cloud_fscore_2cm": 0.05949206014041599,
+        "cloud_fscore_5cm": 0.15992311660882325,
+        "cloud_precision_1cm": 0.025963333333333335,
+        "cloud_precision_2cm": 0.0731675,
+        "cloud_precision_5cm": 0.20249958333333332,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.019717083333333333,
+        "cloud_recall_2cm": 0.05084291666666666,
+        "cloud_recall_5cm": 0.13420208333333333,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.17159805454092117,
+        "corresponding_point_l2_m": 0.3834931619343149,
+        "depth_absrel": 0.09670125911983259,
+        "depth_delta1": 0.9210929955670281,
+        "depth_edge_absrel": 0.18186928591887552,
+        "depth_edge_pixels": 15938.625,
+        "depth_log_gradient_mae": 0.0018248153626632716,
+        "pose_auc_10": null,
+        "pose_auc_20": null,
+        "pose_auc_5": null,
+        "pose_pairs": 0.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 1921056.8541666667
+      },
+      "timing": {
+        "p50_mean_ms": 1295.5412632436492,
+        "p90_mean_ms": 1296.2286335183308,
+        "peak_allocated_gib_max": 5.411011219024658,
+        "network_hw": [
+          1168,
+          1760
+        ],
+        "patch_tokens_per_view": 8030,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_1v_omega/cell.json",
+        "sha256": "835fd7775be2751c65ea3b2bb72f0bc6d7ae3f10bf2d7f5a8fcd15df45dc12b9"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_1v_da3",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 1帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 1,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 3.9445086950786224e-16,
+        "camera_relative_rotation_deg": null,
+        "camera_translation_direction_deg": null,
+        "cloud_accuracy_m": 0.2041766179050819,
+        "cloud_chamfer_m": 0.3109001786301945,
+        "cloud_completeness_m": 0.41762373935530706,
+        "cloud_fscore_1cm": 0.008159592024414986,
+        "cloud_fscore_2cm": 0.021669906883925005,
+        "cloud_fscore_5cm": 0.06690137752248425,
+        "cloud_precision_1cm": 0.014962916666666666,
+        "cloud_precision_2cm": 0.04485166666666667,
+        "cloud_precision_5cm": 0.14602625,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.005833333333333334,
+        "cloud_recall_2cm": 0.01477125,
+        "cloud_recall_5cm": 0.04480875,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.2473111117569002,
+        "corresponding_point_l2_m": 0.5362023893487461,
+        "depth_absrel": 0.09378679459419392,
+        "depth_delta1": 0.9259101638066122,
+        "depth_edge_absrel": 0.1741144216067905,
+        "depth_edge_pixels": 15938.625,
+        "depth_log_gradient_mae": 0.0016112964417691626,
+        "pose_auc_10": null,
+        "pose_auc_20": null,
+        "pose_auc_5": null,
+        "pose_pairs": 0.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 1921056.8541666667
+      },
+      "timing": {
+        "p50_mean_ms": 816.3238004199229,
+        "p90_mean_ms": 817.5661315210164,
+        "peak_allocated_gib_max": 10.808608055114746,
+        "network_hw": [
+          1176,
+          1764
+        ],
+        "patch_tokens_per_view": 10584,
+        "prefix_tokens_per_view": null
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_1v_da3/cell.json",
+        "sha256": "f7d8342aad03e88a36006d3825a715c0dbe8bc4b4044937939b419297e898029"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_1v_ours",
+      "group": "paper-matrix",
+      "title": "1314×876 · 1帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 1,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 3.9440582243219163e-16,
+        "camera_relative_rotation_deg": null,
+        "camera_translation_direction_deg": null,
+        "cloud_accuracy_m": 0.08128565958155716,
+        "cloud_chamfer_m": 0.08921631127709413,
+        "cloud_completeness_m": 0.0971469629726311,
+        "cloud_fscore_1cm": 0.07371814896334883,
+        "cloud_fscore_2cm": 0.18208582755874222,
+        "cloud_fscore_5cm": 0.45872885649549594,
+        "cloud_precision_1cm": 0.07772625,
+        "cloud_precision_2cm": 0.19442125,
+        "cloud_precision_5cm": 0.4901691666666667,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.07046041666666666,
+        "cloud_recall_2cm": 0.17240416666666666,
+        "cloud_recall_5cm": 0.43339666666666665,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.07758861721908836,
+        "corresponding_point_l2_m": 0.1607251674982436,
+        "depth_absrel": 0.09448174135700212,
+        "depth_delta1": 0.9268781193533714,
+        "depth_edge_absrel": 0.18223011846096593,
+        "depth_edge_pixels": 12219.25,
+        "depth_log_gradient_mae": 0.0021005925091657817,
+        "pose_auc_10": null,
+        "pose_auc_20": null,
+        "pose_auc_5": null,
+        "pose_pairs": 0.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 1080589.125
+      },
+      "timing": {
+        "p50_mean_ms": 165.0623598252423,
+        "p90_mean_ms": 173.23984642280266,
+        "peak_allocated_gib_max": 3.964737892150879,
+        "network_hw": [
+          896,
+          1344
+        ],
+        "patch_tokens_per_view": 294,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_1v_ours/cell.json",
+        "sha256": "e1c16aef43d4f85d82abe771750528b0094b8aa97471e118363d3877000e5960"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_1v_omega",
+      "group": "paper-matrix",
+      "title": "1314×876 · 1帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 1,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 3.9441842583965906e-16,
+        "camera_relative_rotation_deg": null,
+        "camera_translation_direction_deg": null,
+        "cloud_accuracy_m": 0.15190678332256832,
+        "cloud_chamfer_m": 0.19183987845603126,
+        "cloud_completeness_m": 0.23177297358949422,
+        "cloud_fscore_1cm": 0.026210786641239815,
+        "cloud_fscore_2cm": 0.06703484788588587,
+        "cloud_fscore_5cm": 0.1786510333723986,
+        "cloud_precision_1cm": 0.030553333333333335,
+        "cloud_precision_2cm": 0.08208375,
+        "cloud_precision_5cm": 0.22243749999999998,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.023186666666666664,
+        "cloud_recall_2cm": 0.057340833333333334,
+        "cloud_recall_5cm": 0.15140125000000001,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.15641359581929587,
+        "corresponding_point_l2_m": 0.3538320190014527,
+        "depth_absrel": 0.08921940000323807,
+        "depth_delta1": 0.9381320785045216,
+        "depth_edge_absrel": 0.1746414266531581,
+        "depth_edge_pixels": 12219.25,
+        "depth_log_gradient_mae": 0.0022610986613005126,
+        "pose_auc_10": null,
+        "pose_auc_20": null,
+        "pose_auc_5": null,
+        "pose_pairs": 0.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 1080589.125
+      },
+      "timing": {
+        "p50_mean_ms": 708.911265945062,
+        "p90_mean_ms": 709.4724530703388,
+        "peak_allocated_gib_max": 4.918013095855713,
+        "network_hw": [
+          880,
+          1328
+        ],
+        "patch_tokens_per_view": 4565,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_1v_omega/cell.json",
+        "sha256": "b8ed1f7b59f47d3a9ed00b591ee9a9fc55e38a9409ed2b9e4c072fe0b6ef41be"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_1v_da3",
+      "group": "paper-matrix",
+      "title": "1314×876 · 1帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 1,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 3.943962574040166e-16,
+        "camera_relative_rotation_deg": null,
+        "camera_translation_direction_deg": null,
+        "cloud_accuracy_m": 0.15557289451109327,
+        "cloud_chamfer_m": 0.20880901155611875,
+        "cloud_completeness_m": 0.2620451286011442,
+        "cloud_fscore_1cm": 0.01965370483520555,
+        "cloud_fscore_2cm": 0.049813192691187835,
+        "cloud_fscore_5cm": 0.12879858673044656,
+        "cloud_precision_1cm": 0.028412916666666666,
+        "cloud_precision_2cm": 0.07760625,
+        "cloud_precision_5cm": 0.20302583333333335,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.015380416666666667,
+        "cloud_recall_2cm": 0.037763333333333336,
+        "cloud_recall_5cm": 0.09736375000000001,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.17281690154152254,
+        "corresponding_point_l2_m": 0.3693239741376875,
+        "depth_absrel": 0.07500679669029081,
+        "depth_delta1": 0.9483032922927909,
+        "depth_edge_absrel": 0.16427985783081187,
+        "depth_edge_pixels": 12219.25,
+        "depth_log_gradient_mae": 0.002144975546018705,
+        "pose_auc_10": null,
+        "pose_auc_20": null,
+        "pose_auc_5": null,
+        "pose_pairs": 0.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 1080589.125
+      },
+      "timing": {
+        "p50_mean_ms": 365.7604606705718,
+        "p90_mean_ms": 367.65865467023104,
+        "peak_allocated_gib_max": 8.302170753479004,
+        "network_hw": [
+          882,
+          1316
+        ],
+        "patch_tokens_per_view": 5922,
+        "prefix_tokens_per_view": null
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_1v_da3/cell.json",
+        "sha256": "1827cbe9f7a7b96cf78031a4b8229baed21a7f697652948fd8ce3055903fe770"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_4v_ours",
+      "group": "paper-matrix",
+      "title": "1314×876 · 4帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 4,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.027838987917816752,
+        "camera_relative_rotation_deg": 1.2877757881362661,
+        "camera_translation_direction_deg": 12.296036765916034,
+        "cloud_accuracy_m": 0.05880173558553758,
+        "cloud_chamfer_m": 0.05975128049123479,
+        "cloud_completeness_m": 0.06070082539693201,
+        "cloud_fscore_1cm": 0.12973130922929402,
+        "cloud_fscore_2cm": 0.3203657342462984,
+        "cloud_fscore_5cm": 0.6483784427870827,
+        "cloud_precision_1cm": 0.11843208333333333,
+        "cloud_precision_2cm": 0.30304916666666665,
+        "cloud_precision_5cm": 0.6437783333333333,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.14413791666666667,
+        "cloud_recall_2cm": 0.34067583333333334,
+        "cloud_recall_5cm": 0.6545854166666667,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.05828121628670285,
+        "corresponding_point_l2_m": 0.11469911335784694,
+        "depth_absrel": 0.06788626918522299,
+        "depth_delta1": 0.9568762703726587,
+        "depth_edge_absrel": 0.1733304081980016,
+        "depth_edge_pixels": 49933.020833333336,
+        "depth_log_gradient_mae": 0.0021740533803640267,
+        "pose_auc_10": 0.2843787170188901,
+        "pose_auc_20": 0.5068020775697731,
+        "pose_auc_5": 0.13011882268661587,
+        "pose_pairs": 6.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 4311577.3125
+      },
+      "timing": {
+        "p50_mean_ms": 192.70069955382496,
+        "p90_mean_ms": 195.76250989921394,
+        "peak_allocated_gib_max": 5.033231258392334,
+        "network_hw": [
+          896,
+          1344
+        ],
+        "patch_tokens_per_view": 294,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_4v_ours/cell.json",
+        "sha256": "63967653f0265ce90911d79d3697a07ab8e96ecbadd0591688d7adc59714a72d"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_4v_omega",
+      "group": "paper-matrix",
+      "title": "1314×876 · 4帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 4,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.06683740307462771,
+        "camera_relative_rotation_deg": 2.4564507901729047,
+        "camera_translation_direction_deg": 39.75881544696177,
+        "cloud_accuracy_m": 0.12299908432296776,
+        "cloud_chamfer_m": 0.13238435585477518,
+        "cloud_completeness_m": 0.14176962738658258,
+        "cloud_fscore_1cm": 0.0382446793445638,
+        "cloud_fscore_2cm": 0.11067637995932406,
+        "cloud_fscore_5cm": 0.2976687465913595,
+        "cloud_precision_1cm": 0.03462666666666667,
+        "cloud_precision_2cm": 0.099845,
+        "cloud_precision_5cm": 0.2905495833333333,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.043777083333333335,
+        "cloud_recall_2cm": 0.12915041666666666,
+        "cloud_recall_5cm": 0.3156820833333333,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.13579553668938402,
+        "corresponding_point_l2_m": 0.2779383759452426,
+        "depth_absrel": 0.06853282905009513,
+        "depth_delta1": 0.9612306018960092,
+        "depth_edge_absrel": 0.16262749682734,
+        "depth_edge_pixels": 49933.020833333336,
+        "depth_log_gradient_mae": 0.002330810313489544,
+        "pose_auc_10": 0.07818666916753368,
+        "pose_auc_20": 0.20711908852489744,
+        "pose_auc_5": 0.01515937740532358,
+        "pose_pairs": 6.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 4311577.3125
+      },
+      "timing": {
+        "p50_mean_ms": 1435.657655238174,
+        "p90_mean_ms": 1436.4499328890815,
+        "peak_allocated_gib_max": 6.873687744140625,
+        "network_hw": [
+          880,
+          1328
+        ],
+        "patch_tokens_per_view": 4565,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_4v_omega/cell.json",
+        "sha256": "2f1ad4069b29d1cb6aeccfb74601729f9888e1f792a0b9f5504e282a190ff59a"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_4v_da3",
+      "group": "paper-matrix",
+      "title": "1314×876 · 4帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 4,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.04058231155236416,
+        "camera_relative_rotation_deg": 1.877645974135202,
+        "camera_translation_direction_deg": 24.82268709747109,
+        "cloud_accuracy_m": 0.09781366890189834,
+        "cloud_chamfer_m": 0.10231896537152259,
+        "cloud_completeness_m": 0.10682426184114686,
+        "cloud_fscore_1cm": 0.06790927251470295,
+        "cloud_fscore_2cm": 0.1792670786086228,
+        "cloud_fscore_5cm": 0.42009045322200356,
+        "cloud_precision_1cm": 0.06017708333333333,
+        "cloud_precision_2cm": 0.16121625,
+        "cloud_precision_5cm": 0.4068083333333334,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.07903500000000001,
+        "cloud_recall_2cm": 0.20593041666666667,
+        "cloud_recall_5cm": 0.44001,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.10004722293079539,
+        "corresponding_point_l2_m": 0.20585356176638517,
+        "depth_absrel": 0.06432644506929439,
+        "depth_delta1": 0.9685437661907125,
+        "depth_edge_absrel": 0.16521916495833666,
+        "depth_edge_pixels": 49933.020833333336,
+        "depth_log_gradient_mae": 0.002215449106280078,
+        "pose_auc_10": 0.14834572238702481,
+        "pose_auc_20": 0.3217419758912446,
+        "pose_auc_5": 0.04544194127203932,
+        "pose_pairs": 6.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 4311577.3125
+      },
+      "timing": {
+        "p50_mean_ms": 2407.8745741862804,
+        "p90_mean_ms": 2411.9462670292705,
+        "peak_allocated_gib_max": 16.75584888458252,
+        "network_hw": [
+          882,
+          1316
+        ],
+        "patch_tokens_per_view": 5922,
+        "prefix_tokens_per_view": null
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_4v_da3/cell.json",
+        "sha256": "e85fd044fa32fa33c326cb56f2bdabf2992e0edca323015be36e71c45085809b"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_2v_ours",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 2帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 2,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.014254204393026422,
+        "camera_relative_rotation_deg": 1.5217851490904912,
+        "camera_translation_direction_deg": 10.161014878804638,
+        "cloud_accuracy_m": 0.05627825930647393,
+        "cloud_chamfer_m": 0.054845865345421047,
+        "cloud_completeness_m": 0.05341347138436816,
+        "cloud_fscore_1cm": 0.20010056890635994,
+        "cloud_fscore_2cm": 0.4130009847412142,
+        "cloud_fscore_5cm": 0.715905086121762,
+        "cloud_precision_1cm": 0.193205,
+        "cloud_precision_2cm": 0.40495583333333335,
+        "cloud_precision_5cm": 0.7169179166666666,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.20783375,
+        "cloud_recall_2cm": 0.4222104166666667,
+        "cloud_recall_5cm": 0.7159508333333333,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.05013605883809846,
+        "corresponding_point_l2_m": 0.09714925910341184,
+        "depth_absrel": 0.06789595758905946,
+        "depth_delta1": 0.9604076560948179,
+        "depth_edge_absrel": 0.1756214155987017,
+        "depth_edge_pixels": 32135.4375,
+        "depth_log_gradient_mae": 0.0015643017324473974,
+        "pose_auc_10": 0.39003219144207774,
+        "pose_auc_20": 0.5973081512372646,
+        "pose_auc_5": 0.18489102296388615,
+        "pose_pairs": 1.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 3832335.9583333335
+      },
+      "timing": {
+        "p50_mean_ms": 214.81482178205624,
+        "p90_mean_ms": 216.90908335149288,
+        "peak_allocated_gib_max": 5.803288459777832,
+        "network_hw": [
+          1216,
+          1792
+        ],
+        "patch_tokens_per_view": 532,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_2v_ours/cell.json",
+        "sha256": "9517bdcd67c24c4241f0b5dac5973a67426380523dccdc2f43eeba034218202c"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_2v_omega",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 2帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 2,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.043517045241932804,
+        "camera_relative_rotation_deg": 2.992234742183943,
+        "camera_translation_direction_deg": 56.15663150786972,
+        "cloud_accuracy_m": 0.14034106652534128,
+        "cloud_chamfer_m": 0.16190919661156103,
+        "cloud_completeness_m": 0.1834773266977808,
+        "cloud_fscore_1cm": 0.0324902050396354,
+        "cloud_fscore_2cm": 0.09111494824406961,
+        "cloud_fscore_5cm": 0.24912950410666376,
+        "cloud_precision_1cm": 0.031865,
+        "cloud_precision_2cm": 0.09066666666666667,
+        "cloud_precision_5cm": 0.26220375,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.033848750000000004,
+        "cloud_recall_2cm": 0.09421875,
+        "cloud_recall_5cm": 0.24435458333333335,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.15297999001537824,
+        "corresponding_point_l2_m": 0.3171159504302139,
+        "depth_absrel": 0.08962599321708427,
+        "depth_delta1": 0.9351101256983486,
+        "depth_edge_absrel": 0.18525197390706225,
+        "depth_edge_pixels": 32135.4375,
+        "depth_log_gradient_mae": 0.0018554665137045876,
+        "pose_auc_10": 0.02444095541167265,
+        "pose_auc_20": 0.1279420185979354,
+        "pose_auc_5": 0.0013486561410550417,
+        "pose_pairs": 1.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 3832335.9583333335
+      },
+      "timing": {
+        "p50_mean_ms": 1780.545872519724,
+        "p90_mean_ms": 1781.0661917435937,
+        "peak_allocated_gib_max": 6.553285121917725,
+        "network_hw": [
+          1168,
+          1760
+        ],
+        "patch_tokens_per_view": 8030,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_2v_omega/cell.json",
+        "sha256": "46e6f0f79290515970dd15acc070f656cb91cb816cb2ddec00500d67ee87b5c4"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1752x1168_2v_da3",
+      "group": "paper-matrix",
+      "title": "1752×1168 · 2帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          1168,
+          1752
+        ],
+        "views": 2,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.036321489719486864,
+        "camera_relative_rotation_deg": 4.178558816938018,
+        "camera_translation_direction_deg": 48.43617022616319,
+        "cloud_accuracy_m": 0.1753141094747789,
+        "cloud_chamfer_m": 0.2422142214595203,
+        "cloud_completeness_m": 0.30911433344426165,
+        "cloud_fscore_1cm": 0.019463969429497345,
+        "cloud_fscore_2cm": 0.051214890498040684,
+        "cloud_fscore_5cm": 0.1406043123920114,
+        "cloud_precision_1cm": 0.022797916666666668,
+        "cloud_precision_2cm": 0.06468958333333334,
+        "cloud_precision_5cm": 0.18590541666666668,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.017534583333333333,
+        "cloud_recall_2cm": 0.04459041666666667,
+        "cloud_recall_5cm": 0.12031916666666666,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.20941350797719258,
+        "corresponding_point_l2_m": 0.4425408273837898,
+        "depth_absrel": 0.09320497945853913,
+        "depth_delta1": 0.9350386859155478,
+        "depth_edge_absrel": 0.17865050489042036,
+        "depth_edge_pixels": 32135.4375,
+        "depth_log_gradient_mae": 0.0016299048214110186,
+        "pose_auc_10": 0.04653255596667446,
+        "pose_auc_20": 0.13122444022813515,
+        "pose_auc_5": 0.01632510740505717,
+        "pose_pairs": 1.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 3832335.9583333335
+      },
+      "timing": {
+        "p50_mean_ms": 1937.8649331629276,
+        "p90_mean_ms": 1940.848922508303,
+        "peak_allocated_gib_max": 16.503989219665527,
+        "network_hw": [
+          1176,
+          1764
+        ],
+        "patch_tokens_per_view": 10584,
+        "prefix_tokens_per_view": null
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1752x1168_2v_da3/cell.json",
+        "sha256": "679c572d7e75d5537860a8b472aa7fe644200ec5d0db9ad990a49813f3afdfcc"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_2v_ours",
+      "group": "paper-matrix",
+      "title": "1314×876 · 2帧 · 本方法 final4096",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 2,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.01991166623894628,
+        "camera_relative_rotation_deg": 1.794264396814584,
+        "camera_translation_direction_deg": 16.346088003245807,
+        "cloud_accuracy_m": 0.06702485915085359,
+        "cloud_chamfer_m": 0.06837494731868518,
+        "cloud_completeness_m": 0.06972503548651679,
+        "cloud_fscore_1cm": 0.12230063292172742,
+        "cloud_fscore_2cm": 0.2897502487450611,
+        "cloud_fscore_5cm": 0.5893153134707094,
+        "cloud_precision_1cm": 0.11767208333333334,
+        "cloud_precision_2cm": 0.28472166666666665,
+        "cloud_precision_5cm": 0.5972283333333334,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.12772,
+        "cloud_recall_2cm": 0.29628791666666665,
+        "cloud_recall_5cm": 0.5840441666666667,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.061896240814032416,
+        "corresponding_point_l2_m": 0.12108508095487908,
+        "depth_absrel": 0.08115349190948394,
+        "depth_delta1": 0.9459452531191365,
+        "depth_edge_absrel": 0.18154103616440595,
+        "depth_edge_pixels": 24656.083333333332,
+        "depth_log_gradient_mae": 0.002131397087597207,
+        "pose_auc_10": 0.2375354168016834,
+        "pose_auc_20": 0.4462802489461199,
+        "pose_auc_5": 0.08805035555364164,
+        "pose_pairs": 1.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 2155670.7083333335
+      },
+      "timing": {
+        "p50_mean_ms": 175.47619860852137,
+        "p90_mean_ms": 179.2052572593093,
+        "peak_allocated_gib_max": 4.320733070373535,
+        "network_hw": [
+          896,
+          1344
+        ],
+        "patch_tokens_per_view": 294,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_2v_ours/cell.json",
+        "sha256": "901d723ca3fe18b26edd8a568c3a00a717b0e5744d78e08e2e5a8fa7f485bf2f"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_2v_omega",
+      "group": "paper-matrix",
+      "title": "1314×876 · 2帧 · Ω 416-Reproduction",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 2,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.03772143287268298,
+        "camera_relative_rotation_deg": 2.6207324193204173,
+        "camera_translation_direction_deg": 50.732303449971134,
+        "cloud_accuracy_m": 0.1257759030052748,
+        "cloud_chamfer_m": 0.14002957692614196,
+        "cloud_completeness_m": 0.15428325084700914,
+        "cloud_fscore_1cm": 0.04093877904145274,
+        "cloud_fscore_2cm": 0.10998874283923656,
+        "cloud_fscore_5cm": 0.28661229446826963,
+        "cloud_precision_1cm": 0.0394525,
+        "cloud_precision_2cm": 0.10870083333333334,
+        "cloud_precision_5cm": 0.30100375,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.04350083333333333,
+        "cloud_recall_2cm": 0.11443291666666666,
+        "cloud_recall_5cm": 0.2793466666666667,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.13061523511417494,
+        "corresponding_point_l2_m": 0.27035059518740867,
+        "depth_absrel": 0.08042819294543252,
+        "depth_delta1": 0.9535295556387258,
+        "depth_edge_absrel": 0.16940596739840907,
+        "depth_edge_pixels": 24656.083333333332,
+        "depth_log_gradient_mae": 0.002307327823529505,
+        "pose_auc_10": 0.04589597967827929,
+        "pose_auc_20": 0.14964474547081932,
+        "pose_auc_5": 0.0011224247564561084,
+        "pose_pairs": 1.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 2155670.7083333335
+      },
+      "timing": {
+        "p50_mean_ms": 904.5410618418828,
+        "p90_mean_ms": 905.0678737461567,
+        "peak_allocated_gib_max": 5.566702842712402,
+        "network_hw": [
+          880,
+          1328
+        ],
+        "patch_tokens_per_view": 4565,
+        "prefix_tokens_per_view": 17
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_2v_omega/cell.json",
+        "sha256": "942cd5ef5fbd0270bffdf001a1970d7582b9b17bc709323b7c4890b8f933d62e"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "r1314x876_2v_da3",
+      "group": "paper-matrix",
+      "title": "1314×876 · 2帧 · DA3-GIANT",
+      "date": "2026-11-14",
+      "status": "complete",
+      "setting": {
+        "content_hw": [
+          876,
+          1314
+        ],
+        "views": 2,
+        "hardware": {
+          "Ascend910B2": 8
+        },
+        "samples": 48
+      },
+      "metrics": {
+        "camera_center_l2_m": 0.02502648905652252,
+        "camera_relative_rotation_deg": 2.2407228665416397,
+        "camera_translation_direction_deg": 37.427887226595466,
+        "cloud_accuracy_m": 0.11320222117417254,
+        "cloud_chamfer_m": 0.12632452414104178,
+        "cloud_completeness_m": 0.13944682710791104,
+        "cloud_fscore_1cm": 0.06281142194534772,
+        "cloud_fscore_2cm": 0.15196550023070599,
+        "cloud_fscore_5cm": 0.34840096585383634,
+        "cloud_precision_1cm": 0.059511666666666664,
+        "cloud_precision_2cm": 0.1497825,
+        "cloud_precision_5cm": 0.36508875,
+        "cloud_predicted_points": 50000.0,
+        "cloud_recall_1cm": 0.06735041666666666,
+        "cloud_recall_2cm": 0.15724041666666666,
+        "cloud_recall_5cm": 0.3388641666666667,
+        "cloud_reference_points": 50000.0,
+        "corresponding_point_l1_m": 0.11290205874894084,
+        "corresponding_point_l2_m": 0.23367317110120897,
+        "depth_absrel": 0.07392058858122254,
+        "depth_delta1": 0.9592616908608637,
+        "depth_edge_absrel": 0.1693536481874489,
+        "depth_edge_pixels": 24656.083333333332,
+        "depth_log_gradient_mae": 0.002194849324820379,
+        "pose_auc_10": 0.11303438138969768,
+        "pose_auc_20": 0.24066278124331716,
+        "pose_auc_5": 0.02628688077386711,
+        "pose_pairs": 1.0,
+        "pose_static_pairs_excluded": 0.0,
+        "valid_pixels": 2155670.7083333335
+      },
+      "timing": {
+        "p50_mean_ms": 800.2742537064478,
+        "p90_mean_ms": 801.6719996812753,
+        "peak_allocated_gib_max": 11.487569332122803,
+        "network_hw": [
+          882,
+          1316
+        ],
+        "patch_tokens_per_view": 5922,
+        "prefix_tokens_per_view": null
+      },
+      "conclusion": "统一矩阵已完成。",
+      "limits": [
+        "本方法在ScanNet++微调，Ω与DA3是预训练参考；这是有效的应用质量—成本对比，不是相同训练数据/预算的结构消融，也不是跨域零样本或官方测试集SOTA。",
+        "876×584下五个帧数的本方法深度均弱于Ω和DA3；全分辨率结果不可被扩展为所有输入均优。",
+        "原生16帧SP1：本方法21.168GiB，Ω15.869GiB；本方法并非在所有设置都更省单卡显存。",
+        "DA3原生8帧明确容量不足；原生16帧状态为failed，底层分配失败后AICPU超时。两格无有效质量和时延，不能填零或从低帧外推。",
+        "每个case独立同硬件计时；跨分辨率硬件不同。表中一次模型调用包含全部帧，不能当成单帧耗时。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "source": {
+        "file": "r1314x876_2v_da3/cell.json",
+        "sha256": "12d50d9e1b097d43f9b0a54977a1a2f8f41bb00416ce82a1228483acf2f981ed"
+      },
+      "link": "#findings"
+    },
+    {
+      "id": "native16-sp8-timing",
+      "group": "paper-matrix",
+      "title": "原生16帧 SP8 vs SP1 · 独立测速",
+      "date": "2026-11-14",
+      "status": "complete",
+      "metrics": {
+        "same_node": 0,
+        "hardware": "Ascend910B1",
+        "same_windows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "sp1_scene_p50_mean_ms": 1142.255042749639,
+        "sp8_scene_p50_mean_ms": 240.27079943698482,
+        "scene_latency_speedup": 4.754031889960125,
+        "sp1_peak_allocated_gib_max": 21.168437004089355,
+        "sp8_peak_allocated_gib_per_card_max": 5.803774356842041,
+        "sp8_card_seconds_mean": 1.9407517289900351,
+        "card_cost_ratio_using_mean_wall_times": 1.6990168936196712,
+        "scope": "Eight cards per scene vs one; latency gain is not equal-compute speedup. No new SP8 quality evaluation in this cell."
+      },
+      "conclusion": "场景延迟降至240.271ms，每卡5.804GiB；8卡卡时成本1.699×。",
+      "limits": [
+        "不是等计算成本加速；此格没有新增SP8质量评测。"
+      ],
+      "sourceIds": [
+        "paper-matrix-20261114"
+      ],
+      "link": "#findings"
+    }
+  ],
+  "policy": [
+    "保留正负科学结果；运维失败合并为状态，不单独堆砌为研究进度。",
+    "严格区分DL3DV伪GT、ScanNet++旧归一化训练验证与新米制可见表面评测。",
+    "同case同硬件才能计算推理加速；平台训练监控不进入论文。"
+  ],
+  "evidence_roots": [
+    "D:\\workspace\\FVTR-Omega-assets\\validation\\paper-controls-review-20261114",
+    "D:\\workspace\\FVTR-Omega-assets\\validation\\paper-matrix-review-20261114",
+    "D:\\workspace\\FVTR-Omega-assets\\validation\\project-review-20261114\\qualitative"
+  ],
+  "source_registry": [
+    {
+      "id": "paper-matrix-20261114",
+      "title": "八节点统一矩阵核查",
+      "path": "paper-matrix-review-20261114/analysis.json",
+      "sha256": "dc9ef093cc40b02b15f349de94aaefb8c9e0fa539f4f129bc84d88a546bee5ac",
+      "scope": "审阅导出原件与哈希；完整精度保存在数据档案，网页显示三位小数。"
+    },
+    {
+      "id": "paper-controls-20261114",
+      "title": "三节点同预算三臂核查",
+      "path": "paper-controls-review-20261114/analysis.json",
+      "sha256": "63d771a2c163c2670833662998a4481aea40f238b3adcbd1218637cb3dc4b567",
+      "scope": "审阅导出原件与哈希；完整精度保存在数据档案，网页显示三位小数。"
+    },
+    {
+      "id": "v17-main16-final",
+      "title": "v17 main16 final4096核查",
+      "path": "doc/RESULT_MAIN16_V17_FINAL.md",
+      "scope": "95份评测、固定窗口身份、PNG/PLY有效性与运行回执。",
+      "sha256": "d815a7842da8b950d69bb799ceb5db932fc0ae01d4a1c4907d9b26f23ae36122"
+    },
+    {
+      "id": "roadmap",
+      "title": "项目总路线与推进台账",
+      "path": "doc/PROJECT_ROADMAP.md",
+      "commit": "a8c8c2b",
+      "sha256": "990cf440e93ab09ef9948e4d81f9649699c10fbb00e578b6c601eaf5c1326cca",
+      "scope": "2026-11-05状态更正、目标、阶段与证据欠账"
+    },
+    {
+      "id": "v11-design",
+      "title": "ScanNet++ v11原生高分辨率协议",
+      "path": "doc/EXPERIMENT_SCANNETPP_V11.md",
+      "commit": "a8c8c2b",
+      "sha256": "fe7fd4e84a7b88f846054139ab8dd3e0f66b376d167f4189a038a608c7c049ce",
+      "scope": "原生尺寸、内部固定窗口、GT/尺度与初始化协议；final指标另由结果台账交叉记录"
+    },
+    {
+      "id": "v12-results",
+      "title": "v12四组细节消融结果",
+      "path": "doc/RESULT_DETAIL_V12.md",
+      "commit": "a8c8c2b",
+      "sha256": "a2d990882aeda8ecde1f7035c231c3ab0c2d09fcada706958ff10e25a9d62552",
+      "scope": "2026-11-03导出复算；v11共同起点、v12四臂及证据限制"
+    },
+    {
+      "id": "v13-results",
+      "title": "v13恢复路径与真实推理结果",
+      "path": "doc/RESULT_RECOVERY_V13.md",
+      "commit": "a8c8c2b",
+      "sha256": "509eb491a9ee18a12ac1e8daa460e5c4764994a26877e9e235ee0e3ea8034c0e",
+      "scope": "2026-11-04导出复算；48窗口质量、24rank独立计时、源码/权重身份与边界"
+    },
+    {
+      "id": "v13-probe",
+      "title": "v13 Pyramid旁路诊断复盘",
+      "path": "doc/RESULT_RECOVERY_PROBE_V13.md",
+      "commit": "a8c8c2b",
+      "sha256": "9514f6c793c068dda3f26e82bca507881ef4e01754a29ab79034aade2f688afd",
+      "scope": "2026-11-04固定6窗口×7前向的干预与空间统计，不含重训练"
+    },
+    {
+      "id": "v14-startup",
+      "title": "v14启动顺序与容量修复",
+      "path": "doc/V14_STARTUP_RELIABILITY.md",
+      "commit": "a8c8c2b",
+      "sha256": "883ce6920906c3bf787b8d22e83e15410b8a9ff0efb5aa6c689c6613b5c07533",
+      "scope": "2026-11-05历史容量失败、block/frame重计算、启动顺序和本地验收边界"
+    },
+    {
+      "id": "v14-design",
+      "title": "v14原生四帧实验协议",
+      "path": "doc/EXPERIMENT_MULTIFRAME_V14.md",
+      "commit": "a8c8c2b",
+      "sha256": "57c3bf07162b35b6355e2f069fafd67c056406d00aefea86e1d39622bb13424a",
+      "scope": "四帧窗口、初始化、预算和跨协议比较边界；执行顺序以启动可靠性更新为准"
+    },
+    {
+      "id": "memory-engineering",
+      "title": "重建显存工程对照与接入顺序",
+      "path": "doc/RECONSTRUCTION_MEMORY_ENGINEERING.md",
+      "commit": "a8c8c2b",
+      "sha256": "626ad9da03faa2f790df055e879769ff631ff719e562682c2a9e1432e35bb7c0",
+      "scope": "2026-11-05静态链路核查、当前冻结作业、未实现E1–E3及SP等价要求"
+    },
+    {
+      "id": "reference-detail",
+      "title": "参考仓库细节恢复经验与实现陷阱",
+      "path": "doc/REFERENCE_DETAIL_LESSONS.md",
+      "commit": "a8c8c2b",
+      "sha256": "124a37bf3c344c548ef7295971318f6a1763c6cd4eecf26ed0a8b96044070ad3",
+      "scope": "2026-11-03实际启用支路、loss/mask探针和迁移边界"
+    },
+    {
+      "id": "v15-design",
+      "title": "v15无旁路继续训练对照",
+      "path": "doc/EXPERIMENT_CONTINUATION_V15.md",
+      "commit": "a8c8c2b",
+      "sha256": "5c108fa7f00338c96fea2eee81bb310666463ca62cb7682a6da9709587b1af1e",
+      "scope": "独立双帧无旁路对照、共同父权重、同设备三模型重测与尚未运行边界"
+    },
+    {
+      "id": "project-context",
+      "title": "项目上下文与历史证据更正",
+      "path": "PROJECT_CONTEXT.md",
+      "commit": "a8c8c2b",
+      "sha256": "5852fe5e7310a4f769d6ec755a39618a8be6e1c8978efb15895364e3342d4245",
+      "scope": "WAI全量内容审计与未就绪状态、MVS暂停/1080P边界、v15冻结源码及最新v14状态"
+    },
+    {
+      "id": "data-protocol",
+      "title": "旧DL3DV数据协议",
+      "path": "doc/DATA.md",
+      "commit": "a8c8c2b",
+      "sha256": "2d2782adff35926b517718f8d7d941cf7c695603fa8faa41c49d0d304695013a",
+      "scope": "历史processed子集、伪标签来源、固定验证与原生尺寸限制；重叠状态以较新项目上下文为准"
+    },
+    {
+      "id": "v14-results",
+      "title": "v14四帧结果与工程容量复盘",
+      "path": "doc/RESULT_MULTIFRAME_V14.md",
+      "commit": "local-review-20261106",
+      "sha256": "9c75792d49d005037fdbc0c1c137724adb29a97c3f62e21ea8881c73b524aaa7",
+      "scope": "1000步训练、18次48窗口验证、24rank计时、两组4v定性及证据缺口。"
+    },
+    {
+      "id": "v15-results",
+      "title": "v15无旁路继续训练对照复盘",
+      "path": "doc/RESULT_CONTINUATION_V15.md",
+      "sha256": "75d8083bacccc6bbb09482467499e03fe7bc85edddaf5b441068d4283530f2a6",
+      "scope": "本地1000步导出、三臂固定窗口和当前分配计时；源码差异及证据限制见报告。"
+    },
+    {
+      "id": "v16-result",
+      "title": "v16四帧结果与测速失败定位",
+      "path": "doc/RESULT_QUALITY_V16.md",
+      "sha256": "6c4625ebee60a696981b4ed1e3bec79933c1f07e9b045038dac94cbf2f9b2330",
+      "scope": "200/1800步连续训练、39×48窗口聚合、6窗口分支探针、2例原生GT/PLY及用户测速日志"
+    },
+    {
+      "id": "v16-final8",
+      "title": "v16八帧最终2000步与独立测速状态",
+      "path": "doc/RESULT_QUALITY_V16_FINAL8.md",
+      "sha256": "626e463f17b23c5b2f537c208cbe7518643715a9b84b55228ee9bc379588e2cd",
+      "scope": "连续训练、固定窗口聚合、场景bootstrap、6组原生NPZ/PLY、三节点测速launcher"
+    }
+  ]
+}
