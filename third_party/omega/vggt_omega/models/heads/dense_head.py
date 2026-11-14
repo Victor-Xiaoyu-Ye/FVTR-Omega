@@ -88,9 +88,14 @@ class DenseHead(nn.Module):
         hr_memory: nn.Module | None = None,
         frame_memory: torch.Tensor | None = None,
         scene_context: torch.Tensor | None = None,
+        identity_detail: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if patch_token_start is None:
             raise ValueError("patch_token_start is required for DenseHead")
+        if type(identity_detail) is not bool or (
+            identity_detail and (detail_recovery is not None or depth_feature_refiner is not None)
+        ):
+            raise ValueError("Identity detail requires both spatial residual paths disabled")
 
         _, num_frames, _, _, _ = images.shape
 
@@ -107,7 +112,8 @@ class DenseHead(nn.Module):
                                       depth_feature_refiner=depth_feature_refiner, encoder_features=encoder_features,
                                       diagnostics=diagnostics, detail_recovery=detail_recovery,
                                       quality_outputs=quality_outputs, hr_memory=hr_memory,
-                                      frame_memory=frame_memory, scene_context=scene_context)
+                                      frame_memory=frame_memory, scene_context=scene_context,
+                                      identity_detail=identity_detail)
 
         assert frames_chunk_size > 0
 
@@ -130,6 +136,7 @@ class DenseHead(nn.Module):
                 diagnostics=chunk_diagnostics,
                 detail_recovery=detail_recovery, quality_outputs=quality_outputs,
                 hr_memory=hr_memory, frame_memory=frame_memory, scene_context=scene_context,
+                identity_detail=identity_detail,
             )
             depth_chunk, depth_conf_chunk = result[:2]
             if quality_outputs:
@@ -162,6 +169,7 @@ class DenseHead(nn.Module):
         hr_memory: nn.Module | None = None,
         frame_memory: torch.Tensor | None = None,
         scene_context: torch.Tensor | None = None,
+        identity_detail: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if frames_start_idx is not None and frames_end_idx is not None:
             images = images[:, frames_start_idx:frames_end_idx].contiguous()
@@ -214,21 +222,24 @@ class DenseHead(nn.Module):
             if depth_feature_refiner is not None:
                 depth_features = depth_feature_refiner(fused, local_features, diagnostics=branch_stats)
         if hr_memory is not None:
-            if frame_memory is None or scene_context is None:
+            local_only = getattr(hr_memory, "local_context_only", False)
+            if frame_memory is None or (scene_context is None and not local_only):
                 raise ValueError("HR memory requires frame memory and independent scene context")
             local_memory = frame_memory
             if frames_start_idx is not None:
                 local_memory = local_memory[:, frames_start_idx:frames_end_idx]
             local_memory = local_memory.reshape(batch_size * num_frames, 64, 128)
-            local_context = scene_context[:, None].expand(-1, num_frames, -1, -1)
-            local_context = local_context.reshape(batch_size * num_frames, 8, 128)
+            local_context = None
+            if scene_context is not None:
+                local_context = scene_context[:, None].expand(-1, num_frames, -1, -1)
+                local_context = local_context.reshape(batch_size * num_frames, 8, 128)
             # Keep the original fused path for confidence and detail context.
             # Only the depth feature path receives the new zero-start residual.
             depth_features = hr_memory(depth_features, local_memory, local_context)
         depth_features = depth_feature_upsampler(depth_features) if depth_feature_upsampler is not None else depth_features
         coarse = None
         if quality_outputs:
-            if detail_recovery is None:
+            if detail_recovery is None and not identity_detail:
                 raise ValueError("Quality outputs require detail recovery")
             coarse = F.pixel_shuffle(self.proj(depth_features), self.final_shuffle_factor)
             coarse = coarse.permute(0, 2, 3, 1).exp()

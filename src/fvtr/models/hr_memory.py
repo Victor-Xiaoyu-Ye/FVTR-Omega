@@ -91,29 +91,45 @@ class HighResMemory(nn.Module):
             return memory.reshape(b, v, 64, 128)
 
     def forward(self, fused, memory, scene_context):
+        local_only = getattr(self, "local_context_only", False)
+        valid_context = (
+            scene_context is None
+            if local_only
+            else (
+                isinstance(scene_context, torch.Tensor)
+                and fused.ndim == 4
+                and scene_context.shape == (fused.shape[0], 8, 128)
+                and scene_context.device == fused.device
+            )
+        )
         if (
             fused.ndim != 4
             or fused.shape[1] != 256
             or any(size == 0 for size in fused.shape)
             or memory.shape != (fused.shape[0], 64, 128)
-            or scene_context.shape != (fused.shape[0], 8, 128)
+            or not valid_context
             or memory.device != fused.device
-            or scene_context.device != fused.device
         ):
             raise ValueError(
                 "High-res memory requires aligned local DPT frames, "
-                "64 memory tokens and 8 scene tokens"
+                "64 memory tokens and the declared scene context policy"
             )
         with torch.autocast(device_type=fused.device.type, enabled=False):
             fused = fused.float()
-            context = scene_context.float()
+            context = None if local_only else scene_context.float()
             query = self.query(fused).flatten(2).transpose(1, 2)
-            query = self.query_norm(
-                query
-                + context.mean(dim=1, keepdim=True)
-                + spatial_encoding(*fused.shape[-2:], fused.device)
-            )
-            keys = self.memory_norm(torch.cat((memory.float(), context), dim=1))
+            if local_only:
+                query = self.query_norm(
+                    query + spatial_encoding(*fused.shape[-2:], fused.device)
+                )
+                keys = self.memory_norm(memory.float())
+            else:
+                query = self.query_norm(
+                    query
+                    + context.mean(dim=1, keepdim=True)
+                    + spatial_encoding(*fused.shape[-2:], fused.device)
+                )
+                keys = self.memory_norm(torch.cat((memory.float(), context), dim=1))
             updates = []
             # Bound each attention workspace even if SDPA selects a math kernel.
             # Training DPT checkpointing belongs to the caller and recomputes the

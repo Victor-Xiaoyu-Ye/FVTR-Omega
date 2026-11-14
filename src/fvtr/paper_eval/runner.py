@@ -95,7 +95,7 @@ def environment(runtime):
     }
 
 
-def run_replica(args):
+def run_replica(args, *, model_loader=None, identity_callback=None):
     from .metrics import evaluate_geometry
     from .transforms import content_target, crop_prediction, prepare_batch
 
@@ -115,25 +115,35 @@ def run_replica(args):
     }
     runtime = None
     try:
+        if (model_loader is None) != (identity_callback is None):
+            raise ValueError("Custom model loading requires its own verified identity callback")
         torch.set_num_threads(args.cpu_threads)
         runtime = Runtime(args.device)
         runtime.seed(3407)
         result["environment"] = environment(runtime)
         model = (
-            load_model(args.model, args.cache, args.deps, args.da3_bundle)
-            .to(runtime.device)
-            .eval()
-        )
+            model_loader(args) if model_loader is not None
+            else load_model(args.model, args.cache, args.deps, args.da3_bundle)
+        ).to(runtime.device).eval()
         model.requires_grad_(False)
         data = dataset(args.cache, args.views, args.backend)
         result["window_sha256"] = data.window_fingerprint
-        result["model_identity"] = (
-            CHECKPOINT_SHA
-            if args.model == "ours"
-            else BASE_HASHES["omega_sha256"]
-            if args.model == "omega"
-            else sha256(Path(args.da3_bundle) / "da3_bundle.json")
-        )
+        if identity_callback is None:
+            result["model_identity"] = (
+                CHECKPOINT_SHA
+                if args.model == "ours"
+                else BASE_HASHES["omega_sha256"]
+                if args.model == "omega"
+                else sha256(Path(args.da3_bundle) / "da3_bundle.json")
+            )
+        else:
+            identity = identity_callback(args, model)
+            if (
+                not isinstance(identity, dict) or not identity.get("model_identity")
+                or set(identity) & set(result)
+            ):
+                raise ValueError("Custom model identity must not overwrite replica protocol fields")
+            result.update(identity)
         context = (
             model.scene_parallel_disabled() if args.model == "ours" else nullcontext()
         )

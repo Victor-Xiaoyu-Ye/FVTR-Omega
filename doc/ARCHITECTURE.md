@@ -1,3 +1,26 @@
+## Module retraining and external evaluation (2026-11-14)
+
+`models/module_ablation.py` defines explicit forward/trainability interventions.
+All modules are constructed with the same tensor inventory and RNG order; the
+legacy policy remains unchanged. Only the declared weights-only initialization
+bridge may introduce an intervention. Trained inference and optimizer resume
+retain strict policy equality. HR-only local decoding removes scene keys entirely,
+rather than inserting zero keys into softmax. Disabled spatial recovery keeps the
+coarse auxiliary target defined and leaves the learned upsampler active.
+
+`experiments/ablation_v19.py` pins the shared parent, template and training budget.
+`io/ablation_inputs.py` verifies reviewed manifest and record hashes for all16-view
+training scenes and validation anchors, without rebuilding geometry or windows.
+The v19 launcher sequences fresh device checks,64-step pilot,exact4096 continuation
+and matched inference under the established checkout and dual-publication flow.
+
+`dtu_eval/` is an optional RGB-only external evaluation path. CPU audit verifies
+only the consumed fixed views and surface assets. Ground truth is confined to
+scoring and evaluation alignment, never passed into model inference. Fixed4/16
+views are separate from the official49-view leaderboard. Missing/capacity-limited
+cases retain status and cannot become zeros or partial-data headline aggregates.
+See [allocation and scientific protocol](EXPERIMENT_PAPER_FOLLOWUP_20261114.md).
+
 ## Final checkpoint matched inference matrix (2026-11-13)
 
 `paper_eval/` is an optional inference-only package. It leaves training/model/data

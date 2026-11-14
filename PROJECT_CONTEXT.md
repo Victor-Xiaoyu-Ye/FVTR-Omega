@@ -1,3 +1,14 @@
+## 2026-11-14：八节点＋三节点补论文证据（准备中）
+
+用户可用不足三天，默认八节点顺序跑no_spatial_recovery→no_query_context两组4096步，
+共同joint4父、原生1752×1168、16帧、固定数据/LR/损失；单独no_scene_context可选，不再加seed。
+三节点并行DTU实际所用文件审计，再固定4帧→16帧三模型外域评测。
+模块/外域核心结果优先正文，完整分项与细节入补充。没有新数值时不填预测结果。
+见[启动与协议](doc/EXPERIMENT_PAPER_FOLLOWUP_20261114.md)。
+旧主模型默认路径保持；新模块策略仅改变指定前向/冻结/优化器组，完整state继承，exact resume不放松。
+新策略运行自己的SP/容量/64pilot，metadata SHA复用而不再重算几何或枚举窗口。
+跨节点完成同步使用writer真实双写验收后的共享owner证明，不假定平台本地output目录共享。
+
 ## 2026-11-14：结果已归档，当前状态以统一台账为准
 
 入口：[统一实验台账](doc/EXPERIMENT_LEDGER.md)。main16 final4096已完成；

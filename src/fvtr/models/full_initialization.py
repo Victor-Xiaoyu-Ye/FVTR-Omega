@@ -39,6 +39,14 @@ def full_model_metadata(path, model_config=None, checkpoint_hashes=None):
         source_pointer=identity,
         semantics="all model parameters and persistent buffers; fresh optimizer/scheduler/RNG/sample stream",
     )
+    if model_config and model_config.get("module_ablation") is not None:
+        from .module_ablation import validate_policy
+
+        validate_policy(model_config["module_ablation"])
+        metadata["module_ablation_extension"] = "module_ablation_v1_weights_only"
+        metadata["semantics"] += (
+            "; explicit module intervention with complete inherited tensor state; never optimizer resume"
+        )
     if model_config and "depth_skip" in model_config:
         from .depth_skip import skip_placement
 
@@ -120,5 +128,7 @@ def initialize_full_model(model, metadata_path, model_config, checkpoint_hashes)
         == "scene_tokens_v2_if_missing",
         allow_scene_parallel_change=metadata.get("scene_parallel_extension")
         == "scene_parallel_v1_weights_only_if_changed",
+        allow_module_ablation_change=metadata.get("module_ablation_extension")
+        == "module_ablation_v1_weights_only",
     )
     return dict(metadata, verified_source=source)

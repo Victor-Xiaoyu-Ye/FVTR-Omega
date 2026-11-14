@@ -1,5 +1,18 @@
 # Working agreement
 
+2026-11-14 follow-up allocation: eight nodes plus three nodes, available less
+than three days. See doc/EXPERIMENT_PAPER_FOLLOWUP_20261114.md. Eight-node v19
+defaults to no_spatial_recovery then no_query_context, each4096 updates from
+the SAME pinned joint4 final1800 as the historical full model; no_scene_context
+is optional. No additional seeds or rerun of completed encoder controls.
+Explicit module_ablation retains state but freezes/bypasses disabled paths;
+it does not change default/full behavior or relax exact resume. New variants
+need fresh SP/capacity/real pilot checks, while sealed input metadata is reused
+without geometry/window search. Three-node DTU is audit-first, fixed4 then16
+views; not official49-view reproduction, no upstream-unseen claim. Prioritize
+new module and external-domain evidence in the main paper; detailed scans and
+execution settings in supplement. Prepared experiments are not measured results.
+
 2026-11-14 reviewed evidence supersedes historical pending statuses below.
 Read doc/EXPERIMENT_LEDGER.md, RESULT_PAPER_MATRIX_FINAL4096.md and
 RESULT_PAPER_V18_THREE_ARM_FINAL.md first. Main16 final4096 is complete;

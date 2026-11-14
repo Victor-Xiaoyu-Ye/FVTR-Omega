@@ -60,6 +60,8 @@ def load_inference_weights(
     initialize_high_res_memory=False,
     initialize_scene_tokens=False,
     allow_scene_parallel_change=False,
+    allow_module_ablation_change=False,
+    include_training_contract=False,
 ):
     """Only SHA-verified checkpoints from the user's own training runs are trusted."""
     from .npu_checkpoint import load_trusted_cpu
@@ -82,6 +84,22 @@ def load_inference_weights(
         raise ValueError("Checkpoint/pointer training identity mismatch")
     requested = {k: v for k, v in model_config.items() if not k.endswith("_checkpoint")}
     source_policy = dict(requested)
+    ablation_transition = None
+    if allow_module_ablation_change:
+        from fvtr.models.module_ablation import validate_policy
+
+        target_policy = requested.get("module_ablation")
+        if target_policy is None:
+            raise ValueError("Ablation initialization requires an explicit target policy")
+        validate_policy(target_policy)
+        source_ablation = contract["model"].get("module_ablation")
+        if source_ablation is None:
+            if "module_ablation" in contract["model"]:
+                raise ValueError("A null source ablation policy is not a declared legacy model")
+            source_policy.pop("module_ablation")
+            ablation_transition = dict(source="legacy_full", target=target_policy)
+        elif source_ablation != target_policy:
+            raise ValueError("Cannot initialize one intervention from a different intervention")
     context_extensions = []
     if initialize_high_res_memory or initialize_scene_tokens:
         from fvtr.models.hr_memory import CONFIG as MEMORY_CONFIG
@@ -251,4 +269,10 @@ def load_inference_weights(
             if topology_transition
             else {}
         ),
+        **(
+            {"module_ablation_transition": ablation_transition}
+            if ablation_transition
+            else {}
+        ),
+        **({"training_contract": contract} if include_training_contract else {}),
     )

@@ -9,6 +9,7 @@ from torch import nn
 from . import vendor  # noqa: F401 - registers pinned Omega import path
 from .backend import GeometryBackend
 from .encoders.fastvithd import FastViTHDEncoder
+from .module_ablation import apply_module_ablation, validate_policy
 from .trainability import (
     configure_joint,
     configure_partial,
@@ -21,6 +22,10 @@ from vggt_omega.utils.pose_enc import encoding_to_camera  # isort: skip
 class FastViTHDOmega(nn.Module):
     def __init__(self, config):
         super().__init__()
+        self.module_ablation = config.get("module_ablation")
+        validate_policy(self.module_ablation)
+        if self.module_ablation is not None and not config.get("joint_finetune"):
+            raise ValueError("Module ablation requires explicit joint tuning")
         self.scene_parallel_size = config.get("scene_parallel_size", 1)
         if type(self.scene_parallel_size) is not int or self.scene_parallel_size not in (1, 2, 4, 8):
             raise ValueError("scene_parallel_size must be 1, 2, 4 or 8")
@@ -91,6 +96,7 @@ class FastViTHDOmega(nn.Module):
             configure_partial(self, self.partial_unfreeze)
         if self.joint_finetune is not None:
             configure_joint(self, self.joint_finetune)
+        apply_module_ablation(self)
         self.train()
 
     def train(self, mode=True):

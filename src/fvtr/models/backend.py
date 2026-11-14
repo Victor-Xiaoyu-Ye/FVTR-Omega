@@ -174,21 +174,28 @@ class GeometryBackend(nn.Module):
         # Dense encoder/decoder tensors stay local. Only compact tokens cross SP.
         local_views = tokens.shape[1]
         frame_memory, scene_context = None, None
+        ablation = getattr(self, "module_ablation_mode", "full")
         hr_memory = getattr(self, "hr_memory", None)
+        scene_module = getattr(self, "scene_tokens", None)
+        if ablation == "no_query_context":
+            hr_memory, scene_module = None, None
+        elif ablation == "no_scene_context":
+            scene_module = None
         if hr_memory is not None:
             frame_memory = hr_memory.encode(encoder_features)
-            global_memory = (
-                gather_frames(frame_memory, scene_parallel, dim=1)
-                if scene_parallel is not None
-                else frame_memory
-            )
-            scene_context = self.scene_tokens(global_memory)
+            if scene_module is not None:
+                global_memory = (
+                    gather_frames(frame_memory, scene_parallel, dim=1)
+                    if scene_parallel is not None
+                    else frame_memory
+                )
+                scene_context = scene_module(global_memory)
         if scene_parallel is not None or hr_memory is not None:
             features, start = self.aggregator(
                 tokens,
                 grid_hw,
                 scene_parallel,
-                getattr(self, "scene_tokens", None),
+                scene_module,
                 scene_context,
             )
         else:
@@ -218,22 +225,29 @@ class GeometryBackend(nn.Module):
             quality_outputs = detail_recovery is not None and (
                 self.training or quality_auxiliary
             )
+            spatial_disabled = ablation == "no_spatial_recovery"
+            # Preserve the pre-detail coarse objective when the residual becomes
+            # identity. Do not remove its loss merely because the branch is off.
+            ablation_options = {"identity_detail": True} if spatial_disabled else {}
             dense = self.dense_head(
                 features,
                 images=images,
                 patch_token_start=start,
                 grid_hw=grid_hw,
                 depth_feature_upsampler=getattr(self, "depth_upsampler", None),
-                depth_feature_refiner=getattr(self, "depth_skip", None),
+                depth_feature_refiner=(
+                    None if spatial_disabled else getattr(self, "depth_skip", None)
+                ),
                 encoder_features=encoder_features,
                 diagnostics=diagnostics,
                 frames_chunk_size=1 if checkpoint_depth else 8,
                 checkpoint_frames=checkpoint_depth,
-                detail_recovery=detail_recovery,
+                detail_recovery=None if spatial_disabled else detail_recovery,
                 quality_outputs=quality_outputs,
                 hr_memory=hr_memory,
                 frame_memory=frame_memory,
                 scene_context=scene_context,
+                **ablation_options,
             )
             depth, conf = dense[:2]
         depth_key = (
