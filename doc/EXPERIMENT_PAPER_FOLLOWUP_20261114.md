@@ -1,6 +1,6 @@
 # 八节点＋三节点：正文证据优先的补实验
 
-状态：2026-11-14，实现与本地回归已完成；集群尚未启动、没有新增结果。用户可用时间不足三天。
+状态：2026-11-14，八节点两次启动先后停在输出挂载写入和SP角度指标检查，正式训练未开始；没有新增消融结果。用户可用时间不足三天。
 不重跑已完成的 DINO、pool4、FastViT 控制或 final4096，不新增 seed。
 
 ## 资源与优先级
@@ -125,6 +125,39 @@ bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_ablation_v19.sh
 保留旧launcher证据，不清理数据缓存；不修改模型、训练预算和科学恢复合同。
 
 ## 本地验证边界
+
+### 2026-11-14：SP common-state step2的角度指标误差
+
+attempt02的失败集中在node2/rank16–23，唯一列出的失败项是`camera_rotation_deg`：
+9.522106°与9.526205°，相差0.004099°；原阈值0.001°。日志首部另一组rank的1540个梯度张量、
+输出与状态通过，不能把它当作失败rank的完整报告；失败rank报告的比较错误只有这一项。
+`frame_blocks.16`是forward trace的首个越界边界，不等于已证实的根因。
+
+原指标用FP32 `2*acos(abs(dot(qp,qt)))`，近零角度的一帧可放大点积舍入误差，
+即使整个4帧窗口平均误差约9.5°。CPU回归可复现这种机制；尚无该NPU样本的逐帧四元数，
+因此不声称精确复现了这0.004099°。检查改为由同一预测和GT已有的稳定atan2参考帧均值与
+其余帧均值加权恢复全窗口角度。保留原0.001°、两个分量检查及全部原始输出/loss/梯度/Adam检查；
+旧acos值和差异完整写入诊断，NaN/Inf仍拒绝。生产loss/训练日志公式和历史论文数据不改。
+gate升级v6、角度策略v2，旧回执不能充当本次通过证明。
+
+在所有节点更新同一main后重新提交，原路径与两个消融的顺序不变：
+
+```bash
+SUITE_ID=ablation_20261114_01 \
+ABLATION_ATTEMPT_ID=ablation_20261114_03 \
+ABLATION_PLAN=core START_PHASE=no_spatial_recovery \
+START_STAGE=pilot RESUME=0 \
+NNODES=8 NPROC_PER_NODE=8 \
+bash /cache/yexiaoyu/FVTR-Omega/scripts/cluster/train_ablation_v19.sh
+```
+
+旧目录只有launcher准备/检查证据，允许保留suite；若发现真实训练状态，fresh-run guard仍拒绝覆盖。
+复用已封存输入/权重缓存，不重做几何审计，不重跑main16；新SP/容量检查通过后自动pilot64→4096→测量，
+然后接续no_query_context。不可在运行进程中热更新。
+
+本次本地验证：SP数值/梯度/Adam/真实双进程门禁生命周期106项通过；补充标量与旧回执拒绝
+定向回归52项通过（其中包含前述测试的重跑，不累加为独立总数）；八节点启动Bash模拟38项、
+15个subtests通过，fresh-run guard针对性测试通过。NPU/HCCL新验收仍待重启。
 
 模型、初始化与推理回归198项通过；默认full与历史路径前向/梯度/state一致。
 启动编排覆盖八节点Bash路由、断点接续、共享输出与双写完成证明，DTU协议23项测试通过。

@@ -216,7 +216,14 @@ def verify_prediction(
                 errors.append(str(exc))
         errors.extend(
             compare_metrics(
-                result["metrics"], expected["result"]["metrics"], report["comparisons"]
+                result["metrics"],
+                expected["result"]["metrics"],
+                report["comparisons"],
+                views=(
+                    expected["result"]["prediction"]["pose_enc"].shape[1]
+                    if "pose_enc" in expected["result"]["prediction"]
+                    else None
+                ),
             )
         )
         if any(row.get("nonfinite") for row in report["comparisons"].values()):

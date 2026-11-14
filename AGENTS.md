@@ -1,5 +1,18 @@
 # Working agreement
 
+2026-11-14 v19 attempt02 stopped before training: node2's8 ranks fail only the
+legacy camera_rotation_deg common-state step2 (.004099deg difference). Other
+listed comparisons pass; this is not evidence of OOM or divergent optimization.
+Gate v6 keeps .001deg and all output/loss/gradient/Adam checks. Whole-window
+rotation is recombined from existing sign-aligned atan2 reference/nonreference
+means with the actual trusted window view count. Legacy FP32 acos is retained
+as finite-required diagnostic, not a veto; CPU regression reproduces its
+near-identity conditioning issue, not the exact unavailable NPU tensors.
+Production src/training metrics and scientific resume contract stay unchanged.
+Old gate policies cannot satisfy new acceptance. Same suite and checkout,
+RESUME=0/pilot, new ABLATION_ATTEMPT_ID=ablation_20261114_03; retain caches and
+launcher evidence. Actual new NPU acceptance still requires rerun.
+
 2026-11-14 follow-up allocation: eight nodes plus three nodes, available less
 than three days. See doc/EXPERIMENT_PAPER_FOLLOWUP_20261114.md. Eight-node v19
 defaults to no_spatial_recovery then no_query_context, each4096 updates from

@@ -1,5 +1,16 @@
 ## Module retraining and external evaluation (2026-11-14)
 
+The disposable SP gate v6 uses the existing sign-aligned atan2 pose diagnostic
+for whole-window rotation: `(reference_mean + (views-1)*nonreference_mean)/views`.
+Both means cover the same batch and globally gathered camera frames, so this is
+the same geometric average without near-identity FP32 acos conditioning. The
+trusted SP1 pose tensor supplies the view count; missing/scalar-invalid evidence
+is rejected. Both components are still individually checked at0.001degrees.
+The original acos value/difference remains in `legacy_acos`, explicitly diagnostic
+and required finite. Other angles, raw poses, loss, gradients, Adam state and both
+comparison arms retain their checks. Only scripts and diagnostic receipts change;
+production training/metric formulas and historical paper numbers are untouched.
+
 `models/module_ablation.py` defines explicit forward/trainability interventions.
 All modules are constructed with the same tensor inventory and RNG order; the
 legacy policy remains unchanged. Only the declared weights-only initialization

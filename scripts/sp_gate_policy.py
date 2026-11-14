@@ -1,7 +1,7 @@
 """Versioned disposable SP gate policy, safe to import in CPU launch helpers."""
 
 RTOL, ATOL = 1e-4, 1e-5
-GATE_SCHEMA = "fvtr-scene-parallel-gate-v5"
+GATE_SCHEMA = "fvtr-scene-parallel-gate-v6"
 COMPARISON_POLICY = {
     "schema": "fvtr-sp-common-state-and-trajectory-v1",
     "common_state_steps": [1, 2],
@@ -11,10 +11,12 @@ COMPARISON_POLICY = {
     "requires_both_arms": True,
 }
 ANGLE_POLICY = {
-    "schema": "fvtr-sp-angle-metrics-v1",
+    "schema": "fvtr-sp-angle-metrics-v2",
     "unit": "degrees",
     "rtol": 0.0,
     "atol": 1e-3,
+    "window_rotation": "(atan2_reference_mean+(views-1)*atan2_nonreference_mean)/views",
+    "legacy_acos": "diagnostic_only_finite_required",
     "metrics": [
         "camera_rotation_deg",
         "camera_reference_rotation_deg",

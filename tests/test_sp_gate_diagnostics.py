@@ -176,11 +176,20 @@ def test_all_prediction_failures_are_saved_without_claiming_gradient_equivalence
 def test_angle_comparison_has_explicit_degree_units_and_fixed_bound(angle):
     from sp_gate_metrics import compare_metrics
 
+    def angles(value):
+        result = {angle: value}
+        if angle == "camera_rotation_deg":
+            result.update(
+                camera_reference_rotation_deg=value,
+                camera_nonreference_rotation_deg=value,
+            )
+        return result
+
     rows = {}
-    assert not compare_metrics({angle: 0.1001707673}, {angle: 0.1}, rows)
+    assert not compare_metrics(angles(0.1001707673), angles(0.1), rows, views=4)
     assert rows[f"metrics.{angle}"]["unit"] == "degrees"
     assert rows[f"metrics.{angle}"]["atol"] == 0.001
-    assert compare_metrics({angle: 0.102}, {angle: 0.1}, rows)
+    assert compare_metrics(angles(0.102), angles(0.1), rows, views=4)
     # No suffix-wide relaxation: FOV/quaternion/camera loss remain strict.
     for key in (
         "camera_fov_l1",
@@ -192,7 +201,7 @@ def test_angle_comparison_has_explicit_degree_units_and_fixed_bound(angle):
             {key: torch.tensor(0.1001707673)}, {key: torch.tensor(0.1)}, rows
         )
     for value in (float("nan"), float("inf")):
-        assert compare_metrics({angle: value}, {angle: value}, rows)
+        assert compare_metrics(angles(value), angles(value), rows, views=4)
     assert compare_metrics({angle: 1.0}, {}, rows)
 
 
@@ -209,15 +218,22 @@ def test_output_failure_does_not_hide_passing_gradients_and_nonfinite_never_defe
     for n, p in model.named_parameters():
         p.grad = gradients[n].clone()
     reference = dict(
-        prediction={"depth": torch.ones(1, 4, 1, 1)},
+        prediction={"depth": torch.ones(1, 4, 1, 1), "pose_enc": torch.ones(1, 4, 9)},
         loss=torch.tensor(1.0),
         scale=torch.ones(1),
-        metrics={"camera_rotation_deg": torch.tensor(0.1)},
+        metrics={
+            name: torch.tensor(0.1)
+            for name in (
+                "camera_rotation_deg",
+                "camera_reference_rotation_deg",
+                "camera_nonreference_rotation_deg",
+            )
+        },
     )
     actual = dict(
         reference,
-        prediction={"depth": torch.ones(1, 2, 1, 1)},
-        metrics={"camera_rotation_deg": torch.tensor(0.102)},
+        prediction={"depth": torch.ones(1, 2, 1, 1), "pose_enc": torch.ones(1, 2, 9)},
+        metrics={name: torch.tensor(0.102) for name in reference["metrics"]},
     )
 
     def run():

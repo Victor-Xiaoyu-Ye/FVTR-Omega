@@ -270,6 +270,9 @@ def test_preflight_requires_all_current_node_global_rank_receipts(tmp_path, node
 @pytest.mark.parametrize("part,mutate", [
     ("sp", lambda r: r.update(model_policy=dict(module_ablation=dict(version=1, mode="full")))),
     ("sp", lambda r: r.update(source_tree=dict(sha256="old"))),
+    ("sp", lambda r: r.update(schema="fvtr-scene-parallel-gate-v5")),
+    ("sp", lambda r: r["angle_policy"].update(schema="fvtr-sp-angle-metrics-v1")),
+    ("sp", lambda r: r["checks"][0]["angle_policy"].update(schema="fvtr-sp-angle-metrics-v1")),
     ("sp", lambda r: r["checks"][0]["arms"].pop("trajectory")),
     ("sp", lambda r: r["precision_policy"]["after"].update(conv_allow_hf32=True)),
     ("cap", lambda r: r.update(updates=2)),
