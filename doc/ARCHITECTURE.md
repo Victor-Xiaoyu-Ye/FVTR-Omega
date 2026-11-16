@@ -1,3 +1,23 @@
+## DTU scoring recovery and optional public baselines (2026-11-16)
+
+`dtu_eval/surface.py` batches the unchanged greedy radius queries in original
+index order and bounds nearest-neighbor search at the existing20mm cutoff.
+The shuffle,0.2mm density,ObsMask,Plane and F-score thresholds stay unchanged.
+`dtu_eval/scoring.py` separates sealed predictions, pose/geometry computation,
+preview construction and current-destination publication. Scene results can
+resume under the exact source/model/protocol identity. Non-evaluable surfaces
+keep pose evidence; incomplete22-scan coverage cannot produce a surface mean.
+The original DTU launcher accepts explicit model/case selection and reviewed
+audit-root reuse; old-source predictions are not silently imported.
+
+Optional public-model adapters live in `paper_eval/`, with pinned upstream
+sources, strict pretrained tensors and RGB-only inputs. The independent runner
+supports explicit content resolution and quality-only aggregation. It does not
+change production model/training contracts or create cross-environment timings.
+`run_cpu_job.py --no-keepalive` and an exact-directory policy are explicit
+allocation overrides for the two SSH machines requested by the user. Default
+ModelArts CPU keepalive remains enabled.
+
 ## Module retraining and external evaluation (2026-11-14)
 
 The disposable SP gate v6 uses the existing sign-aligned atan2 pose diagnostic

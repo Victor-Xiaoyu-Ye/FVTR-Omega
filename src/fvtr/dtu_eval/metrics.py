@@ -10,9 +10,14 @@ import time
 from pathlib import Path
 
 import numpy as np
-from scipy.spatial import cKDTree
 
 from fvtr.paper_eval.metrics import _poses, pose_metrics
+
+from .surface import greedy_keep, nearest_distances
+
+
+class SurfaceNotEvaluable(ValueError):
+    """Valid prediction with no points/distances allowed by the fixed protocol."""
 
 
 def surface_metrics(
@@ -26,18 +31,7 @@ def surface_metrics(
         raise ValueError("DTU surface clouds must be nonempty finite N,3")
     points = points.copy()
     np.random.default_rng(42).shuffle(points)
-    tree = cKDTree(points)
-    keep = np.ones(len(points), dtype=bool)
-    last = time.monotonic()
-    # Query only retained centers: same greedy result as all-radius lists,
-    # without materializing millions of Python neighbor lists simultaneously.
-    for i in range(len(points)):
-        if keep[i]:
-            keep[tree.query_ball_point(points[i], density)] = False
-            keep[i] = True
-        if time.monotonic() - last > 20:
-            print(f"DTU radius thinning: {i}/{len(points)}", flush=True)
-            last = time.monotonic()
+    keep = greedy_keep(points, density)
     down = points[keep]
     inbound = ((down >= bb[:1] - patch) & (down < bb[1:] + patch * 2)).all(-1)
     inside = down[inbound]
@@ -47,14 +41,19 @@ def surface_metrics(
     observed = inside[valid][obs[grid[:, 0], grid[:, 1], grid[:, 2]].astype(bool)]
     above = gt[gt @ plane[:3] + plane[3] > 0]
     if any(len(x) == 0 for x in (inside, observed, above)):
-        raise ValueError(
+        raise SurfaceNotEvaluable(
             "No DTU evaluable points after ObsMask/Plane; cannot report NaN"
         )
-    accuracy = cKDTree(gt).query(observed, workers=1)[0]
-    completeness = cKDTree(inside).query(above, workers=1)[0]
+    # Thresholds are protocol-fixed; smaller custom bounds cannot preserve F5.
+    if max_dist <= 5:
+        raise ValueError("DTU outlier bound must exceed every F-score threshold")
+    accuracy = nearest_distances(gt, observed, max_dist, "accuracy")
+    completeness = nearest_distances(inside, above, max_dist, "completeness")
     good_a, good_c = accuracy < max_dist, completeness < max_dist
     if not good_a.any() or not good_c.any():
-        raise ValueError("All DTU distances exceed outlier threshold; no valid mean")
+        raise SurfaceNotEvaluable(
+            "All DTU distances exceed outlier threshold; no valid mean"
+        )
     acc, comp = float(accuracy[good_a].mean()), float(completeness[good_c].mean())
     result = {
         "surface_accuracy_mm": acc,
@@ -127,22 +126,70 @@ def fuse(depth, k, w2c, masks, scale, max_points=4_000_000):
     return points
 
 
-def score(prediction, record, assets, vendor_source, preview_directory=None):
+def score(
+    prediction,
+    record,
+    assets,
+    vendor_source,
+    preview_directory=None,
+    progress=None,
+    cached_metrics=None,
+):
     from .formats import foreground, observation, ply_points
 
     frame_lookup = {f["camera_index"]: f for f in record["frames"]}
     frames = [frame_lookup[int(i)] for i in prediction["camera_indices"]]
+    gt_w2c = np.asarray([f["extrinsics"] for f in frames])
+    pred_w2c = _poses(prediction["extrinsics"])
+    result = {
+        "surface_status": "pending",
+        **pose_metrics(np.linalg.inv(pred_w2c), np.linalg.inv(gt_w2c)),
+    }
+    if cached_metrics is not None:
+        if cached_metrics.get("surface_status") not in ("complete", "not_evaluable"):
+            raise ValueError("Cannot reuse incomplete DTU surface metrics")
+        result.update(cached_metrics)
+    if progress is not None:
+        progress(result)
+    started = time.monotonic()
+    timings = {}
+
+    def elapsed(stage):
+        nonlocal started
+        timings[stage] = time.monotonic() - started
+        print(f"DTU score stage={stage} seconds={timings[stage]:.3f}", flush=True)
+        started = time.monotonic()
+
     masks = np.stack(
         [foreground(assets.pinned(f["mask"]), record["native_hw"]) for f in frames]
     )
-    gt_w2c = np.asarray([f["extrinsics"] for f in frames])
-    pred_w2c = _poses(prediction["extrinsics"])
+    elapsed("mask_read")
     scale, aligned, alignment = align_poses(gt_w2c, pred_w2c, vendor_source)
     points = fuse(prediction["depth"], prediction["intrinsics"], aligned, masks, scale)
+    result["alignment"] = alignment
+    elapsed("alignment_and_fusion")
     gt = ply_points(assets.pinned(record["gt"]))
-    obs, bb, res, plane = observation(
-        assets.pinned(record["observation"]), assets.pinned(record["plane"])
-    )
+    elapsed("surface_asset_read")
+    if cached_metrics is not None:
+        if cached_metrics.get("surface_status") not in ("complete", "not_evaluable"):
+            raise ValueError("Cannot reuse incomplete DTU surface metrics")
+        result.update(cached_metrics)
+        result["reused_surface_metrics"] = True
+    else:
+        obs, bb, res, plane = observation(
+            assets.pinned(record["observation"]), assets.pinned(record["plane"])
+        )
+        try:
+            result.update(
+                surface_metrics(points, gt, obs, bb, res, plane),
+                surface_status="complete",
+            )
+        except SurfaceNotEvaluable as exc:
+            result.update(surface_status="not_evaluable", surface_error=str(exc))
+    elapsed("surface_metrics")
+    result["score_stage_seconds"] = timings.copy()
+    if progress is not None:
+        progress(result)
     if preview_directory is not None:
         from .previews import reference_range, write
 
@@ -156,8 +203,6 @@ def score(prediction, record, assets, vendor_source, preview_directory=None):
             alignment,
             reference_range(gt, frames[0], record["native_hw"]),
         )
-    return {
-        "alignment": alignment,
-        **surface_metrics(points, gt, obs, bb, res, plane),
-        **pose_metrics(np.linalg.inv(pred_w2c), np.linalg.inv(gt_w2c)),
-    }
+        elapsed("previews")
+    result["score_stage_seconds"] = timings
+    return result

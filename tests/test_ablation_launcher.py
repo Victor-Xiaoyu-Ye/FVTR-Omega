@@ -123,6 +123,24 @@ def test_all_eight_nodes_run_three_arm_sp_capacity_pilot_longrun_measure(tmp_pat
 
 
 @pytest.mark.skipif(not BASH, reason="Bash required")
+@pytest.mark.parametrize("node", ["0", "7"])
+def test_scene_only_followup_never_repeats_completed_core_arms(tmp_path, node):
+    result, events = launch(
+        tmp_path, NODE_RANK=node, ABLATION_PLAN="full",
+        START_PHASE="no_scene_context", END_PHASE="no_scene_context",
+        START_STAGE="pilot", RESUME="0", SUITE_ID="scene_20261116_01",
+        ABLATION_ATTEMPT_ID="scene_20261116_01",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [option(e, "--mode") for e in selected(events, "prepare_ablation_v19.py")] == ["no_scene_context"]
+    assert [launched_target(e) for e in selected(events, "launch_distributed.py")] == [
+        "check_scene_parallel.py", "check_training_capacity.py", "train.py", "train.py"
+    ]
+    assert len(selected(events, "check_run_completion.py")) == 1
+    assert not selected(events, "prepare_multiframe_inputs.py")
+
+
+@pytest.mark.skipif(not BASH, reason="Bash required")
 @pytest.mark.parametrize("failure,expected", [
     ("check_ablation_storage.py", []),
     ("check_scene_parallel.py", ["check_scene_parallel.py"]),

@@ -35,15 +35,19 @@ CHECK_ARGS=()
   "${PYTHON_BIN}" "${PROJECT}/scripts/check_paper_dependencies.py" --require-npu \
   --output "${LOCAL}/dependencies-${DTU_ATTEMPT_ID}/report.json" "${CHECK_ARGS[@]}"
 read -r -a VIEWS <<< "${DTU_VIEWS:-4 16}"
+read -r -a MODELS <<< "${DTU_MODELS:-ours omega da3}"
+read -r -a SKIP_CASES <<< "${DTU_SKIP_CASES:-}"
 ARGS=(--campaign "${CAMPAIGN_ID}" --attempt "${DTU_ATTEMPT_ID}" --nodes "${NNODES}" --node-rank "${NODE_RANK}"
   --local "${LOCAL}" --cache "${DTU_CACHE:-/cache/yexiaoyu/fvtr_omega/dtu-eval-cache}"
   --deps "${FVTR_DEPS}" --da3-bundle "${DA3_BUNDLE}" --da3-root "${DA3_ROOT}"
   --owner "${OWNER_ROOT}" --owner-run "${OWNER_RUN}" --output-run "${OUTPUT_RUN}"
-  --resume "${RESUME:-1}" --views "${VIEWS[@]}"
+  --resume "${RESUME:-1}" --views "${VIEWS[@]}" --models "${MODELS[@]}"
   --warmup "${MEASURE_WARMUP:-3}" --iterations "${MEASURE_ITERATIONS:-10}"
   --cell-timeout "${CELL_TIMEOUT_SECONDS:-3600}" --cpu-timeout "${CPU_TIMEOUT_SECONDS:-7200}")
 [[ -z "${DTU_SOURCE_ROOT:-}" ]] || ARGS+=(--source "${DTU_SOURCE_ROOT}")
 [[ -z "${DTU_MASK_ROOT:-}" ]] || ARGS+=(--mask-root "${DTU_MASK_ROOT}")
 [[ -z "${DTU_OBS_ROOT:-}" ]] || ARGS+=(--obs-root "${DTU_OBS_ROOT}")
+[[ -z "${DTU_REUSE_AUDIT_ROOT:-}" ]] || ARGS+=(--reuse-audit-root "${DTU_REUSE_AUDIT_ROOT}")
+for CASE in "${SKIP_CASES[@]}"; do ARGS+=(--skip-case "${CASE}"); done
 [[ "${AUDIT_ONLY:-0}" != 1 ]] || ARGS+=(--audit-only)
 exec "${PYTHON_BIN}" "${PROJECT}/scripts/dtu_suite.py" "${ARGS[@]}"

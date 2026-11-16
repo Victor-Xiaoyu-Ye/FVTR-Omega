@@ -11,7 +11,16 @@ sys.path.insert(0, str(PROJECT / "src"))
 
 from fvtr.dtu_eval.audit import Assets, shard
 from fvtr.dtu_eval.protocol import SCENES, protocol
-from fvtr.dtu_eval.reports import publish, publish_file, read_pair, wait_nodes
+from fvtr.dtu_eval.reports import publish, read_pair, wait_nodes
+from fvtr.dtu_eval.scoring import (
+    SCORING_SCHEMA,
+    aggregate,
+    evidence_prefix,
+    restore_worker,
+    score_row,
+    seal_worker,
+    valid_worker,
+)
 from fvtr.io.artifacts import atomic_json, sha256
 from fvtr.io.storage import Storage, join
 from fvtr.paper_eval.study import BASE_HASHES, CHECKPOINT_SHA, SOURCE_RUN, digest
@@ -37,6 +46,10 @@ def audit(a):
         previous = (
             history(a, f"evidence/audit_{a.views}v/{scene}.json") if a.resume else None
         )
+        if previous is None and getattr(a, "reuse_audit_root", None):
+            previous = read_pair(
+                storage, [a.reuse_audit_root], f"evidence/audit_{a.views}v/{scene}.json"
+            )
         if previous:
             if previous.get("source") != a.source:
                 raise ValueError("Historical DTU source root differs")
@@ -150,15 +163,12 @@ def ready(a):
 
 
 def score(a):
-    import numpy as np
-
-    from fvtr.dtu_eval.metrics import score as score_scene
-
     directory = Path(a.cell)
     manifest_value = json.loads((Path(a.local) / "manifest.json").read_text())
     records = {r["scene"]: r for r in manifest_value["rows"]}
     result = {
         "status": "complete",
+        "scoring_schema": SCORING_SCHEMA,
         "model": a.model,
         "views": a.views,
         "node": a.node_rank,
@@ -170,106 +180,78 @@ def score(a):
         "environments": [],
         "replicas": [],
     }
+    storage = Storage(a.backend)
+    prefix = evidence_prefix(a.model, a.views, a.identity)
+
+    def publish_scene(relative, value):
+        emit(a, relative, value)
+
+    workers = []
+    # Seal EVERY prediction first, so an expensive first scene cannot strand
+    # later device outputs only on an ephemeral cluster filesystem.
     for replica in range(8):
         worker_dir = directory / f"replica{replica}"
-        worker = json.loads((worker_dir / "result.json").read_text())
-        if worker.get("identity") != a.identity or worker["status"] not in (
-            "complete",
-            "capacity_limit",
-        ):
+        expected = list(SCENES[a.node_rank :: a.nodes][replica::8])
+        if not valid_worker(worker_dir, a.identity, expected):
             raise ValueError(
-                f"DTU device worker failed/identity mismatch: replica={replica}: {worker}"
+                f"DTU device worker failed/identity mismatch: replica={replica}"
             )
+        worker = json.loads((worker_dir / "result.json").read_text())
+        worker_prefix = f"{prefix}/node{a.node_rank}/replica{replica}"
+        artifacts = seal_worker(
+            storage, a.root, worker_dir, worker, worker_prefix, publish_scene
+        )
+        workers.append((worker_dir, worker, artifacts, worker_prefix))
         result["environments"].append(worker.get("environment"))
         result["replicas"].append({"replica": replica, "status": worker["status"]})
+    for worker_dir, worker, artifacts, worker_prefix in workers:
         for row in worker["rows"]:
             if row["status"] == "capacity_limit":
                 result["rows"].append(row)
-                continue
-            path = worker_dir / row["path"]
-            if sha256(path) != row["sha256"]:
-                raise ValueError("DTU prediction changed before scoring")
-            previous_path = worker_dir / f"{row['scene']}.metrics.json"
-            if previous_path.exists():
-                previous = json.loads(previous_path.read_text())
-                reusable = (
-                    previous.get("prediction_sha256") == row["sha256"]
-                    and previous.get("identity") == a.identity
-                )
             else:
-                reusable = False
-            if reusable:
-                metrics = previous["metrics"]
-            else:
-                print(
-                    f"DTU CPU surface metric: {a.model}/{a.views}v {row['scene']}",
-                    flush=True,
-                )
-                with np.load(path, allow_pickle=False) as prediction:
-                    metrics = score_scene(
-                        prediction,
+                result["rows"].append(
+                    score_row(
+                        row,
+                        worker_dir,
                         records[row["scene"]],
-                        Assets(Storage(a.backend), a.cache),
+                        Assets(storage, a.cache),
                         Path(a.da3_bundle) / "source/src",
-                        worker_dir / f"preview_{row['scene']}",
+                        a.identity,
+                        artifacts[row["scene"]],
+                        worker_prefix,
+                        publish_scene,
+                        a.root,
                     )
-                atomic_json(
-                    previous_path,
-                    {
-                        "prediction_sha256": row["sha256"],
-                        "identity": a.identity,
-                        "metrics": metrics,
-                    },
                 )
-            prefix = f"artifacts/{a.identity}/{row['sha256']}/node{a.node_rank}/replica{replica}/{row['scene']}"
-            artifacts = {
-                "prediction": publish_file(
-                    Storage(a.backend), a.root, path, prefix + "/prediction.npz"
-                )
-            }
-            preview = worker_dir / f"preview_{row['scene']}"
-            for file in sorted(preview.glob("*")):
-                artifacts[file.name] = publish_file(
-                    Storage(a.backend), a.root, file, prefix + "/" + file.name
-                )
-            result["rows"].append({**row, "metrics": metrics, "artifacts": artifacts})
+            atomic_json(directory / "score_progress.json", result)
     expected = list(SCENES[a.node_rank :: a.nodes])
     if sorted(r["scene"] for r in result["rows"]) != sorted(expected):
         raise ValueError("DTU per-node scene coverage mismatch")
     atomic_json(directory / "result.json", result)
-    relative = f"evidence/{a.model}_{a.views}v/node{a.node_rank}.json"
+    relative = (
+        evidence_prefix(a.model, a.views, a.identity) + f"/node{a.node_rank}.json"
+    )
     emit(a, relative, result)
     emit(a, f"attempts/{a.attempt}/{a.model}_{a.views}v/node{a.node_rank}.json", result)
 
 
 def restore(a):
-    relative = f"evidence/{a.model}_{a.views}v/node{a.node_rank}.json"
-    previous = history(a, relative)
-    if (
-        previous
-        and previous.get("status") == "complete"
-        and previous.get("identity") == a.identity
-    ):
-        expected = sorted(SCENES[a.node_rank :: a.nodes])
-        if sorted(row["scene"] for row in previous.get("rows", [])) != expected:
-            raise ValueError("Historical DTU scene coverage differs")
-        if any(
-            row.get("status") not in ("complete", "capacity_limit")
-            for row in previous["rows"]
-        ):
-            raise ValueError("Historical DTU contains failed scene")
-        atomic_json(Path(a.cell) / "result.json", previous)
-        emit(a, relative, previous)
-        emit(
-            a,
-            f"attempts/{a.attempt}/{a.model}_{a.views}v/node{a.node_rank}.json",
-            previous,
-        )
+    for replica in range(8):
+        directory = Path(a.cell) / f"replica{replica}"
+        expected = list(SCENES[a.node_rank :: a.nodes][replica::8])
+        if not valid_worker(directory, a.identity, expected):
+            restore_worker(
+                Storage(a.backend),
+                a.root,
+                directory,
+                evidence_prefix(a.model, a.views, a.identity)
+                + f"/node{a.node_rank}/replica{replica}",
+                a.identity,
+                expected,
+            )
 
 
 def collect(a):
-    import numpy as np
-
     reports = wait_nodes(
         Storage(a.backend),
         a.root,
@@ -286,31 +268,18 @@ def collect(a):
         or sorted(r["scene"] for r in rows) != sorted(SCENES)
     ):
         raise ValueError("DTU collection identity/coverage mismatch")
-    complete = [r for r in rows if r["status"] == "complete"]
     result = {
-        "status": "complete" if len(complete) == 22 else "capacity_limited",
+        **aggregate(rows),
+        "scoring_schema": SCORING_SCHEMA,
         "identity": a.identity,
         "protocol": protocol(a.views),
         "model": a.model,
-        "scans_complete": len(complete),
-        "scans_total": 22,
         "rows": rows,
         "environments": {
             str(node): report["environments"] for node, report in reports.items()
         },
         "official_49_view_leaderboard": False,
-        "summary": None,
     }
-    # No partial-data aggregate that would reward dropping hard/capacity-limited scans.
-    if len(complete) == 22:
-        keys = [
-            k for k, v in complete[0]["metrics"].items() if isinstance(v, (int, float))
-        ]
-        result["summary"] = {
-            key: float(np.mean([r["metrics"][key] for r in complete])) for key in keys
-        }
-        if not all(np.isfinite(v) for v in result["summary"].values()):
-            raise ValueError("Nonfinite DTU summary")
     atomic_json(Path(a.local) / f"summary_{a.model}_{a.views}v.json", result)
     if a.node_rank == 0:
         emit(a, f"summary/{a.model}_{a.views}v.json", result)
@@ -356,6 +325,8 @@ def main():
     for name in ("mask-root", "obs-root", "cell", "identity", "model", "error"):
         p.add_argument("--" + name)
     p.add_argument("--backend", default="auto")
+    p.add_argument("--reuse-audit-root")
+    p.add_argument("--plan")
     a = p.parse_args()
     phase = "audit" if a.mode == "audit" else f"{a.model}_{a.views}v"
     try:
@@ -371,7 +342,12 @@ def main():
             emit(
                 a,
                 relative,
-                {"status": "started", "nodes": a.nodes, "node": a.node_rank},
+                {
+                    "status": "started",
+                    "nodes": a.nodes,
+                    "node": a.node_rank,
+                    "plan": json.loads(a.plan) if a.plan else None,
+                },
             )
         elif a.mode in ("fail", "fatal"):
             if a.mode == "fatal":

@@ -13,7 +13,8 @@ sys.path.insert(0, str(PROJECT / "src"))
 
 from paper_matrix_suite import cpu, record_process_exit, source_identity
 
-from fvtr.dtu_eval.protocol import SOURCE, protocol
+from fvtr.dtu_eval.protocol import SCENES, SOURCE, protocol
+from fvtr.dtu_eval.scoring import SCORING_SCHEMA, valid_worker
 from fvtr.io.artifacts import atomic_json, sha256
 from fvtr.paper_eval.study import BASE_HASHES, CHECKPOINT_SHA, digest
 
@@ -35,12 +36,15 @@ def control(a, mode, *, model=None, views=4, identity=None, cell=None, error=Non
         "backend",
         "mask_root",
         "obs_root",
+        "reuse_audit_root",
     ):
         value = getattr(a, name)
         if value is not None:
             command.extend(["--" + name.replace("_", "-"), str(value)])
     for root in (a.owner_run, a.output_run):
         command.extend(["--root", root])
+    if mode == "init":
+        command.extend(["--plan", json.dumps(a.plan)])
     for name, value in (
         ("model", model),
         ("views", views),
@@ -60,6 +64,13 @@ def workers(a, model, views, identity, directory):
         for replica in range(8):
             out = directory / f"replica{replica}"
             out.mkdir(parents=True, exist_ok=True)
+            expected = list(SCENES[a.node_rank :: a.nodes][replica::8])
+            if a.resume and valid_worker(out, identity, expected):
+                print(
+                    f"DTU reuse SHA-verified inference: {model}/{views}v replica{replica}",
+                    flush=True,
+                )
+                continue
             for name in ("result.json", "progress.json"):
                 (out / name).unlink(missing_ok=True)
             env = dict(
@@ -145,7 +156,34 @@ def execute(a):
         or len(a.views) != len(set(a.views))
     ):
         raise ValueError("DTU views must be unique 4 and/or 16")
+    if not a.models or len(set(a.models)) != len(a.models):
+        raise ValueError("DTU models must be a nonempty unique list")
+    if any(case != "da3:16" for case in a.skip_case):
+        raise ValueError("Only reviewed da3:16 capacity evidence may be skipped")
+    selected = {f"{model}:{views}" for views in a.views for model in a.models}
+    if not set(a.skip_case) <= selected:
+        raise ValueError("Skipped DTU case is not selected")
+    a.plan = {
+        "schema": SCORING_SCHEMA,
+        "reuse_audit_root": a.reuse_audit_root,
+        "historical_prediction_reuse": "not_automatic_across_source_identities",
+        "cases": [
+            {
+                "model": model,
+                "views": views,
+                "status": "skipped_known_capacity"
+                if f"{model}:{views}" in a.skip_case
+                else "planned",
+                "evidence": "evaluate_dtu_v20_dtu_20261114_01: DA3 native16 all22 capacity_limit"
+                if f"{model}:{views}" in a.skip_case
+                else None,
+            }
+            for views in a.views
+            for model in a.models
+        ],
+    }
     Path(a.local).mkdir(parents=True, exist_ok=True)
+    atomic_json(Path(a.local) / f"plan-{a.attempt}.json", a.plan)
     control(a, "init")
     # Resolve real data before staging multi-GB weights or claiming readiness.
     try:
@@ -169,7 +207,13 @@ def execute(a):
     manifest = json.loads((Path(a.local) / "manifest.json").read_text())
     failures = []
     for views in a.views:
-        for model in ("ours", "omega", "da3"):
+        for model in a.models:
+            if f"{model}:{views}" in a.skip_case:
+                print(
+                    f"DTU {model}/{views}v: skipped_known_capacity; no current result fabricated",
+                    flush=True,
+                )
+                continue
             identity = digest(
                 {
                     "model": model,
@@ -196,20 +240,10 @@ def execute(a):
             try:
                 if a.resume:
                     control(a, "restore", **args)
-                saved = directory / "result.json"
-                previous = json.loads(saved.read_text()) if saved.exists() else None
-                if (
-                    not previous
-                    or previous.get("identity") != identity
-                    or previous.get("status") != "complete"
-                ):
-                    workers(a, model, views, identity, directory)
-                    control(a, "score", **args)
-                else:
-                    print(
-                        f"DTU reused verified {model}/{views}v on node {a.node_rank}",
-                        flush=True,
-                    )
+                # Reuse exact per-replica predictions and per-scene metrics,
+                # but republish artifacts to this allocation before completion.
+                workers(a, model, views, identity, directory)
+                control(a, "score", **args)
                 control(a, "collect", **args)
             except Exception as exc:  # noqa: BLE001 -- isolate model cells, report overall failure.
                 failures.append({"model": model, "views": views, "error": str(exc)})
@@ -220,7 +254,11 @@ def execute(a):
                 control(a, "fail", **args, error=str(exc))
     atomic_json(
         Path(a.local) / "suite.json",
-        {"status": "failed" if failures else "complete", "failures": failures},
+        {
+            "status": "failed" if failures else "complete",
+            "failures": failures,
+            "plan": a.plan,
+        },
     )
     if failures:
         raise RuntimeError(
@@ -249,6 +287,14 @@ def main():
     p.add_argument("--backend", default="auto")
     p.add_argument("--audit-only", action="store_true")
     p.add_argument("--views", nargs="+", type=int, default=[4, 16])
+    p.add_argument(
+        "--models",
+        nargs="+",
+        choices=("ours", "omega", "da3"),
+        default=["ours", "omega", "da3"],
+    )
+    p.add_argument("--skip-case", action="append", default=[])
+    p.add_argument("--reuse-audit-root")
     for name, default in (
         ("nodes", 3),
         ("node-rank", 0),

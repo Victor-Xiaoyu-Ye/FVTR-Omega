@@ -1,3 +1,26 @@
+## 2026-11-16：八节点与三节点新一轮补证据
+
+现有no_spatial_recovery和no_query_context均已完成4096步，不重跑。
+八节点只补no_scene_context：共同joint4初始化、原生1752×1168、16帧、SP8/DP8、
+累积4、4096步；保留局部High-Res Memory与Ω全局交互，隔离Scene条件化贡献。
+三节点先DTU4帧Ours/Ω/DA3，再16帧Ours/Ω，显式跳过已知DA3 native16容量失败。
+评分批量KD-tree查询保持原指标数学定义，先封存预测并独立保存pose；表面不全22景不出总体均值。
+新campaign显式复用旧审计，不能跨源码身份静默搬旧预测。原路径、原入口和平台CPU保活保持。
+启动命令见[本轮安排](doc/EXPERIMENT_CLUSTER_FOLLOWUP_20261116.md)。本地检查不代表集群完成。
+
+## 2026-11-16：24小时追加公开模型推理
+
+用户暂不训练，改为扩充表1的公开预训练模型比较。VGGT-1B→Pi3X→MapAnything
+按模型串行下载、完整SHA校验后自动推理；两台独立8卡910B1分工，固定24h截止。
+沿用1752×1168和1/2/4/8/16帧的原48窗口，1078帧/3234载荷在新WAI镜像逐一SHA吻合。
+新OBS前缀为bucket-2565/y00856278/y50046448/fvtr_omega；旧ADS个人前缀对新机器403。
+新增适配位于可选paper_eval路径；不修改现有训练契约。当前机器软件版本不同，先只补质量，
+不能把新旧环境时延混算。保持public-pretrained与ours-adapted标签，未完成格子不生成均值。
+CPU回归和小输入完整网络NPU算子检查已通过。VGGT真实权重校验通过，原生1/2/4/8帧各48窗口已完成；
+其余权重仍按队列下载，未验收的结果不自动进入论文。后续队列追加Pi3、StreamVGGT；Fast3R适配仍在验证。
+用户明确这两台SSH机器无需保活，现已关闭，默认ModelArts保活不变；后台每20分钟检查至原24h截止。
+见[本轮协议、路径及边界](doc/EXPERIMENT_PUBLIC_BASELINES_20261116.md)。
+
 ## 2026-11-14：八节点＋三节点补论文证据（准备中）
 
 用户可用不足三天，默认八节点顺序跑no_spatial_recovery→no_query_context两组4096步，
