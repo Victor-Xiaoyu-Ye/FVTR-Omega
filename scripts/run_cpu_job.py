@@ -68,6 +68,8 @@ def launch(command, path):
 def check_activity(holder, out, stopping, stale_seconds):
     if stopping():
         raise InterruptedError("CPU job interrupted")
+    if holder is None:
+        return
     if holder.poll() is not None:
         raise RuntimeError(f"NPU keepalive exited during CPU work: {holder.returncode}")
     health = json.loads((out / "keepalive/status.json").read_text(encoding="utf-8"))
@@ -137,17 +139,22 @@ def supervise(
     threads = []
     code = 70
     try:
-        holder, thread = launch(holder_command, out / "keepalive.log")
-        threads.append(thread)
-        deadline = time.monotonic() + startup_seconds
-        while not (out / "keepalive/ready.json").exists():
-            if stopping():
-                raise InterruptedError("CPU job interrupted before device readiness")
-            if holder.poll() is not None:
-                raise RuntimeError(f"NPU keepalive startup failed: {holder.returncode}")
-            if time.monotonic() >= deadline:
-                raise TimeoutError("NPU keepalive readiness timed out")
-            time.sleep(0.2)
+        if holder_command is not None:
+            holder, thread = launch(holder_command, out / "keepalive.log")
+            threads.append(thread)
+            deadline = time.monotonic() + startup_seconds
+            while not (out / "keepalive/ready.json").exists():
+                if stopping():
+                    raise InterruptedError(
+                        "CPU job interrupted before device readiness"
+                    )
+                if holder.poll() is not None:
+                    raise RuntimeError(
+                        f"NPU keepalive startup failed: {holder.returncode}"
+                    )
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("NPU keepalive readiness timed out")
+                time.sleep(0.2)
         child, thread = launch(command, out / "command.log")
         child_thread = thread
         threads.append(thread)
@@ -289,6 +296,23 @@ def supervise(
     return code
 
 
+def keepalive_enabled(out, *, disabled=False):
+    """An explicit allocation policy can disable future waiters without touching inference."""
+    if disabled:
+        return False
+    policy = out.parent / "cpu_wait_policy.json"
+    if not policy.is_file():
+        return True
+    value = json.loads(policy.read_text(encoding="utf-8"))
+    if value != {
+        "schema": "fvtr-cpu-wait-policy-v1",
+        "directory": str(out.parent.resolve()),
+        "keepalive": False,
+    }:
+        raise ValueError("CPU wait policy must explicitly disable this exact directory")
+    return False
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--devices", type=int, default=8)
@@ -300,6 +324,7 @@ def main():
     p.add_argument("--matrix-size", type=int, default=4096)
     p.add_argument("--publication-timeout-seconds", type=float, default=300)
     p.add_argument("--max-runtime-seconds", type=float, default=0)
+    p.add_argument("--no-keepalive", action="store_true")
     p.add_argument("command", nargs=argparse.REMAINDER)
     a = p.parse_args()
     command = a.command[1:] if a.command[:1] == ["--"] else a.command
@@ -344,6 +369,9 @@ def main():
         "--matrix-size",
         str(a.matrix_size),
     ]
+    if not keepalive_enabled(out, disabled=a.no_keepalive):
+        holder = None
+        print("CPU-only wait: NPU keepalive explicitly disabled", flush=True)
     code = 70
     atomic_json(out / "status.json", dict(phase="starting", unix_time=time.time()))
     try:

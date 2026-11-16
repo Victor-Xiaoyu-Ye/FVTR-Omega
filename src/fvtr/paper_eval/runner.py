@@ -95,7 +95,15 @@ def environment(runtime):
     }
 
 
-def run_replica(args, *, model_loader=None, identity_callback=None):
+def run_replica(
+    args,
+    *,
+    model_loader=None,
+    identity_callback=None,
+    dataset_loader=None,
+    patch_multiple=None,
+    measure_timing=True,
+):
     from .metrics import evaluate_geometry
     from .transforms import content_target, crop_prediction, prepare_batch
 
@@ -116,18 +124,35 @@ def run_replica(args, *, model_loader=None, identity_callback=None):
     runtime = None
     try:
         if (model_loader is None) != (identity_callback is None):
-            raise ValueError("Custom model loading requires its own verified identity callback")
+            raise ValueError(
+                "Custom model loading requires its own verified identity callback"
+            )
+        if patch_multiple is not None and (
+            type(patch_multiple) is not int or patch_multiple < 1
+        ):
+            raise ValueError("Custom model padding must be a positive integer")
         torch.set_num_threads(args.cpu_threads)
         runtime = Runtime(args.device)
         runtime.seed(3407)
         result["environment"] = environment(runtime)
         model = (
-            model_loader(args) if model_loader is not None
-            else load_model(args.model, args.cache, args.deps, args.da3_bundle)
-        ).to(runtime.device).eval()
+            (
+                model_loader(args)
+                if model_loader is not None
+                else load_model(args.model, args.cache, args.deps, args.da3_bundle)
+            )
+            .to(runtime.device)
+            .eval()
+        )
         model.requires_grad_(False)
-        data = dataset(args.cache, args.views, args.backend)
+        data = (
+            dataset(args.cache, args.views, args.backend)
+            if dataset_loader is None
+            else dataset_loader(args)
+        )
         result["window_sha256"] = data.window_fingerprint
+        if dataset_loader is not None:
+            result["dataset_identity"] = data.identity
         if identity_callback is None:
             result["model_identity"] = (
                 CHECKPOINT_SHA
@@ -139,10 +164,13 @@ def run_replica(args, *, model_loader=None, identity_callback=None):
         else:
             identity = identity_callback(args, model)
             if (
-                not isinstance(identity, dict) or not identity.get("model_identity")
+                not isinstance(identity, dict)
+                or not identity.get("model_identity")
                 or set(identity) & set(result)
             ):
-                raise ValueError("Custom model identity must not overwrite replica protocol fields")
+                raise ValueError(
+                    "Custom model identity must not overwrite replica protocol fields"
+                )
             result.update(identity)
         context = (
             model.scene_parallel_disabled() if args.model == "ours" else nullcontext()
@@ -152,7 +180,13 @@ def run_replica(args, *, model_loader=None, identity_callback=None):
             # source reads. This is an adapter/runtime smoke, never a quality score.
             from fvtr.benchmark import _validate_output
 
-            size = 126 if args.model == "da3" else 128
+            size = (
+                patch_multiple * max(1, 128 // patch_multiple)
+                if patch_multiple is not None
+                else 126
+                if args.model == "da3"
+                else 128
+            )
             probe = torch.full((1, 2, 3, size, size), 0.5, device=runtime.device)
             with torch.autocast(
                 device_type=runtime.device.type,
@@ -175,13 +209,15 @@ def run_replica(args, *, model_loader=None, identity_callback=None):
                 network, transform = prepare_batch(
                     batch,
                     args.content_hw,
-                    {"ours": 64, "omega": 16, "da3": 14}[args.model],
+                    patch_multiple
+                    if patch_multiple is not None
+                    else {"ours": 64, "omega": 16, "da3": 14}[args.model],
                 )
                 images = network["images"].to(runtime.device)
                 result["transform"] = transform
                 # All replicas time the same first window of their disjoint shard.
                 # No publication, metric computation or data loading inside this timing.
-                if not result["timing"]:
+                if measure_timing and not result["timing"]:
                     measured = benchmark_model(
                         model,
                         images,

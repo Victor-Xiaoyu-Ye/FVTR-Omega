@@ -105,7 +105,11 @@ def validate_cell_rows(rows, identity, *, timing_only=False):
                 raise ValueError(f"Worker output differs from requested cell: {key}")
 
 
-def summarize(rows, replicas=8, expected_samples=48, timing_only=False):
+def summarize(
+    rows, replicas=8, expected_samples=48, timing_only=False, quality_only=False
+):
+    if timing_only and quality_only:
+        raise ValueError("Timing-only and quality-only are mutually exclusive")
     if len(rows) != replicas or sorted(r.get("replica") for r in rows) != list(
         range(replicas)
     ):
@@ -149,7 +153,10 @@ def summarize(rows, replicas=8, expected_samples=48, timing_only=False):
     ]
     if any(i != identities[0] for i in identities[1:]):
         raise ValueError("Replica model/protocol identity mismatch")
-    if any(
+    if quality_only:
+        if any(r["timing"] for r in rows):
+            raise ValueError("Quality-only results cannot contain timing claims")
+    elif any(
         len(r["timing"]) != 1 or r["timing"][0]["sample_index"] != r["replica"]
         for r in rows
     ):
